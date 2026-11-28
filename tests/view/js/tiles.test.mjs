@@ -129,12 +129,14 @@ test("opacity applies to every tile, now and later", () => {
 });
 
 test("the row: fills while tiles load, shows failures, nothing for hidden layers", () => {
-  assert.deepEqual(progressView({ visible: true, progress: { total: 8, loaded: 2, failed: 0 } }), { show: true, pct: 25, failed: 0 });
-  assert.deepEqual(progressView({ visible: true, progress: { total: 8, loaded: 6, failed: 2 } }), { show: true, pct: 100, failed: 2 });
-  // the fill stays once every tile is in
-  assert.deepEqual(progressView({ visible: true, progress: { total: 8, loaded: 8, failed: 0 } }), { show: true, pct: 100, failed: 0 });
-  assert.deepEqual(progressView({ visible: false, progress: { total: 8, loaded: 2, failed: 0 } }), { show: false, pct: 0, failed: 0 });
-  assert.deepEqual(progressView({ visible: true, progress: null }), { show: false, pct: 0, failed: 0 });
+  assert.deepEqual(progressView({ visible: true, progress: { total: 8, loaded: 2, failed: 0 } }), { show: true, pct: 25, failed: 0, loading: true });
+  // nothing in yet: a sliver shows, so the row reads as loading from the start
+  assert.deepEqual(progressView({ visible: true, progress: { total: 8, loaded: 0, failed: 0 } }), { show: true, pct: 5, failed: 0, loading: true });
+  assert.deepEqual(progressView({ visible: true, progress: { total: 8, loaded: 6, failed: 2 } }), { show: true, pct: 100, failed: 2, loading: false });
+  // the fill stays once every tile is in, and stops pulsing
+  assert.deepEqual(progressView({ visible: true, progress: { total: 8, loaded: 8, failed: 0 } }), { show: true, pct: 100, failed: 0, loading: false });
+  assert.deepEqual(progressView({ visible: false, progress: { total: 8, loaded: 2, failed: 0 } }), { show: false, pct: 0, failed: 0, loading: false });
+  assert.deepEqual(progressView({ visible: true, progress: null }), { show: false, pct: 0, failed: 0, loading: false });
 });
 
 test("block tiles: one request per block, each tile showing its piece", async () => {

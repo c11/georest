@@ -111,12 +111,16 @@ export function legendsToOpen(layers, seen) {
 // How a row shows its tiles loading (layer.progress from engine/tiles.js):
 // the name row fills left to right as tiles on screen come in and stays
 // full once they have, and tiles that failed after every retry show as a
-// count to try again.
+// count to try again. While tiles are still coming in the fill pulses, and
+// never shows less than a sliver (at 0% the row would look idle).
+const MIN_PROG_PCT = 5;
 export function progressView(l) {
   const p = l && l.visible ? l.progress : null;
-  if (!p || !p.total) return { show: false, pct: 0, failed: 0 };
+  if (!p || !p.total) return { show: false, pct: 0, failed: 0, loading: false };
   const settled = p.loaded + p.failed;
-  return { show: true, pct: Math.round((settled / p.total) * 1000) / 10, failed: p.failed };
+  const loading = settled < p.total;
+  const pct = Math.round((settled / p.total) * 1000) / 10;
+  return { show: true, pct: loading ? Math.max(pct, MIN_PROG_PCT) : pct, failed: p.failed, loading };
 }
 
 // The original keeps urlParams values JSON-encoded in the query string.
@@ -329,6 +333,7 @@ export function mountLayers(store, mountEl, opts = {}) {
     // share of tiles in for tile layers, an animated fill for the rest.
     const pv = progressView(l);
     el.classList.toggle("prog", pv.show);
+    el.classList.toggle("prog-live", pv.show && pv.loading);
     if (pv.show) el.style.setProperty("--prog", pv.pct + "%");
     el.classList.toggle("busy", !pv.show && !!(l.loading && l.visible));
     parts.tileErr.hidden = !pv.failed;

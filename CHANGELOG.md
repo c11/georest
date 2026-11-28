@@ -6,7 +6,13 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.6.3] - 2026-11-28
+
 ### Changed
+
+- A layer's loading bar shows a sliver as soon as its tiles start loading
+  (at 0% the row looked idle), pulses while tiles are still coming in, and
+  holds still once every tile is in.
 
 - geoView: double-click no longer zooms the map, so a Query click queries at
   once instead of waiting 300 ms for a possible second click. Zoom with the
@@ -513,7 +519,8 @@ on `sys.path`.
 - All five `sys.path.insert(...)` bootstraps (two CLIs, three notebooks), made
   unnecessary by the `src/` layout plus an editable install.
 
-[Unreleased]: https://github.com/redcastle-resources/georest/compare/v0.6.2...HEAD
+[Unreleased]: https://github.com/redcastle-resources/georest/compare/v0.6.3...HEAD
+[0.6.3]: https://github.com/redcastle-resources/georest/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/redcastle-resources/georest/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/redcastle-resources/georest/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/redcastle-resources/georest/compare/v0.5.1...v0.6.0

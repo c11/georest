@@ -243,6 +243,10 @@ table.kv tr + tr { border-top: 1px solid var(--dz-line); }
 .layer.prog > .lrow::before, .layer.busy > .lrow::before { content: ""; position: absolute; z-index: -1; top: 0; bottom: 0; left: 0;
   right: calc(var(--leg-w) + var(--lrow-gap) - var(--tl-pad)); border-radius: 6px; pointer-events: none; }
 .layer.prog > .lrow::before { background: linear-gradient(90deg, var(--dz-prog) var(--prog, 0%), transparent var(--prog, 0%)); }
+/* still coming in: the fill pulses; once every tile is in it holds still */
+.layer.prog-live > .lrow::before { animation: dz-pulse 1.2s ease-in-out infinite; }
+@keyframes dz-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+@media (prefers-reduced-motion: reduce) { .layer.prog-live > .lrow::before { animation: none; } }
 /* loading with nothing to count (the map service, vectors): a sweep across the row */
 .layer.busy > .lrow::before { background: linear-gradient(90deg, transparent 0%, var(--dz-prog) 50%, transparent 100%) 0 0 / 200% 100%; animation: dz-busy 1.4s linear infinite; }
 @keyframes dz-busy { from { background-position: 100% 0; } to { background-position: -100% 0; } }
