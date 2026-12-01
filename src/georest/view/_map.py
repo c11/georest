@@ -736,13 +736,26 @@ class mapper:
                 atexit.register(_keep_serving)
         return url
 
-    def export_html(self, filename=None, asset_base=None, title=None):
+    def export_html(self, filename=None, asset_base=None, title=None, inline=False, tile_budget=None):
         """A page that carries the map: the viewer's files from ``asset_base``
         (default: jsDelivr at this georest release). Written to ``filename``
-        when given. Secured layers need the local server or the geeViz agent."""
+        when given. Secured layers need the local server or the geeViz agent.
+
+        COG layers are baked: their tiles go in a ``<name>_tiles/`` folder
+        beside ``filename``, or inline as data URIs with ``inline=True`` (and
+        always when no filename is given), up to ``tile_budget`` tiles over
+        all COG layers (default 4000), from each layer's extent zoom upward.
+        The page draws them without the view server; its Query and Chart area
+        read the tile colors and say so. Opened from disk, a browser does not
+        let a page read pixels from files beside it, so color answers need the
+        inline form or the page served over http(s)."""
         doc = self.document()
         if title:
             doc["title"] = title
+        if any(str(lay.get("type", "")).startswith("cog") for lay in doc["layers"]):
+            from ._bake import COG_TILE_BUDGET, bake
+            doc = bake(doc, filename, inline=inline,
+                       tile_budget=COG_TILE_BUDGET if tile_budget is None else int(tile_budget))
         html = page_html(doc, asset_base or cdn_base(), self._key())
         if filename:
             with open(filename, "w", encoding="utf-8") as f:

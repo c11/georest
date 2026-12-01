@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createStore } from "../../../src/georest/view/static/js/state.js";
 import { createMapApi } from "../../../src/georest/view/static/js/api.js";
-import { applyDocument } from "../../../src/georest/view/static/js/document.js";
+import { NO_TILE, applyDocument } from "../../../src/georest/view/static/js/document.js";
 import { COLOR_NOTE, classesOf, cogChart, cogQuery } from "../../../src/georest/view/static/js/engine/cog.js";
 import { pluginFor } from "../../../src/georest/view/static/js/plugins/index.js";
 
@@ -73,6 +73,24 @@ test("a cog layer with no server and no baked tiles is skipped with a reason", (
   applyDocument({ api: s.api }, doc([single()], null), { notify: s.notify });
   assert.equal(s.store.get().layers.length, 0);
   assert.match(s.notes[0], /view server/);
+});
+
+test("an exported page draws its baked tiles: a folder template or inline data URIs", () => {
+  const s = setup();
+  const folder = { ...single(), source: { id: "ID1", bounds: [-106, 39, -104, 41], maxZoom: 16, baked: { url: "map_tiles/layer-1/0/{z}/{x}/{y}.png", maxZoom: 12 } } };
+  const inline = { ...lapse(), id: "layer-2", source: { ...lapse().source, frames: [
+    { label: "2019", id: "A", baked: { tiles: { "9/1/2": "data:image/png;base64,AAA" }, maxZoom: 9 } },
+    { label: "2020", id: "B", baked: { tiles: {}, maxZoom: 9 } },
+  ] } };
+  applyDocument({ api: s.api }, doc([folder, inline], null), { notify: s.notify });
+  assert.deepEqual(s.notes, []);
+  const [a, b] = s.store.get().layers;
+  assert.equal(a.item({ x: 3, y: 5 }, 9), "map_tiles/layer-1/0/9/3/5.png");
+  assert.equal(a.viz.maxZoom, 12);
+  assert.equal(a.viz.cog.base, null);
+  assert.equal(b.item[0].url({ x: 1, y: 2 }, 9), "data:image/png;base64,AAA");
+  assert.equal(b.item[1].url({ x: 1, y: 2 }, 9), NO_TILE);
+  assert.equal(b.viz.maxZoom, 9);
 });
 
 // ---- Query ----

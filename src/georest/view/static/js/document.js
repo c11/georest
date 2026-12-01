@@ -40,6 +40,18 @@ const withOpacity = (viz, layer) => (typeof layer.opacity === "number" ? { ...vi
 
 // A COG layer's tile URL: the view server's tiles for a source id.
 const cogUrl = (base, id) => `${base}/cog/${encodeURIComponent(id)}/{z}/{x}/{y}.png`;
+// A tile an exported page did not bake (it was empty): one transparent pixel.
+export const NO_TILE = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+// A COG frame's tiles: baked inline ({"z/x/y": data URI}), baked in a folder
+// (a template), or the view server's.
+function cogFrameUrl(f, base) {
+  const b = f.baked;
+  if (b && b.tiles) return (c, z) => b.tiles[`${z}/${c.x}/${c.y}`] || NO_TILE;
+  if (b && b.url) return String(b.url);
+  if (base && f.id) return cogUrl(base, f.id);
+  throw new Error("This COG layer's tiles come from georest's view server, which this page cannot reach.");
+}
+const fillTemplate = (tmpl) => (c, z) => tmpl.replace("{x}", c.x).replace("{y}", c.y).replace("{z}", z);
 
 function addOne(api, layer, doc) {
   const viz = withOpacity({ ...(layer.viz || {}) }, layer);
@@ -71,16 +83,13 @@ function addOne(api, layer, doc) {
     const base = doc && doc.cog && doc.cog.base ? String(doc.cog.base).replace(/\/$/, "") : null;
     const frames = t === "cog" ? [{ label: name, id: src.id, baked: src.baked }] : src.frames || [];
     if (!frames.length) throw new Error("A COG time lapse needs frames in its source.");
-    const urls = frames.map((f) => {
-      if (f.baked && f.baked.url) return String(f.baked.url);
-      if (base && f.id) return cogUrl(base, f.id);
-      throw new Error("This COG layer's tiles come from georest's view server, which this page cannot reach.");
-    });
+    const urls = frames.map((f) => cogFrameUrl(f, base));
     const cog = { base, ids: frames.map((f) => f.id), labels: frames.map((f) => String(f.label)) };
-    const maxZoom = src.maxZoom === undefined ? viz.maxZoom : src.maxZoom;
+    // baked tiles stop at the zoom baked; past it they are drawn scaled up
+    const baked = frames[0].baked;
+    const maxZoom = baked && baked.maxZoom !== undefined ? baked.maxZoom : src.maxZoom === undefined ? viz.maxZoom : src.maxZoom;
     if (t === "cog") {
-      const tmpl = urls[0];
-      const urlFor = (c, z) => tmpl.replace("{x}", c.x).replace("{y}", c.y).replace("{z}", z);
+      const urlFor = typeof urls[0] === "function" ? urls[0] : fillTemplate(urls[0]);
       return api.addLayer(urlFor, { ...viz, layerType: "tileMapService", maxZoom, cog }, name, visible);
     }
     return api.addTileTimeLapse(frames.map((f, i) => ({ label: String(f.label), url: urls[i] })), { ...viz, maxZoom, cog }, name, visible);
