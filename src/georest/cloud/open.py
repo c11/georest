@@ -102,6 +102,20 @@ def _classes(collection, key, asset_raw, coll_doc):
     return out
 
 
+def _files_of(doc):
+    """The assets table of a STAC Item or Collection dict."""
+    import pandas as pd
+
+    from ._formats import opens_as
+    from ._static import absolute, self_url
+    base = self_url(doc, "")
+    rows = []
+    for key, a in (doc.get("assets") or {}).items():
+        href = absolute(a.get("href"), base) if base else a.get("href")
+        rows.append({"key": key, "href": href, "type": a.get("type"), "opens_as": opens_as({**a, "href": href})})
+    return pd.DataFrame(rows, columns=["key", "href", "type", "opens_as"])
+
+
 def _open_one(catalog, collection, files, key, coll_doc):
     from ..cog import COGSource
     match = files[files["key"] == key]
@@ -116,8 +130,11 @@ def _open_one(catalog, collection, files, key, coll_doc):
     if kind not in ("cog", "raster"):
         raise ValueError(f"Asset {key!r} ({a['type']}) is not a raster georest opens.")
     href = a["href"]
-    src = COGSource(href, gdal_env=stac.gdal_env_for(catalog, collection),
-                    signer=stac.signer_for(catalog, collection, href))
+    if catalog is None:
+        src = COGSource(href)
+    else:
+        src = COGSource(href, gdal_env=stac.gdal_env_for(catalog, collection),
+                        signer=stac.signer_for(catalog, collection, href))
     info = src.describe()
     if not info.classes:
         classes = _classes(collection, key, None, coll_doc)
@@ -148,9 +165,15 @@ def open_asset(scene: Any, asset: Any = None):
                              bbox=(-105.2, 40.56, -105.06, 40.68), max_items=1)
         open_asset(scenes.iloc[0], ["red", "green", "blue"])
     """
-    catalog, collection, item = _where(scene)
-    files = stac.assets(catalog, collection, item)
-    coll_doc = _collection_doc(catalog, collection)
+    if isinstance(scene, dict) and scene.get("type") in ("Feature", "Collection") and not scene.get("catalog"):
+        # a STAC Item or Collection dict from anywhere: its own links, unsigned
+        catalog, collection = None, scene.get("collection") or scene.get("id")
+        files = _files_of(scene)
+        coll_doc = scene if scene.get("type") == "Collection" else {}
+    else:
+        catalog, collection, item = _where(scene)
+        files = stac.assets(catalog, collection, item)
+        coll_doc = _collection_doc(catalog, collection)
     if asset is None:
         for kind in ("cog", "raster"):
             hit = files[files["opens_as"] == kind]

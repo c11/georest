@@ -27,6 +27,25 @@ _GEOJSON_TYPES = {"Feature", "FeatureCollection", "Point", "MultiPoint", "LineSt
                   "Polygon", "MultiPolygon", "GeometryCollection"}
 
 
+def is_stac(obj) -> bool:
+    """A result of georest.cloud.stac (a scene or collection row, or a
+    DataFrame of scenes) or a STAC Item or Collection dict."""
+    if isinstance(obj, dict):
+        t = obj.get("type")
+        return ((t == "Feature" and "assets" in obj) or (t == "Collection" and "extent" in obj)
+                or ("catalog" in obj and "id" in obj and "url" not in obj))
+    cols = getattr(obj, "columns", None)
+    if cols is not None and hasattr(obj, "iterrows"):
+        return {"catalog", "id"} <= set(cols)
+    index = getattr(obj, "index", None)
+    if index is not None and hasattr(obj, "get") and not isinstance(obj, (str, bytes, list, tuple)):
+        try:
+            return "catalog" in index and "id" in index
+        except TypeError:
+            return False
+    return False
+
+
 def _is_source(obj) -> bool:
     if isinstance(obj, (str, bytes, dict, list, tuple)) or obj is None:
         return False
@@ -44,6 +63,8 @@ def classify(obj, missing_tif_as_asset=False):
 
     A local .tif path that does not exist is an error naming it, unless
     ``missing_tif_as_asset`` (geeViz) and it matches the asset id pattern."""
+    if is_stac(obj):
+        return "stac", obj
     if _is_source(obj):
         return "cog", obj
     # a portal search result: a dict with a url, whose "type" (if any) is

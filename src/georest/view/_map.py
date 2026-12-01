@@ -247,6 +247,35 @@ def cog_items(obj):
     return [(str(lb), o) for lb, o in items]
 
 
+def stac_source(obj, viz):
+    """The source for a STAC result on the map (viz's "asset" and "by" are
+    taken out): a scene or collection row, or a STAC dict, opened with
+    georest.cloud.open_asset; a DataFrame of scenes, one mosaic of them all
+    (least cloudy first). Shared with geeViz."""
+    from ..cloud.open import open_asset
+    asset = viz.pop("asset", None)
+    viz.pop("by", None)
+    if hasattr(obj, "iterrows"):
+        from ..sources import MosaicSource
+        rows = [r for _, r in obj.iterrows()]
+        rows.sort(key=lambda r: (r.get("cloud_cover") is None or r.get("cloud_cover") != r.get("cloud_cover"),
+                                 r.get("cloud_cover") or 0.0))
+        sources = [open_asset(r, asset) for r in rows]
+        if not sources:
+            raise ValueError("The scenes DataFrame is empty: nothing to map.")
+        return sources[0] if len(sources) == 1 else MosaicSource(sources)
+    return open_asset(obj, asset)
+
+
+def stac_series(obj, viz):
+    """A Collection (a time lapse) from scenes (viz's "asset" and "by" are
+    taken out): one frame per date, scenes of a date mosaicked."""
+    from ..cloud.open import to_collection
+    asset = viz.pop("asset", None)
+    by = viz.pop("by", "day")
+    return to_collection(obj, asset, by=by)
+
+
 def _max_zoom(info) -> int:
     """The zoom whose 256 px tile pixels are finer than the file's, plus one."""
     meters = getattr(info, "resolution_m", None)
@@ -351,6 +380,19 @@ def bounds_of(obj, layers=None):
     ``layers`` (a map document's). ValueError when it has none. Shared by
     georest's and geeViz's Map.centerObject."""
     from ..sources import Collection, Source
+    from ._inputs import is_stac
+    if is_stac(obj):
+        if hasattr(obj, "iterrows"):
+            boxes = [list(b) for b in obj["bbox"] if b is not None] if "bbox" in obj else []
+            box = _union(boxes)
+        elif isinstance(obj, dict) and obj.get("type") == "Collection":
+            box = list(((obj.get("extent") or {}).get("spatial") or {}).get("bbox", [[None]])[0])
+        else:
+            b = obj.get("bbox")
+            box = list(b)[:4] if b is not None else None
+        if not box or None in box:
+            raise ValueError("This STAC result has no bbox to center on; center on its data instead.")
+        return [float(v) for v in box]
     if isinstance(obj, (list, tuple)) and len(obj) == 4 and all(
             isinstance(v, (int, float)) and not isinstance(v, bool) for v in obj):
         return [float(v) for v in obj]
@@ -469,6 +511,9 @@ class mapper:
         kind, value = classify(obj)
         if kind == "cog":
             return cog_layer(self._doc, value, viz, name=name, visible=visible)
+        if kind == "stac":
+            source = stac_source(value, viz)
+            return cog_layer(self._doc, source, viz, name=name, visible=visible)
         if kind == "esri":
             time = viz.pop("time", None)
             where = viz.pop("where", "1=1")
@@ -599,6 +644,12 @@ class mapper:
         charts class transitions between periods as a Sankey, pairing the
         pixels at the same place in each period's frames; periods are years,
         read from the frame labels."""
+        from ._inputs import is_stac
+        if is_stac(url_or_layers) or (isinstance(url_or_layers, list) and url_or_layers
+                                      and all(is_stac(x) for x in url_or_layers)):
+            viz = dict(viz or {})
+            series = stac_series(url_or_layers, viz)
+            return cog_layer(self._doc, series, viz, name=name or "Time Lapse", visible=visible, timelapse=True)
         if cog_items(url_or_layers) is not None:
             return cog_layer(self._doc, url_or_layers, viz, name=name or "Time Lapse", visible=visible,
                              timelapse=True)
