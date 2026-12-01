@@ -56,8 +56,9 @@ kind:
   short checks a reader can also read as documentation (a class total that
   must equal the drawn area, a transition count that must match the
   Sankey's), so a broken example fails the suite. Every new public
-  function's docstring example runs under the existing docstring example
-  test.
+  function's docstring example runs in `tests/cog/test_docstring_examples.py`
+  (extracted from the source, as `tests/test_live_examples.py` does for
+  edw).
 - Live tests (`@pytest.mark.live`, `tests/cog/test_live_remote.py`) repeat
   the analysis and route checks against real public objects: one HTTPS COG,
   one `s3://` COG with no signing (the Copernicus DEM bucket), one `gs://`
