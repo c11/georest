@@ -192,6 +192,7 @@ def test_in_colab_the_map_and_tiles_go_through_the_port_proxy(monkeypatch, lc):
 
 
 def test_a_map_without_cogs_is_still_framed_inline(monkeypatch):
+    monkeypatch.setenv("GEOREST_VIEW_ASSETS", "cdn")  # as a published install does
     shown = []
     monkeypatch.setattr(_map, "_in_notebook", lambda: True)
     monkeypatch.setattr(_map, "_display_html", shown.append)
