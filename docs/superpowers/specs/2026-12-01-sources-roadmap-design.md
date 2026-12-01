@@ -19,6 +19,14 @@ Engine.
 Earth Engine stays fully supported: it becomes one source among several,
 implemented in geeViz.
 
+Most of this already exists in the map. The viewer already knows, per kind
+of source, how to draw it, query a point and chart a drawn area, including
+reading values from tile colors through a legend when a service only serves
+pictures. This work carries that same idea from the map into analysis in
+Python: the outputs that geeViz makes for Earth Engine, for every source
+the map can show. As the user put it, almost every component has an
+analogue in georest already.
+
 ## How it fits together
 
 Every output geeViz makes needs only three things from its data:
@@ -79,10 +87,19 @@ Engine reduces a collection in one call; a COG collection loops in threads).
   `rasterAttributeTable` and the service renderer for classes and legends,
   multidimensional `time` for collections. Many federal rasters are here
   (USGS 3DEP, NLCD and LCMS image services among them).
-- **ArcGIS MapServer**: `export` to render; `identify` for points;
-  summaries only through a layer's features (a MapServer is pictures, so a
-  value summary of a raster MapServer is not offered rather than guessed
-  from colors).
+- **ArcGIS MapServer**: what it can answer depends on its endpoints, and
+  the source uses the most direct one available, as the viewer does:
+  - feature layers (`/MapServer/{n}/query`): real attributes and
+    geometries, handled as a vector source;
+  - raster layers on a dynamic service (`identify`): real pixel values at
+    points; area summaries sample the layer on a grid with `identify` or
+    `export` at a bounded number of requests;
+  - a cached tile service only, or any XYZ tile service with a legend:
+    values inferred from tile colors through the service's legend
+    (`/legend`), the same nearest-color matching the viewer's Query and
+    Chart area use today (`tilequery.js`, `tilechart.js`), ported to
+    Python. Results inferred from colors are labeled as such in every
+    output (a column in tables, a note on charts and report sections).
 - **ArcGIS FeatureServer, GeoJSON and local vector files**: vector sources,
   using georest's existing ArcGIS query code.
 - **Earth Engine** (in geeViz): `getThumbURL` / `getVideoThumbURL` to
@@ -122,7 +139,7 @@ The outputs every source gets:
 2. COG, ArcGIS image, map and feature services, GeoJSON and local vector
    files as sources in georest; Earth Engine as a source in geeViz.
 3. Every output in the list above works for every source that can support
-   it, and says plainly when a source cannot (a MapServer value summary).
+   it, and says plainly when a result was inferred from colors.
 4. geeViz's public API and outputs are unchanged; its tests pass.
 5. HRRR, WindNinja and other weather data in georest produce COGs and so
    get every output.
@@ -146,7 +163,7 @@ The outputs every source gets:
 
 - geeViz users see no change in behavior or output.
 - No answer computed from colors when the data can be read; when an output
-  has to use colors (an exported page, a MapServer), it says so.
+  has to use colors (an exported page, a tile-only service), it says so.
 - georest's core install stays pandas-only; Earth Engine never becomes a
   georest dependency.
 - No second copy of the chart, picture or report code drifting from the
@@ -221,13 +238,20 @@ marked so the user can overrule it.
   the escape hatch for options one source understands (`reducer`,
   `tile_scale`, `crs`, `transform` for Earth Engine); other sources reject
   options they do not know with a clear error rather than ignore them.
-- **The Gemini narrative stays in geeViz (designer's call).** georest's
-  `Report` takes an optional `narrator` callable for section text and has
-  no LLM dependency. geeViz's `Report` passes its Gemini narrator, so the
-  narrative and the token usage reported through `geeViz.llmUsage` (which
-  the agent's billing depends on) are untouched. The outputs' dependencies
-  (plotly, Pillow, a Chrome for PDF) go in a `georest[output]` extra; the
-  interface itself stays pandas and numpy.
+- **Report narratives move to georest too (user's decision; mechanics
+  designer's call).** The user pointed out the narrative works from what any
+  source produces (tables and PNG or GIF images), so georest's `Report`
+  writes it, from any source. Gemini (`google-genai`) is an optional
+  `georest[ai]` extra; without it, a report has no narrative and says so.
+  `geeViz.llmUsage` is stdlib-only, so it moves to `georest.llmUsage`, and
+  `geeViz.llmUsage` stays as the very same module object (an alias in
+  `sys.modules`), so there is one usage registry and the agent's billing,
+  which reads it, sees report calls exactly as today. The model default,
+  key handling and `source="geeviz.reports"` label for geeViz reports stay
+  as they are; a test in geeViz_agent confirms a report's tokens still reach
+  the agent's usage capture. The outputs' other dependencies (plotly,
+  Pillow, a Chrome for PDF) go in a `georest[output]` extra; the interface
+  itself stays pandas and numpy.
 - **Class transitions are a collection operation (designer's call).**
   `Collection.transitions(geometry, pairs, **options) -> DataFrame` (from
   class, to class, pixel count, area) for thematic collections, defined in
