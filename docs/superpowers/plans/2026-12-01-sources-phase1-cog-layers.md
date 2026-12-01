@@ -22,6 +22,39 @@
 - Existing tile, ArcGIS, GeoJSON and Earth Engine layers behave exactly as before; the existing Python and JS suites stay green.
 - Copy rule for errors and warnings: name the file, say what is wrong, give the fix.
 
+## Test matrix: every source kind, on the map and off it
+
+The user asked that tests cover map and non-map analysis for every way a
+source can be reached. So the tests are written once and run per source
+kind:
+
+- `tests/sources/contract.py` holds `SourceContract`, the tests every
+  `Source` must pass (describe, render, read, sample_points, reduce,
+  Collection sample/reduce/transitions), driven by a `make_source` fixture.
+  `tests/view/route_contract.py` holds `RouteContract`, the same questions
+  asked through the map server (tile, point, stats, transitions) for a
+  registered source.
+- Phase 1 runs both for the fake source (Task 1) and for COGs reached each
+  way (Tasks 4 and 6), offline, all through one local HTTP file server:
+  - local path;
+  - `https://` (local server with Range support);
+  - `/vsicurl/` URL;
+  - `s3://` (GDAL pointed at the local server: `AWS_S3_ENDPOINT`,
+    `AWS_HTTPS=NO`, `AWS_VIRTUAL_HOSTING=FALSE`, `AWS_NO_SIGN_REQUEST=YES`,
+    passed per source through `gdal_env`);
+  - `gs://` (`CPL_GS_ENDPOINT` at the local server,
+    `GS_NO_SIGN_REQUEST=YES`).
+  The COG checks (valid, small non-COG warning, large non-COG refusal,
+  unknown size) run for every remote kind, not only https.
+- Live tests (`@pytest.mark.live`, `tests/cog/test_live_remote.py`) repeat
+  the analysis and route checks against real public objects: one HTTPS COG,
+  one `s3://` COG with no signing (the Copernicus DEM bucket), one `gs://`
+  COG. Each object is verified to exist and answer range requests before it
+  is written into the test.
+- ArcGIS sources (ImageServer, MapServer by endpoint, FeatureServer) and
+  vector sources are phase 4. They will join the same two contracts, so
+  phase 4 inherits the whole matrix rather than writing new tests per kind.
+
 ## Review Focus
 
 1. A tile request outside a COG's extent, or across the antimeridian, gets a transparent 256 px PNG (200), never a 500, so the viewer's tile retry loop does not hammer the server. (Task 6)
@@ -35,7 +68,7 @@
 ### Task 1: The source interface and geometry input
 
 **Files:**
-- Create: `src/georest/sources/__init__.py`, `src/georest/sources/_base.py`, `src/georest/sources/_geom.py`
+- Create: `src/georest/sources/__init__.py`, `src/georest/sources/_base.py`, `src/georest/sources/_geom.py`, `tests/sources/contract.py` (`SourceContract`, run here on `FakeSource`)
 - Modify: `pyproject.toml` (add the `cog` extra), `tests/test_packaging.py` (sources imports only numpy, pandas, stdlib)
 - Test: `tests/sources/__init__.py`, `tests/sources/test_base.py`, `tests/sources/test_geom.py`
 
@@ -135,6 +168,7 @@ def test_palette_accepts_hash_and_comma_string(): ...
     - local non-COG: converted once to `cache_dir()/<sha1 of abspath, size, mtime>.tif`, printing `Converted <src> to a COG at <copy> (it was not one).`; returns the copy;
     - remote non-COG `<=` limit: `UserWarning` naming the file, that it is not a COG so each view reads more of it, and the fix `georest.cog.to_cog(src, dst)`; returns `src`;
     - remote non-COG over the limit, or size unknown: `ValueError` naming the file, its size (or "unknown size"), the limit, and the fix.
+  - The COG check tests run for https, `s3://` and `gs://` (the local file server behind GDAL's endpoint settings), not only https.
   - Remote = `http(s)://`, `s3://`, `gs://`, `/vsicurl/`, `/vsis3/`, `/vsigs/`; `s3://` and `gs://` map to `/vsis3/` and `/vsigs/` for GDAL. Size of remote files: HTTP `HEAD` `Content-Length` for http(s); `rasterio`'s `/vsi` stat for s3/gs.
 
 - [ ] **Step 1: Write the failing tests**:
@@ -168,7 +202,7 @@ def test_to_cog_output_validates(tmp_path, plain_tif): ...
 **Files:**
 - Create: `src/georest/cog/_source.py`
 - Modify: `src/georest/cog/__init__.py` (export `COGSource`, `open_cog`, `point_values`, `zonal_stats`)
-- Test: `tests/cog/test_source.py`
+- Test: `tests/cog/test_source.py`, `tests/cog/test_contract_schemes.py` (`SourceContract` for local, https, `/vsicurl/`, `s3://`, `gs://`), `tests/cog/test_live_remote.py` (live)
 
 **Interfaces:**
 - Consumes: Task 1 interface, Task 2 `plan_for`/`colorize`, Task 3 `checked_path`, `read_classes`.
@@ -225,7 +259,7 @@ def test_reduce_per_feature_has_label_column(lc2019): ...
 **Files:**
 - Modify: `src/georest/view/_server.py`
 - Create: `src/georest/view/_cogroutes.py` (route bodies; `_server.py` only dispatches)
-- Test: `tests/view/test_cog_routes.py`
+- Test: `tests/view/test_cog_routes.py`, `tests/view/route_contract.py` (`RouteContract`), `tests/view/test_cog_route_schemes.py` (`RouteContract` for every scheme)
 
 **Interfaces:**
 - Consumes: `COGSource`, `Collection`, `plan_for`, `legend_viz`, `speed_direction`, `TRANSPARENT_PNG`.
