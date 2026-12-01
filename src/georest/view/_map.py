@@ -63,6 +63,32 @@ def tile_viz(viz=None, legend=None) -> dict:
     return viz
 
 
+#: georest's package folder: inside a git checkout (src/georest) it is a
+#: development copy, whose viewer files are not on the CDN until released
+_PACKAGE_DIR = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+
+
+def view_assets() -> str:
+    """Where notebook maps get the viewer's files: "cdn" (jsDelivr, at this
+    release's tag) or "local" (the local view server, from this copy's own
+    files). A development copy (georest inside a git checkout) is "local":
+    its version is not on the CDN until it is released. The environment
+    variable GEOREST_VIEW_ASSETS ("cdn" or "local") overrides either way."""
+    forced = (os.environ.get("GEOREST_VIEW_ASSETS") or "").strip().lower()
+    if forced:
+        if forced not in ("cdn", "local"):
+            raise ValueError(f"GEOREST_VIEW_ASSETS is 'cdn' or 'local', not {forced!r}.")
+        return forced
+    d = os.path.realpath(_PACKAGE_DIR)
+    while True:
+        if os.path.exists(os.path.join(d, ".git")):
+            return "local"
+        parent = os.path.dirname(d)
+        if parent == d or os.path.basename(d).lower() == "site-packages":
+            return "cdn"
+        d = parent
+
+
 def cdn_base(version: str | None = None) -> str:
     """Where the viewer's files are on jsDelivr for a georest release."""
     if version is None:
@@ -767,7 +793,8 @@ class mapper:
         doc = self.document()
         secured = any((l.get("viz") or {}).get("esri", {}).get("secured") for l in doc["layers"])
         has_cog = any(str(l.get("type", "")).startswith("cog") for l in doc["layers"])
-        inline = want_frame and in_notebook and not secured and not has_cog
+        local = view_assets() == "local"
+        inline = want_frame and in_notebook and not secured and not has_cog and not local
         if inline:
             base = cdn_base()
             print("geoView files from {}".format(base), flush=True)
@@ -789,6 +816,9 @@ class mapper:
         url = srv.url_for(doc)
         if base != srv.base:
             url = base + url[len(srv.base):]
+        if local and want_frame and in_notebook:
+            print("geoView: this georest is a development copy, so the map uses its own viewer files "
+                  "(GEOREST_VIEW_ASSETS=cdn uses the released ones)", flush=True)
         print("geoView is serving {} at {}/geoview/".format(STATIC_DIR, srv.base), flush=True)
         print("geoView URL: {}".format(url), flush=True)
         if want_frame and not inline:

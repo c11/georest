@@ -246,6 +246,7 @@ def test_a_notebook_map_is_a_self_contained_page(monkeypatch):
     hosted notebooks and in saved output; no local server."""
     from georest.view import _map, _server
     shown = []
+    monkeypatch.setenv("GEOREST_VIEW_ASSETS", "cdn")  # as a published install does
     monkeypatch.setattr(_map, "_in_notebook", lambda: True)
     monkeypatch.setattr(_map, "_display_html", shown.append)
     monkeypatch.setattr(_server, "server", lambda: pytest.fail("a notebook map must not need the local server"))
@@ -310,6 +311,7 @@ def _spy_view(monkeypatch, notebook):
     """view() with the notebook check, the frames and the browser recorded."""
     from georest.view import _map
     seen = {"inline": [], "frame": [], "browser": []}
+    monkeypatch.setenv("GEOREST_VIEW_ASSETS", "cdn")  # as a published install does
     monkeypatch.setattr(_map, "_in_notebook", lambda: notebook)
     monkeypatch.setattr(_map, "_interactive", lambda: True)
     monkeypatch.setattr(_map, "_display_html", seen["inline"].append)
@@ -362,3 +364,37 @@ def test_an_inline_notebook_map_says_where_its_files_come_from(monkeypatch, caps
     m, seen = _spy_view(monkeypatch, notebook=True)
     m.view()
     assert f"geoView files from {cdn_base()}" in capsys.readouterr().out
+
+
+# ---- a development checkout shows its own viewer files ----
+
+def test_a_source_checkout_frames_notebook_maps_from_its_own_files(monkeypatch, capsys):
+    """Before a release the CDN has no files for this version: a checkout
+    (georest inside a git repository) serves its working tree instead."""
+    from georest.view import STATIC_DIR, _map
+    monkeypatch.delenv("GEOREST_VIEW_ASSETS", raising=False)
+    assert _map.view_assets() == "local"  # these tests run from a checkout
+    m, seen = _spy_view(monkeypatch, notebook=True)
+    monkeypatch.delenv("GEOREST_VIEW_ASSETS", raising=False)
+    url = m.view()
+    out = capsys.readouterr().out
+    assert seen["inline"] == [] and seen["frame"] == [url] and url.startswith("http://127.0.0.1:")
+    assert f"geoView is serving {STATIC_DIR}" in out and "this georest is a development copy" in out
+
+
+def test_the_choice_can_be_forced_either_way(monkeypatch):
+    from georest.view import _map
+    monkeypatch.setenv("GEOREST_VIEW_ASSETS", "cdn")
+    assert _map.view_assets() == "cdn"
+    monkeypatch.setenv("GEOREST_VIEW_ASSETS", "local")
+    assert _map.view_assets() == "local"
+    monkeypatch.setenv("GEOREST_VIEW_ASSETS", "sideways")
+    with pytest.raises(ValueError, match="GEOREST_VIEW_ASSETS"):
+        _map.view_assets()
+
+
+def test_an_installed_package_uses_the_cdn(monkeypatch, tmp_path):
+    from georest.view import _map
+    monkeypatch.delenv("GEOREST_VIEW_ASSETS", raising=False)
+    monkeypatch.setattr(_map, "_PACKAGE_DIR", tmp_path / "site-packages" / "georest")
+    assert _map.view_assets() == "cdn"
