@@ -6,6 +6,13 @@
 import { queryTile } from "../engine/tilequery.js";
 import { tileChart, yearOf } from "../engine/tilechart.js";
 import { tileFrameLoader, framesOf, overzoom } from "../engine/tileframes.js";
+import { cogChart, cogOf, cogQuery, isCog, noted } from "../engine/cog.js";
+
+// A COG layer's answer when its server cannot give one: a wind layer's
+// colors are encoded u and v, never values, so it says why instead.
+const unreachable = (viz) => {
+  if (viz && viz.windParticles) throw new Error("Wind values come from the data server, which is not reachable.");
+};
 
 export const tilesPlugin = {
   kinds: ["tile", "dynamic", "tile.timelapse"],
@@ -16,16 +23,37 @@ export const tilesPlugin = {
     ctx.addTimelapse(layer, tileFrameLoader);
     return true;
   },
-  query(target, layer, point, qctx) {
-    if (target.type !== "tileMapService" || typeof target.item !== "function") return Promise.resolve([]);
-    return queryTile(target, layer, point, qctx);
+  // A COG layer (viz.cog) asks the view server for the file's values, and
+  // falls back to the colors, saying so, when the server cannot answer.
+  async query(target, layer, point, qctx) {
+    if (target.type !== "tileMapService" || typeof target.item !== "function") return [];
+    if (!isCog(target.viz)) return queryTile(target, layer, point, qctx);
+    if (cogOf(target.viz)) {
+      try {
+        return await cogQuery(target, layer, point, qctx);
+      } catch (e) {
+        if (!(e && e.unreachable)) throw e;
+      }
+    }
+    unreachable(target.viz);
+    return noted(await queryTile(target, layer, point, qctx));
   },
   // Chart area: class areas (classLegendDict), the mean (palette, min and
   // max) or area by color, from the tiles over the area; over time and as
   // class transitions for a time lapse.
-  chart(layer, area, cctx) {
-    if (layer.kind === "dynamic") return Promise.reject(new Error(`${layer.name} cannot be charted.`));
-    return tileChart(layer, area, cctx);
+  async chart(layer, area, cctx) {
+    if (layer.kind === "dynamic") throw new Error(`${layer.name} cannot be charted.`);
+    if (!isCog(layer.viz)) return tileChart(layer, area, cctx);
+    if (cogOf(layer.viz)) {
+      try {
+        return await cogChart(layer, area, cctx);
+      } catch (e) {
+        if (!(e && e.unreachable)) throw e;
+      }
+    }
+    unreachable(layer.viz);
+    const colors = await tileChart(layer, area, cctx);
+    return { results: (ctx) => noted(colors.results(ctx)) };
   },
   // a time lapse's years, from its frame labels, for the Sankey periods
   async years(layer) {

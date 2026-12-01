@@ -1,0 +1,198 @@
+// COG layers in the viewer: the document turns them into tile layers that
+// ask the view server for real values (engine/cog.js), and fall back to the
+// tile colors, saying so, when the server cannot answer.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createStore } from "../../../src/georest/view/static/js/state.js";
+import { createMapApi } from "../../../src/georest/view/static/js/api.js";
+import { applyDocument } from "../../../src/georest/view/static/js/document.js";
+import { COLOR_NOTE, classesOf, cogChart, cogQuery } from "../../../src/georest/view/static/js/engine/cog.js";
+import { pluginFor } from "../../../src/georest/view/static/js/plugins/index.js";
+
+const BASE = "http://127.0.0.1:8765";
+const LEGEND = { classLegendDict: { Forest: "228b22", Water: "1f78b4" }, cogClassValues: { Forest: 1, Water: 2 } };
+const point = { lng: -105.1, lat: 40.5 };
+const SQUARE = { type: "Polygon", coordinates: [[[-105.2, 40.4], [-105.0, 40.4], [-105.0, 40.6], [-105.2, 40.6], [-105.2, 40.4]]] };
+
+// a fetch that answers from a table of url prefix -> JSON body, and records calls
+function fakeFetch(answers) {
+  const calls = [];
+  const f = async (url, init) => {
+    calls.push({ url, init });
+    for (const [prefix, body] of Object.entries(answers)) {
+      if (url.startsWith(prefix)) {
+        if (body instanceof Error) throw body;
+        const status = body && body.__status ? body.__status : 200;
+        return { ok: status < 400, status, json: async () => body, text: async () => (body && body.__text) || "" };
+      }
+    }
+    throw new Error("no answer for " + url);
+  };
+  f.calls = calls;
+  return f;
+}
+
+function setup() {
+  const store = createStore();
+  const api = createMapApi(store, {});
+  const notes = [];
+  return { store, api, notes, notify: (m) => notes.push(m) };
+}
+
+const single = (viz = LEGEND) => ({ id: "layer-1", type: "cog", name: "Land cover", visible: true, viz, source: { id: "ID1", bounds: [-106, 39, -104, 41], maxZoom: 16 } });
+const lapse = (viz = LEGEND) => ({
+  id: "layer-2", type: "cog.timelapse", name: "Land cover", visible: true, viz,
+  source: { frames: [{ label: "2019", id: "A" }, { label: "2020", id: "B" }], bounds: [-106, 39, -104, 41], maxZoom: 16 },
+});
+const doc = (layers, base = BASE) => ({ geoview: 1, title: "", layers, commands: [], cog: { base } });
+
+// ---- the document ----
+
+test("a cog layer becomes a tile layer drawing the server's tiles, carrying its ids", () => {
+  const s = setup();
+  applyDocument({ api: s.api }, doc([single()]), { notify: s.notify });
+  const [l] = s.store.get().layers;
+  assert.equal(l.kind, "tile");
+  assert.equal(l.item({ x: 3, y: 5 }, 9), `${BASE}/cog/ID1/9/3/5.png`);
+  assert.deepEqual(l.viz.cog, { base: BASE, ids: ["ID1"], labels: ["Land cover"] });
+  assert.equal(l.viz.maxZoom, 16);
+  assert.deepEqual(s.notes, []);
+});
+
+test("a cog time lapse becomes a tile time lapse with one frame per id", () => {
+  const s = setup();
+  applyDocument({ api: s.api }, doc([lapse()]), { notify: s.notify });
+  const [l] = s.store.get().layers;
+  assert.equal(l.kind, "tile.timelapse");
+  assert.deepEqual(l.item.map((f) => f.url), [`${BASE}/cog/A/{z}/{x}/{y}.png`, `${BASE}/cog/B/{z}/{x}/{y}.png`]);
+  assert.deepEqual(l.viz.cog, { base: BASE, ids: ["A", "B"], labels: ["2019", "2020"] });
+});
+
+test("a cog layer with no server and no baked tiles is skipped with a reason", () => {
+  const s = setup();
+  applyDocument({ api: s.api }, doc([single()], null), { notify: s.notify });
+  assert.equal(s.store.get().layers.length, 0);
+  assert.match(s.notes[0], /view server/);
+});
+
+// ---- Query ----
+
+const target = (viz, ids = ["ID1"], labels = ["Land cover"]) => ({
+  type: "tileMapService", item: () => "", viz: { ...viz, layerType: "tileMapService", cog: { base: BASE, ids, labels } },
+});
+const layer = { id: "layer-1", name: "Land cover" };
+
+test("Query on a cog layer reads the value and names its class", async () => {
+  const f = fakeFetch({ [`${BASE}/cog/point`]: { bands: ["landcover"], rows: [{ id: "ID1", label: null, values: { landcover: 1 } }] } });
+  const [r] = await cogQuery(target(LEGEND), layer, point, {}, { fetch: f });
+  assert.equal(f.calls[0].url, `${BASE}/cog/point?ids=ID1&lon=-105.1&lat=40.5`);
+  assert.equal(r.kind, "value");
+  const [b] = r.data.bands;
+  assert.equal(b.band, "landcover");
+  assert.equal(b.value, 1);
+  assert.equal(b.label, "Forest");
+  assert.equal(b.color, "#228b22");
+});
+
+test("Query on nodata is a No data card", async () => {
+  const f = fakeFetch({ [`${BASE}/cog/point`]: { bands: ["ndvi"], rows: [{ id: "ID1", values: { ndvi: null } }] } });
+  const [r] = await cogQuery(target({ min: 0, max: 1 }), layer, point, {}, { fetch: f });
+  assert.equal(r.meta, "No data");
+});
+
+test("Query on a cog time lapse is the value series over its frames", async () => {
+  const f = fakeFetch({
+    [`${BASE}/cog/point`]: { bands: ["landcover"], rows: [{ id: "A", label: "2019", values: { landcover: 1 } }, { id: "B", label: "2020", values: { landcover: 2 } }] },
+  });
+  const [r] = await cogQuery(target(LEGEND, ["A", "B"], ["2019", "2020"]), layer, point, {}, { fetch: f });
+  assert.match(f.calls[0].url, /ids=A,B&/);
+  assert.equal(r.kind, "series");
+  assert.deepEqual(r.data.x, ["2019", "2020"]);
+  assert.deepEqual(r.data.series[0].y, [1, 2]);
+  assert.deepEqual(r.data.series[0].labels, ["Forest", "Water"]);
+});
+
+test("Query on a wind layer is speed and direction in its units", async () => {
+  const f = fakeFetch({ [`${BASE}/cog/point`]: { bands: ["u", "v"], rows: [{ id: "W", values: { u: 10, v: 0 }, speed: 36, direction: 270, units: "km/hr" }] } });
+  const [r] = await cogQuery(target({ windParticles: true }, ["W"]), layer, point, {}, { fetch: f });
+  const byBand = Object.fromEntries(r.data.bands.map((b) => [b.band, b]));
+  assert.equal(byBand.Speed.value, 36);
+  assert.match(byBand.Speed.display, /km\/hr/);
+  assert.equal(byBand.Direction.value, 270);
+});
+
+// ---- Chart area ----
+
+const chartLayer = (viz, ids = ["ID1"], labels = ["Land cover"]) => ({
+  id: "layer-1", name: "Land cover", kind: ids.length > 1 ? "tile.timelapse" : "tile", viz: { ...viz, cog: { base: BASE, ids, labels } },
+});
+const ctx = { units: "Hectares", showAs: "area", areaLabel: "Square", areaKey: "k" };
+
+test("Chart area on a classed cog is class areas from the server", async () => {
+  const f = fakeFetch({
+    [`${BASE}/cog/stats`]: { rows: [{ id: "ID1", band: "landcover", value: 1, pixels: 10, area_m2: 9000 }, { id: "ID1", band: "landcover", value: 2, pixels: 5, area_m2: 4500 }], scale_m: 30 },
+  });
+  const out = await cogChart(chartLayer(LEGEND), { geojson: SQUARE }, { params: {} }, { fetch: f });
+  const body = JSON.parse(f.calls[0].init.body);
+  assert.deepEqual(body, { ids: ["ID1"], geometry: SQUARE, stat: "histogram" });
+  const [r] = out.results(ctx);
+  assert.equal(r.kind, "chart");
+  assert.match(r.meta, /30 m/);
+  assert.ok(r.data.columns.includes("Forest") && r.data.columns.includes("Water"));
+});
+
+test("Chart area on a continuous cog time lapse is the mean per frame", async () => {
+  const f = fakeFetch({
+    [`${BASE}/cog/stats`]: { rows: [{ id: "A", band: "ndvi", mean: 0.25, count: 9 }, { id: "B", band: "ndvi", mean: 0.5, count: 9 }], scale_m: 30 },
+  });
+  const out = await cogChart(chartLayer({ min: 0, max: 1, palette: ["000000", "ffffff"] }, ["A", "B"], ["2019", "2020"]), { geojson: SQUARE }, { params: {} }, { fetch: f });
+  assert.equal(JSON.parse(f.calls[0].init.body).stat, "mean");
+  const [r] = out.results(ctx);
+  assert.deepEqual(r.data.rows.map((row) => row.x), ["2019", "2020"]);
+});
+
+test("a Sankey of a classed cog time lapse comes from the transitions route", async () => {
+  const f = fakeFetch({
+    [`${BASE}/cog/transitions`]: { rows: [{ from_id: "A", to_id: "B", from_value: 1, to_value: 2, pixels: 3, area_m2: 2700 }, { from_id: "A", to_id: "B", from_value: 1, to_value: 1, pixels: 7, area_m2: 6300 }], scale_m: 30 },
+  });
+  const out = await cogChart(chartLayer(LEGEND, ["A", "B"], ["2019", "2020"]), { geojson: SQUARE }, { kind: "sankey", periods: [2019, 2020], params: {} }, { fetch: f });
+  assert.deepEqual(JSON.parse(f.calls[0].init.body).ids, ["A", "B"]);
+  const [r] = out.results(ctx);
+  assert.equal(r.kind, "sankey");
+  assert.ok(r.data.links.length >= 1);
+});
+
+test("a server error is an error, not a silent color answer", async () => {
+  const f = fakeFetch({ [`${BASE}/cog/stats`]: { __status: 400, __text: "stat 'x' is not one of histogram, mean" } });
+  await assert.rejects(cogChart(chartLayer(LEGEND), { geojson: SQUARE }, { params: {} }, { fetch: f }), /is not one of/);
+});
+
+// ---- falling back to colors ----
+
+test("an unreachable server falls back to the tile colors, and the card says so", async () => {
+  const plugin = pluginFor("tile");
+  const t = { type: "tileMapService", item: () => "http://127.0.0.1:1/t.png", viz: { ...LEGEND, maxZoom: 16, cog: { base: "http://127.0.0.1:1", ids: ["X"], labels: ["L"] } } };
+  const rs = await plugin.query(t, layer, point, { zoom: 12 });
+  assert.equal(rs.length, 1);
+  assert.ok(rs[0].meta.endsWith(COLOR_NOTE), rs[0].meta);
+});
+
+test("an exported page (no server) reads colors and says so", async () => {
+  const plugin = pluginFor("tile");
+  const t = { type: "tileMapService", item: () => "http://127.0.0.1:1/t.png", viz: { ...LEGEND, maxZoom: 16, cog: { base: null, ids: ["X"], labels: ["L"] } } };
+  const rs = await plugin.query(t, layer, point, { zoom: 12 });
+  assert.ok(rs[0].meta.endsWith(COLOR_NOTE));
+});
+
+test("a wind layer with no server refuses rather than reading encoded colors", async () => {
+  const plugin = pluginFor("tile");
+  const t = { type: "tileMapService", item: () => "", viz: { windParticles: true, cog: { base: null, ids: ["X"], labels: ["L"] } } };
+  await assert.rejects(plugin.query(t, layer, point, { zoom: 12 }), /not reachable/);
+});
+
+test("classes in legend order, only those with values", () => {
+  assert.deepEqual(classesOf({ classLegendDict: { B: "00f", A: "#f00" }, cogClassValues: { A: 3, B: 7 } }), {
+    names: ["B", "A"], values: [7, 3], colors: ["#00f", "#f00"],
+  });
+  assert.equal(classesOf({ classLegendDict: { A: "f00" } }), null);
+});

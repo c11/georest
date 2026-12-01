@@ -38,7 +38,10 @@ export function documentUrl(search, pageUrl) {
 
 const withOpacity = (viz, layer) => (typeof layer.opacity === "number" ? { ...viz, opacity: layer.opacity } : viz);
 
-function addOne(api, layer) {
+// A COG layer's tile URL: the view server's tiles for a source id.
+const cogUrl = (base, id) => `${base}/cog/${encodeURIComponent(id)}/{z}/{x}/{y}.png`;
+
+function addOne(api, layer, doc) {
   const viz = withOpacity({ ...(layer.viz || {}) }, layer);
   const src = layer.source || {};
   const name = layer.name;
@@ -62,6 +65,25 @@ function addOne(api, layer) {
   if (t === "xyz.timelapse") {
     if (!Array.isArray(src.frames) || !src.frames.length) throw new Error("A tile time lapse needs frames in its source.");
     return api.addTileTimeLapse(src.frames, { ...viz, maxZoom: src.maxZoom === undefined ? viz.maxZoom : src.maxZoom }, name, visible);
+  }
+  if (t === "cog" || t === "cog.timelapse") {
+    // tiles from the view server (cog.base), or baked into an exported page
+    const base = doc && doc.cog && doc.cog.base ? String(doc.cog.base).replace(/\/$/, "") : null;
+    const frames = t === "cog" ? [{ label: name, id: src.id, baked: src.baked }] : src.frames || [];
+    if (!frames.length) throw new Error("A COG time lapse needs frames in its source.");
+    const urls = frames.map((f) => {
+      if (f.baked && f.baked.url) return String(f.baked.url);
+      if (base && f.id) return cogUrl(base, f.id);
+      throw new Error("This COG layer's tiles come from georest's view server, which this page cannot reach.");
+    });
+    const cog = { base, ids: frames.map((f) => f.id), labels: frames.map((f) => String(f.label)) };
+    const maxZoom = src.maxZoom === undefined ? viz.maxZoom : src.maxZoom;
+    if (t === "cog") {
+      const tmpl = urls[0];
+      const urlFor = (c, z) => tmpl.replace("{x}", c.x).replace("{y}", c.y).replace("{z}", z);
+      return api.addLayer(urlFor, { ...viz, layerType: "tileMapService", maxZoom, cog }, name, visible);
+    }
+    return api.addTileTimeLapse(frames.map((f, i) => ({ label: String(f.label), url: urls[i] })), { ...viz, maxZoom, cog }, name, visible);
   }
   if (t.startsWith("esri.")) {
     return api.addEsriLayer(src.url, { ...viz, esriKind: t === "esri.timelapse" ? viz.esriKind : t, esri: { ...(src.options || {}), ...(viz.esri || {}) }, timelapse: t === "esri.timelapse" }, name, visible);
@@ -102,7 +124,7 @@ export function applyDocument(target, doc, opts = {}) {
   }
   (doc.layers || []).forEach((layer) => {
     try {
-      addOne(api, layer);
+      addOne(api, layer, doc);
       layers++;
     } catch (e) {
       skipped++;
