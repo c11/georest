@@ -29,7 +29,7 @@ def test_classify_knows_stac_results():
     assert classify({"type": "Feature", "properties": {}, "geometry": {"type": "Point", "coordinates": [0, 0]}})[0] is None
 
 
-def test_a_scene_row_is_a_layer_with_its_stac_legend(files):
+def test_a_scene_row_is_a_layer_with_its_stac_legend(files):  # noqa: F811 - the files fixture, imported
     items = [scene("a", "lulc", {"data": files["full"]})]
     m = mapper()
     with patched_stac(fetch_json=web_for(files, items)):
@@ -40,7 +40,7 @@ def test_a_scene_row_is_a_layer_with_its_stac_legend(files):
     assert "asset" not in layer["viz"]
 
 
-def test_a_scenes_frame_is_a_time_lapse_by_date(files):
+def test_a_scenes_frame_is_a_time_lapse_by_date(files):  # noqa: F811 - the files fixture, imported
     items = [scene("l", "lulc", {"data": files["left"]}, dt="2024-07-01T18:00:00Z", cloud=20),
              scene("r", "lulc", {"data": files["right"]}, dt="2024-07-01T18:05:00Z", cloud=3),
              scene("f", "lulc", {"data": files["full"]}, dt="2024-07-11T18:00:00Z")]
@@ -55,7 +55,7 @@ def test_a_scenes_frame_is_a_time_lapse_by_date(files):
     assert "by" not in layer["viz"]
 
 
-def test_add_layer_with_a_scenes_frame_is_one_mosaic(files):
+def test_add_layer_with_a_scenes_frame_is_one_mosaic(files):  # noqa: F811 - the files fixture, imported
     items = [scene("l", "lulc", {"data": files["left"]}, cloud=20), scene("r", "lulc", {"data": files["right"]}, cloud=3)]
     df = pd.DataFrame([row("l", cloud=20), row("r", cloud=3)])
     m = mapper()
@@ -77,7 +77,7 @@ def test_center_object_on_scenes_fits_their_boxes():
     assert m.document()["view"] == {"bounds": [-106, 39, -104, 41]}
 
 
-def test_the_document_carries_ids_not_links(files):
+def test_the_document_carries_ids_not_links(files):  # noqa: F811 - the files fixture, imported
     items = [scene("a", "lulc", {"data": files["full"]})]
     m = mapper()
     with patched_stac(fetch_json=web_for(files, items)):
