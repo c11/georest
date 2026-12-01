@@ -46,6 +46,18 @@ kind:
     `GS_NO_SIGN_REQUEST=YES`).
   The COG checks (valid, small non-COG warning, large non-COG refusal,
   unknown size) run for every remote kind, not only https.
+- Tests and examples share their data and, where possible, their code
+  (the user's request): the test COGs from Task 10's script are the
+  fixtures the offline tests use (generated into the test's temp folder by
+  the same `make_test_cogs` function until Task 10 commits them), and
+  `cog_examples.ipynb` is itself a test. `tests/test_cog_examples.py`
+  executes it with nbclient; the offline cells run in every suite run and
+  the remote cells only with `-m live`. The notebook's analysis cells end in
+  short checks a reader can also read as documentation (a class total that
+  must equal the drawn area, a transition count that must match the
+  Sankey's), so a broken example fails the suite. Every new public
+  function's docstring example runs under the existing docstring example
+  test.
 - Live tests (`@pytest.mark.live`, `tests/cog/test_live_remote.py`) repeat
   the analysis and route checks against real public objects: one HTTPS COG,
   one `s3://` COG with no signing (the Copernicus DEM bucket), one `gs://`
