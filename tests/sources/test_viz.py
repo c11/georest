@@ -1,0 +1,143 @@
+import numpy as np
+import pytest
+
+from georest.sources import SourceInfo
+from georest.sources._viz import WIND_TILE_MAX_MS, WIND_TILE_MIN_MS, colorize, legend_viz, plan_for
+
+INFO1 = SourceInfo(bands=("ndvi",), dtype="float32", nodata=-9999, classes={}, bounds_4326=(0, 0, 1, 1),
+                   crs="EPSG:5070", resolution=30.0)
+LC = SourceInfo(bands=("landcover",), dtype="uint8", nodata=0,
+                classes={"landcover": {1: ("Forest", "#228b22"), 2: ("Water", "#1f78b4")}},
+                bounds_4326=(0, 0, 1, 1), crs="EPSG:5070", resolution=30.0)
+RGB = SourceInfo(bands=("red", "green", "blue"), dtype="uint8", nodata=None, classes={},
+                 bounds_4326=(0, 0, 1, 1), crs="EPSG:5070", resolution=30.0)
+UV = SourceInfo(bands=("u", "v"), dtype="float32", nodata=None, classes={}, bounds_4326=(0, 0, 1, 1),
+                crs="EPSG:4326", resolution=0.01)
+
+
+def ma(rows, mask=None, bands=1):
+    a = np.asarray(rows, dtype=float)
+    a = a[None] if a.ndim == 2 else a
+    return np.ma.MaskedArray(a, mask=np.zeros(a.shape, bool) if mask is None else mask)
+
+
+def pixels(rgba):
+    """[(r, g, b, a)] along the first row."""
+    return [tuple(int(v) for v in rgba[:, 0, i]) for i in range(rgba.shape[2])]
+
+
+def test_palette_ramp_endpoints_and_middle():
+    rgba = colorize(ma([[0.0, 0.5, 1.0]]), plan_for({"min": 0, "max": 1, "palette": "000000,ff0000"}, INFO1))
+    assert rgba.dtype == np.uint8 and rgba.shape == (4, 1, 3)
+    assert pixels(rgba) == [(0, 0, 0, 255), (128, 0, 0, 255), (255, 0, 0, 255)]
+
+
+def test_values_beyond_min_and_max_clamp_to_the_ends():
+    rgba = colorize(ma([[-5.0, 9.0]]), plan_for({"min": 0, "max": 1, "palette": ["000000", "ffffff"]}, INFO1))
+    assert pixels(rgba) == [(0, 0, 0, 255), (255, 255, 255, 255)]
+
+
+def test_three_stop_palette():
+    plan = plan_for({"min": 0, "max": 2, "palette": ["ff0000", "00ff00", "0000ff"]}, INFO1)
+    assert pixels(colorize(ma([[0.0, 1.0, 2.0]]), plan)) == [(255, 0, 0, 255), (0, 255, 0, 255), (0, 0, 255, 255)]
+
+
+def test_masked_pixels_are_transparent():
+    rgba = colorize(ma([[0.2, 0.4]], mask=np.array([[[True, False]]])), plan_for({"min": 0, "max": 1}, INFO1))
+    assert rgba[3, 0, 0] == 0 and rgba[3, 0, 1] == 255
+
+
+def test_classes_from_file_metadata_with_autoviz():
+    plan = plan_for({"autoViz": True}, LC)
+    assert plan.mode == "classes"
+    assert pixels(colorize(ma([[1, 2]]), plan)) == [(0x22, 0x8B, 0x22, 255), (0x1F, 0x78, 0xB4, 255)]
+
+
+def test_classes_are_the_default_for_a_classed_band():
+    assert plan_for({}, LC).mode == "classes"
+    assert plan_for(None, LC).mode == "classes"
+
+
+def test_value_outside_the_classes_is_transparent():
+    rgba = colorize(ma([[1, 7]]), plan_for({}, LC))
+    assert rgba[3, 0, 0] == 255 and rgba[3, 0, 1] == 0
+
+
+def test_class_legend_dict_with_values():
+    plan = plan_for({"classLegendDict": {"Old": "#ff0000"}, "cogClassValues": {"Old": 2}}, LC)
+    assert pixels(colorize(ma([[2, 1]]), plan)) == [(255, 0, 0, 255), (0, 0, 0, 0)]
+
+
+def test_class_legend_dict_names_from_the_file():
+    plan = plan_for({"classLegendDict": {"Water": "000000"}}, LC)
+    assert pixels(colorize(ma([[2]]), plan)) == [(0, 0, 0, 255)]
+
+
+def test_class_legend_dict_with_unknown_names_says_what_is_missing():
+    with pytest.raises(ValueError, match="cogClassValues"):
+        plan_for({"classLegendDict": {"Snow": "ffffff"}}, LC)
+
+
+def test_palette_viz_overrides_the_file_classes():
+    assert plan_for({"min": 0, "max": 5, "palette": "000000,ffffff"}, LC).mode == "palette"
+
+
+def test_rgb_min_max_per_band_and_gamma():
+    plan = plan_for({"bands": ["red", "green", "blue"], "min": [0, 0, 0], "max": [100, 200, 255],
+                     "gamma": 1}, RGB)
+    assert plan.mode == "rgb"
+    data = ma(np.array([[[50]], [[50]], [[255]]]))
+    assert pixels(colorize(data, plan)) == [(128, 64, 255, 255)]
+    bright = plan_for({"bands": "red,green,blue", "min": 0, "max": 255, "gamma": 2}, RGB)
+    # gamma brightens the middle, as Earth Engine's: (x ** (1 / gamma))
+    assert pixels(colorize(ma(np.array([[[64]], [[64]], [[64]]])), bright))[0][0] == round(255 * (64 / 255) ** 0.5)
+
+
+def test_rgb_pixel_masked_in_any_band_is_transparent():
+    mask = np.array([[[False]], [[True]], [[False]]])
+    plan = plan_for({"bands": ["red", "green", "blue"], "min": 0, "max": 255}, RGB)
+    assert colorize(ma(np.array([[[1]], [[1]], [[1]]]), mask=mask), plan)[3, 0, 0] == 0
+
+
+def test_wind_encoding_matches_geeviz():
+    assert (WIND_TILE_MIN_MS, WIND_TILE_MAX_MS) == (-40.0, 40.0)
+    plan = plan_for({"windParticles": True}, UV)
+    assert plan.mode == "wind" and plan.bands == ["u", "v"]
+    data = ma(np.array([[[-40, 0, 40, 99]], [[40, 0, -40, -99]]]))
+    assert pixels(colorize(data, plan)) == [(0, 255, 0, 255), (128, 128, 0, 255), (255, 0, 0, 255),
+                                            (255, 0, 0, 255)]
+
+
+def test_missing_min_max_for_a_continuous_band_says_what_to_add():
+    with pytest.raises(ValueError, match="min.*max"):
+        plan_for({"palette": "000000,ffffff"}, INFO1)
+
+
+def test_two_bands_without_wind_is_refused():
+    with pytest.raises(ValueError, match="one or three"):
+        plan_for({"bands": ["u", "v"], "min": 0, "max": 1}, UV)
+
+
+def test_unknown_band_is_named():
+    with pytest.raises(ValueError, match="nir"):
+        plan_for({"bands": "nir", "min": 0, "max": 1}, INFO1)
+
+
+def test_palette_accepts_hash_and_comma_string_and_short_hex():
+    a = plan_for({"min": 0, "max": 1, "palette": "#000000, #f00"}, INFO1)
+    b = plan_for({"min": 0, "max": 1, "palette": ["000000", "ff0000"]}, INFO1)
+    assert a.palette == b.palette == [(0, 0, 0), (255, 0, 0)]
+
+
+def test_bad_color_is_named():
+    with pytest.raises(ValueError, match="blurple"):
+        plan_for({"min": 0, "max": 1, "palette": ["blurple"]}, INFO1)
+
+
+def test_legend_viz_for_classes_and_palette():
+    assert legend_viz(plan_for({}, LC), LC) == {
+        "classLegendDict": {"Forest": "228b22", "Water": "1f78b4"},
+        "cogClassValues": {"Forest": 1, "Water": 2}}
+    assert legend_viz(plan_for({"min": 0, "max": 1, "palette": "#000000,#ffffff"}, INFO1), INFO1) == {
+        "palette": ["000000", "ffffff"], "min": 0, "max": 1}
+    assert legend_viz(plan_for({"windParticles": True}, UV), UV) == {}
