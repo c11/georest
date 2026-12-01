@@ -12,6 +12,10 @@ from georest.sources import STATS, Collection, SourceInfo, Window
 
 
 class SourceContract:
+    #: the viz the render test draws with: a subclass for continuous data
+    #: (no classes in the file) sets min and max
+    RENDER_VIZ = {}
+
     def test_describe_is_source_info_with_sane_bounds(self, make_source):
         src, _ = make_source
         info = src.describe()
@@ -22,7 +26,7 @@ class SourceContract:
 
     def test_render_is_rgba_uint8_of_the_asked_size(self, make_source):
         src, inside = make_source
-        img = src.render(inside, "EPSG:4326", 64, 32, {})
+        img = src.render(inside, "EPSG:4326", 64, 32, self.RENDER_VIZ)
         assert img.dtype == np.uint8 and img.shape == (4, 32, 64)
 
     def test_read_inside_has_data_and_areas(self, make_source):

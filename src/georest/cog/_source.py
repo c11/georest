@@ -1,0 +1,310 @@
+"""COGSource: a Cloud Optimized GeoTIFF, local or remote, as a georest source.
+
+Tiles, renders, points and statistics come from rio-tiler. Each call opens
+its own reader, so the threaded view server can serve many tiles at once.
+
+Copyright 2026 Ryan Rock and Ian Housman
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+"""
+from __future__ import annotations
+
+import math
+import os
+
+import numpy as np
+import pandas as pd
+import rasterio
+from rasterio.crs import CRS
+from rasterio.features import geometry_mask, rasterize
+from rasterio.transform import from_bounds
+from rasterio.warp import transform_bounds, transform_geom
+from rio_tiler.errors import PointOutsideBounds, TileOutsideBounds
+from rio_tiler.io import Reader
+from rio_tiler.utils import render as _encode
+
+from ..sources import Collection, Source, SourceInfo, Window, geometry_of
+from ..sources._viz import colorize, parse_color, plan_for
+from ._check import GDAL_DEFAULTS, checked_path
+from ._write import read_classes
+
+#: The most pixels one read (a statistic, a transition) takes; larger areas
+#: are read at a coarser scale, and the result says which.
+MAX_READ_PIXELS = 4_000_000
+
+#: The WGS84 authalic radius: a sphere with the ellipsoid's surface area.
+AUTHALIC_RADIUS_M = 6371007.181
+
+TILE_SIZE = 256
+
+
+def _transparent_png(size=TILE_SIZE) -> bytes:
+    return _encode(np.zeros((3, size, size), np.uint8), mask=np.zeros((size, size), np.uint8), img_format="PNG")
+
+
+#: A fully transparent 256 px tile: what a request outside a file's extent gets
+TRANSPARENT_PNG = _transparent_png()
+
+
+def encode_png(rgba: np.ndarray) -> bytes:
+    """PNG bytes for RGBA uint8 (4, rows, cols)."""
+    return _encode(rgba[:3], mask=rgba[3], img_format="PNG")
+
+
+def _row_areas(bounds, rows, cols, crs) -> np.ndarray:
+    """Each pixel's ground area in square meters, (rows, 1): constant for a
+    projected CRS, by latitude for a geographic one."""
+    left, bottom, right, top = bounds
+    crs = CRS.from_user_input(crs)
+    if crs.is_geographic:
+        lats = np.radians(np.linspace(top, bottom, rows + 1))
+        dlon = math.radians((right - left) / cols)
+        band = np.abs(np.sin(lats[:-1]) - np.sin(lats[1:]))
+        return (AUTHALIC_RADIUS_M ** 2 * dlon * band)[:, None]
+    unit = crs.linear_units_factor[1] if crs.linear_units_factor else 1.0
+    px = abs((right - left) / cols * unit) * abs((top - bottom) / rows * unit)
+    return np.full((rows, 1), px)
+
+
+class COGSource(Source):
+    """A COG at ``src``: a local path, ``https://``, ``s3://``, ``gs://`` or a
+    GDAL ``/vsi`` path. The file is checked once here (see
+    ``georest.cog.checked_path``); ``gdal_env`` holds GDAL settings for this
+    file only (credentials, endpoints, ``AWS_NO_SIGN_REQUEST``).
+
+        >>> src = COGSource("https://example.com/landcover.tif")
+        >>> src.reduce([-105.3, 40.0, -105.0, 40.2], "histogram")
+    """
+
+    def __init__(self, src, gdal_env=None):
+        self.src = str(src)
+        self.gdal_env = dict(gdal_env or {})
+        self.path = checked_path(self.src, gdal_env=self.gdal_env)
+        self._info = None
+
+    def __repr__(self):
+        return f"COGSource({self.src!r})"
+
+    def _env(self):
+        return rasterio.Env(**{**GDAL_DEFAULTS, **self.gdal_env})
+
+    def _reader(self):
+        return Reader(self.path)
+
+    def describe(self) -> SourceInfo:
+        if self._info is None:
+            with self._env(), rasterio.open(self.path) as ds:
+                bands = tuple(d or f"b{i + 1}" for i, d in enumerate(ds.descriptions))
+                self._info = SourceInfo(
+                    bands=bands, dtype=ds.dtypes[0], nodata=ds.nodata, classes=read_classes(ds),
+                    bounds_4326=tuple(transform_bounds(ds.crs, "EPSG:4326", *ds.bounds, densify_pts=21)),
+                    crs=ds.crs.to_string(), resolution=float(ds.res[0]), kind="raster")
+        return self._info
+
+    def _indexes(self, plan):
+        bands = self.describe().bands
+        return [bands.index(b) + 1 for b in plan.bands]
+
+    # ---- pictures ----
+    def tile(self, z, x, y, plan) -> bytes:
+        """A 256 px Web Mercator tile as PNG; outside the file, transparent."""
+        n = 2 ** int(z)
+        if not (0 <= int(x) < n and 0 <= int(y) < n):
+            return TRANSPARENT_PNG
+        try:
+            with self._env(), self._reader() as r:
+                img = r.tile(int(x), int(y), int(z), tilesize=TILE_SIZE, indexes=self._indexes(plan))
+        except TileOutsideBounds:
+            return TRANSPARENT_PNG
+        rgba = colorize(img.array, plan)
+        if not rgba[3].any():
+            return TRANSPARENT_PNG
+        return encode_png(rgba)
+
+    def render(self, bounds, crs, width, height, viz, *, geometry=None, clip=False, outline=None, scale=None,
+               transform=None) -> np.ndarray:
+        plan = plan_for(viz, self.describe())
+        try:
+            with self._env(), self._reader() as r:
+                img = r.part(tuple(bounds), dst_crs=CRS.from_user_input(crs), bounds_crs=CRS.from_user_input(crs),
+                             width=int(width), height=int(height), indexes=self._indexes(plan))
+            rgba = colorize(img.array, plan)
+        except TileOutsideBounds:
+            rgba = np.zeros((4, int(height), int(width)), np.uint8)
+        if geometry is not None and (clip or outline):
+            t = from_bounds(*bounds, int(width), int(height))
+            geom = transform_geom("EPSG:4326", crs, geometry_of(geometry))
+            if clip:
+                outside = _geometry_mask([geom], (int(height), int(width)), t)
+                rgba[:, outside] = 0
+            if outline:
+                edge = rasterize([(_boundary(geom), 1)], out_shape=(int(height), int(width)), transform=t,
+                                 all_touched=True, fill=0).astype(bool)
+                r_, g_, b_ = parse_color(outline)
+                rgba[0][edge], rgba[1][edge], rgba[2][edge], rgba[3][edge] = r_, g_, b_, 255
+        return rgba
+
+    # ---- numbers ----
+    def read(self, geometry, *, crs=None, bounds=None, shape=None, scale=None) -> Window:
+        geom = geometry_of(geometry)
+        with self._env(), self._reader() as r:
+            ds = r.dataset
+            if crs is not None and bounds is not None and shape is not None:
+                # on another window's grid exactly (transitions)
+                dst = CRS.from_user_input(crs)
+                rows, cols = int(shape[0]), int(shape[1])
+                b = tuple(bounds)
+            else:
+                dst = CRS.from_user_input(crs) if crs is not None else ds.crs
+                b, rows, cols = self._grid(ds, dst, geom, scale)
+            img = r.part(b, dst_crs=dst, bounds_crs=dst, width=cols, height=rows)
+        inside = ~_geometry_mask([transform_geom("EPSG:4326", dst, geom)], (rows, cols),
+                                 from_bounds(*b, cols, rows))
+        data = img.array
+        mask = np.ma.getmaskarray(data) | ~inside[None]
+        data = np.ma.MaskedArray(np.asarray(data.data), mask=mask)
+        areas = _row_areas(b, rows, cols, dst)
+        return Window(data=data, bounds=b, crs=dst.to_string(), pixel_area_m2=areas,
+                      scale_m=float(math.sqrt(areas.mean())))
+
+    @staticmethod
+    def _grid(ds, dst, geom, scale):
+        """(bounds, rows, cols) covering geom in dst: the file's own pixel grid
+        when dst is its CRS (so native pixels are read, not resampled),
+        coarsened by whole steps until it fits MAX_READ_PIXELS."""
+        gb = transform_bounds("EPSG:4326", dst, *_bbox(geom), densify_pts=21)
+        if dst == ds.crs:
+            x0, y0 = ds.transform.c, ds.transform.f
+            rx, ry = abs(ds.transform.a), abs(ds.transform.e)
+        else:
+            x0, y0 = gb[0], gb[3]
+            fb = transform_bounds(ds.crs, dst, *ds.bounds, densify_pts=21)
+            rx = ry = max((fb[2] - fb[0]) / ds.width, (fb[3] - fb[1]) / ds.height)
+        if scale:
+            unit = dst.linear_units_factor[1] if (not dst.is_geographic and dst.linear_units_factor) else 1.0
+            rx = ry = max(rx, float(scale) / unit) if not dst.is_geographic else rx
+        step = 1
+        while True:
+            sx, sy = rx * step, ry * step
+            left = x0 + math.floor((gb[0] - x0) / sx) * sx
+            right = x0 + math.ceil((gb[2] - x0) / sx) * sx
+            top = y0 - math.floor((y0 - gb[3]) / sy) * sy
+            bottom = y0 - math.ceil((y0 - gb[1]) / sy) * sy
+            cols = max(1, round((right - left) / sx))
+            rows = max(1, round((top - bottom) / sy))
+            if rows * cols <= MAX_READ_PIXELS:
+                return (left, bottom, right, top), rows, cols
+            step = max(step + 1, math.ceil(step * math.sqrt(rows * cols / MAX_READ_PIXELS)))
+
+    def sample_points(self, lon, lat) -> pd.DataFrame:
+        lons, lats = np.atleast_1d(lon).astype(float), np.atleast_1d(lat).astype(float)
+        bands = self.describe().bands
+        rows = []
+        with self._env(), self._reader() as r:
+            for i, (x, y) in enumerate(zip(lons, lats)):
+                row = {"point": i}
+                try:
+                    pt = r.point(float(x), float(y))
+                    vals = np.ma.asarray(pt.array if hasattr(pt, "array") else pt.data)
+                    for b, v, m in zip(bands, np.asarray(vals.data).ravel(), np.ma.getmaskarray(vals).ravel()):
+                        row[b] = np.nan if m else _plain(v)
+                except PointOutsideBounds:
+                    row.update(dict.fromkeys(bands, np.nan))
+                rows.append(row)
+        return pd.DataFrame(rows, columns=["point", *bands])
+
+
+def _geometry_mask(geoms, shape, transform):
+    """True outside the geometries."""
+    return geometry_mask(geoms, out_shape=shape, transform=transform)
+
+
+def _plain(v):
+    f = float(v)
+    return int(f) if f.is_integer() else f
+
+
+def _bbox(geom) -> tuple:
+    xs, ys = [], []
+
+    def walk(c):
+        if isinstance(c, (list, tuple)) and c and isinstance(c[0], (int, float)):
+            xs.append(c[0])
+            ys.append(c[1])
+        elif isinstance(c, (list, tuple)):
+            for x in c:
+                walk(x)
+
+    if geom.get("type") == "GeometryCollection":
+        for g in geom.get("geometries") or []:
+            walk(g.get("coordinates"))
+    else:
+        walk(geom.get("coordinates"))
+    if not xs:
+        raise ValueError("The area has no coordinates.")
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def _boundary(geom) -> dict:
+    """A polygon's rings as lines, for drawing its outline."""
+    t = geom.get("type")
+    if t == "Polygon":
+        return {"type": "MultiLineString", "coordinates": geom["coordinates"]}
+    if t == "MultiPolygon":
+        return {"type": "MultiLineString", "coordinates": [ring for poly in geom["coordinates"] for ring in poly]}
+    if t == "GeometryCollection":
+        lines = []
+        for g in geom.get("geometries") or []:
+            lines.extend(_boundary(g)["coordinates"])
+        return {"type": "MultiLineString", "coordinates": lines}
+    return geom
+
+
+def open_cog(cogs, gdal_env=None):
+    """A COGSource for one COG, or a Collection for a list (labeled by file
+    name) or a ``{label: cog}`` dict. COGSource and Collection pass through."""
+    if isinstance(cogs, (Source, Collection)):
+        return cogs
+    if isinstance(cogs, dict):
+        return Collection([(k, open_cog(v, gdal_env)) for k, v in cogs.items()])
+    if isinstance(cogs, (list, tuple)):
+        return Collection([(_stem(c), open_cog(c, gdal_env)) for c in cogs])
+    return COGSource(cogs, gdal_env=gdal_env)
+
+
+def _stem(c) -> str:
+    s = getattr(c, "src", c)
+    return os.path.splitext(os.path.basename(str(s).rstrip("/")))[0]
+
+
+def point_values(cogs, lon, lat, gdal_env=None) -> pd.DataFrame:
+    """Band values at points, from one COG or a series (a "label" column per
+    COG). NaN where there is no data.
+
+        >>> point_values(["lc2019.tif", "lc2020.tif"], -105.1, 40.5)
+    """
+    return open_cog(cogs, gdal_env).sample_points(lon, lat)
+
+
+def zonal_stats(cogs, geometry, thematic=None, stat=None, label=None, gdal_env=None) -> pd.DataFrame:
+    """Statistics inside an area, from one COG or a series.
+
+    Thematic bands (bands with classes in the file, or ``thematic=True``) get
+    class areas ("histogram"); others the mean, unless ``stat`` says
+    otherwise. With ``label``, ``geometry`` is features and each gets rows.
+
+        >>> zonal_stats("landcover.tif", [-105.3, 40.0, -105.0, 40.2])
+    """
+    src = open_cog(cogs, gdal_env)
+    if stat is None:
+        classed = bool(src.describe().classes) if thematic is None else bool(thematic)
+        stat = "histogram" if classed else "mean"
+    return src.reduce(geometry, stat, label=label)
+
+
+__all__ = ["COGSource", "MAX_READ_PIXELS", "TRANSPARENT_PNG", "encode_png", "open_cog", "point_values",
+           "zonal_stats"]

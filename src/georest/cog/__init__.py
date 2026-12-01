@@ -29,7 +29,17 @@ except ImportError as e:  # pragma: no cover - depends on the install
 REMOTE_NON_COG_MAX_BYTES = 50 * 1024 * 1024
 
 from ._check import cache_dir, checked_path, gdal_path, is_remote  # noqa: E402
+from ._source import (  # noqa: E402
+    MAX_READ_PIXELS,
+    TRANSPARENT_PNG,
+    COGSource,
+    encode_png,
+    open_cog,
+    point_values,
+    zonal_stats,
+)
 from ._write import read_classes, to_cog, write_cog  # noqa: E402
 
-__all__ = ["REMOTE_NON_COG_MAX_BYTES", "cache_dir", "checked_path", "gdal_path", "is_remote", "read_classes",
+__all__ = ["COGSource", "MAX_READ_PIXELS", "TRANSPARENT_PNG", "encode_png", "open_cog", "point_values",
+           "zonal_stats", "REMOTE_NON_COG_MAX_BYTES", "cache_dir", "checked_path", "gdal_path", "is_remote", "read_classes",
            "to_cog", "write_cog"]
