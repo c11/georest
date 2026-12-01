@@ -25,6 +25,67 @@ import numpy as np
 WIND_TILE_MIN_MS = -40.0
 WIND_TILE_MAX_MS = 40.0
 
+#: Multiplier from meters/second.
+#:
+#: ``kt`` is here because it is what wind is actually reported in
+#: outside of research: METAR and TAF, NWS marine forecasts, every
+#: aviation product, and windy.com's own default. A knot is one nautical
+#: mile per hour and a nautical mile is defined as exactly 1852 m, so
+#: the multiplier is exactly 3600/1852 -- not an approximation anyone
+#: should retype.
+SPEED_UNITS = {
+    "m/s": 1.0,
+    "km/hr": 3.6,
+    "mi/hr": 2.236936292054402,
+    "kt": 3600.0 / 1852.0,
+}
+
+
+#: Spellings people actually write, mapped to the keys above. "mph" is
+#: how every weather product and every person writes miles per hour;
+#: rejecting it cost a failed call and a retry in real sessions.
+_SPEED_UNIT_ALIASES = {
+    "mph": "mi/hr", "mi/h": "mi/hr", "mile/hr": "mi/hr", "miles/hr": "mi/hr",
+    "kph": "km/hr", "km/h": "km/hr", "kmh": "km/hr", "kmph": "km/hr",
+    "knot": "kt", "knots": "kt", "kts": "kt", "kn": "kt",
+    "mps": "m/s", "m s-1": "m/s", "ms-1": "m/s",
+}
+
+
+def speed_units(units):
+    """Canonical :data:`SPEED_UNITS` key for *units*, accepting common
+    spellings (``"mph"``, ``"kph"``, ``"knots"``...) case-insensitively."""
+    key = str(units).strip()
+    if key in SPEED_UNITS:
+        return key
+    low = key.lower()
+    for k in SPEED_UNITS:
+        if k.lower() == low:
+            return k
+    if low in _SPEED_UNIT_ALIASES:
+        return _SPEED_UNIT_ALIASES[low]
+    raise ValueError(
+        f"units must be one of {sorted(SPEED_UNITS)} "
+        f"(also accepted: mph, kph, km/h, knots, kts, mps); got {units!r}")
+
+
+def speed_direction(u, v, units="m/s"):
+    """Wind speed in ``units`` and the direction it blows FROM, in degrees
+    clockwise from north (meteorological convention), from u (toward the
+    east) and v (toward the north) in m/s. Scalars or arrays; NaN stays NaN.
+
+        >>> speed_direction(10, 0, "m/s")   # a west wind
+        (10.0, 270.0)
+    """
+    u = np.asarray(u, dtype=float)
+    v = np.asarray(v, dtype=float)
+    speed = np.hypot(u, v) * SPEED_UNITS[speed_units(units)]
+    direction = np.mod(np.degrees(np.arctan2(-u, -v)), 360.0)
+    if speed.ndim == 0:
+        return float(speed), float(direction)
+    return speed, direction
+
+
 _HEX = re.compile(r"^[0-9a-fA-F]{3}([0-9a-fA-F]{3})?$")
 
 
