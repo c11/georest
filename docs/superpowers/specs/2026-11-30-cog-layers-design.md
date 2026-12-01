@@ -2,6 +2,12 @@
 
 ## Intent
 
+This is phase 1 (COG layers) and phase 3 (HRRR and WindNinja) of the
+roadmap in `2026-12-01-sources-roadmap-design.md`. The COG is the first
+implementation of that roadmap's source interface (`describe`, `render`,
+`sample_points`, `reduce`); the charts, pictures and reports for COGs come
+in phase 2, when the outputs move to `georest.output`.
+
 georest's map (`georest.view`, the geoView viewer) shows ArcGIS services,
 XYZ tile services and GeoJSON, but no raster of the user's own. Anything
 raster today goes through Earth Engine (geeViz). This adds the missing
@@ -54,8 +60,8 @@ all of it.
 - Writing or editing rasters beyond a small `write_cog` helper.
 - Reprojection choices exposed to the user: tiles are Web Mercator; values
   are read in the file's own CRS.
-- Non-COG formats (NetCDF, Zarr). A plain GeoTIFF without tiling still
-  works locally (slower); remote non-COG files are refused with a message.
+- Zarr and other cloud formats that are not GDAL rasters. Files that are
+  not COGs are handled as in "Checking that a source is a COG" below.
 
 ## Anti-goals
 
@@ -119,6 +125,10 @@ later.
   with the local server under an unguessable id (`secrets.token_urlsafe`);
   the map document carries only the id. The server serves only registered
   ids. This is the same shape as the later hosted service's link tokens.
+- `georest.sources.cog.COGSource` implements the roadmap's source
+  interface; a time lapse is a `Collection` of them. The routes below are
+  thin: each calls one source method and serializes the result, so phase 2's
+  charts and pictures reuse exactly the same code.
 - New routes on the local server (all GET unless noted):
   - `/cog/{id}/tiles/{z}/{x}/{y}.png?{render params}`: a 256 px Web Mercator
     tile. Render params come from the layer's viz, serialized by Python
@@ -229,8 +239,8 @@ warning and is served; a large remote non-COG is not served.
   script, HRRR and WindNinja.
 - `georest.cog.point_values(cogs, lon, lat)` and
   `georest.cog.zonal_stats(cogs, geometry, thematic=None)` returning pandas
-  DataFrames: the same computations the server routes use, for analysis
-  without a map.
+  DataFrames: conveniences over the source's `sample_points` and `reduce`,
+  for analysis without a map.
 
 ### Test COGs and the COG example notebook
 
