@@ -26,8 +26,8 @@ def _is_box(obj) -> bool:
 def _box(obj) -> dict:
     w, s, e, n = (float(v) for v in obj)
     if not (w < e and s < n):
-        raise ValueError(f"A box is [west, south, east, north] with west < east and south < north; got {list(obj)!r}."
-                         )
+        raise ValueError("A box is [west, south, east, north] with west < east and south < north; "
+                         f"got {list(obj)!r}.")
     return {"type": "Polygon", "coordinates": [[[w, s], [e, s], [e, n], [w, n], [w, s]]]}
 
 
@@ -75,8 +75,8 @@ def features_of(obj, label=None) -> list:
         if label is not None:
             props = (f.get("properties") if isinstance(f, dict) else None) or {}
             if label not in props:
-                raise ValueError(f"No property {label!r} on a feature to label it by; its properties are {sorted(props)}."
-                                 )
+                raise ValueError(f"No property {label!r} on a feature to label it by; "
+                                 f"its properties are {sorted(props)}.")
             out.append((props[label], geometry_of(f)))
         else:
             out.append((None, geometry_of(f)))

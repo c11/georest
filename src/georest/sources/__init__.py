@@ -16,14 +16,14 @@ You may obtain a copy of the License at
     http://www.apache.org/licenses/LICENSE-2.0
 """
 from ._base import (
-           STATS,
-           TRANSITION_COLUMNS,
-           Collection,
-           Source,
-           SourceInfo,
-           Window,
-           check_options,
-           summarize,
+    STATS,
+    TRANSITION_COLUMNS,
+    Collection,
+    Source,
+    SourceInfo,
+    Window,
+    check_options,
+    summarize,
 )
 from ._geom import features_of, geometry_of
 
