@@ -180,7 +180,8 @@ The user chose 1.
   writes small clips near Fort Collins, Colorado, to `examples/data/`
   (a few MB in all), with `SOURCES.md` naming each dataset, its catalog
   item and its license:
-  - land cover: ESA WorldCover 10 m 2020 and 2021;
+  - land cover: Impact Observatory annual 10 m land use and land cover,
+    2017 to 2023 (see the decisions below);
   - NDVI and RGB: Sentinel-2 L2A from Earth Search (monthly 2024, least
     cloudy scene per month, NDVI computed from red and NIR);
   - elevation: Copernicus DEM 30 m;
@@ -207,6 +208,75 @@ The user chose 1.
 
 Each phase is its own plan and release; the source and route contracts
 from phase 1 of the roadmap run for every new source.
+
+## Decisions from the builder check
+
+Settled by the designer (not the user) after a builder review; each is
+marked so the user can overrule it.
+
+- **Phase 1 makes only the clips its readers can open (designer's call).**
+  Phase 1: land cover, NDVI, RGB, elevation (COGs) and HRRR wind. The
+  vector, PMTiles and lidar clips are made in their own phases, by the same
+  script and into the same layout (`examples/data/<family>/`, one
+  `SOURCES.md`), so nothing settled now reopens. Tools that only a
+  maintainer runs (PDAL for a COPC clip, a PMTiles writer) are named in the
+  script and are never user dependencies.
+- **Datasets no listed catalog has are fetched directly and say so
+  (designer's call).** The script uses `georest.stac` wherever a catalog
+  holds the data, and `SOURCES.md` marks the rest "fetched directly". HRRR
+  wind for the Marshall Fire is decoded with geeViz.hrrr's GRIB2 reader (a
+  maintainer tool here; georest's own HRRR is roadmap phase 3), written as
+  `u`/`v` COGs.
+- **Committed clips reach Colab and pip users by download (designer's
+  call).** They live in the repository (`examples/data/`), not in the wheel.
+  A notebook uses them when they sit beside it and otherwise downloads them
+  once from the repository at this release's tag (the same place the
+  viewer's files come from), into `georest_example_data/`. The offline
+  notebook test runs on the repository copies.
+- **Land cover is Impact Observatory's annual 10 m series, not ESA
+  WorldCover (designer's call).** ESA says WorldCover 2020 and 2021 came
+  from different algorithm versions and must not be compared for change;
+  the notebook's time lapse, Sankey and transition checks would teach
+  algorithm artifacts as change. `io-lulc-annual-v02` on Planetary Computer
+  is one consistent annual series (2017 to 2023, 9 classes, CC BY 4.0), so
+  its changes are the map's own. WorldCover stays findable through search.
+- **Several items on one date are mosaicked (designer's call).** A time
+  lapse groups items by date (by day unless the items carry finer times)
+  and each group becomes a `MosaicSource`: the first valid pixel, items in
+  ascending cloud cover. `Collection` labels stay unique, so transitions
+  never pair the wrong frames. `MosaicSource` implements the full source
+  interface and is what later phases mosaic with.
+- **`asset` takes one key or a list (designer's call).** A list stacks the
+  assets into bands named by their keys (rio-tiler's STAC reader resamples
+  them to one grid), so `{"asset": ["red", "nir"]}` is one two-band source
+  and `{"asset": ["red", "green", "blue"], "min": ..., "max": ...}` is
+  natural color from separate files. Band math stays in roadmap phase 5;
+  the NDVI clip is computed by the script.
+- **geeViz takes STAC rows in the same release (designer's call).**
+  `classify` gets a "stac" kind (a dict with STAC `type` Feature plus
+  `assets`, a collection dict with `extent`, or a georest search row),
+  checked before the portal-result rule, so a STAC row never turns into a
+  GeoJSON footprint or a portal URL. geeViz's Map routes it to
+  `cog_layer` like a COG, with a test in each repository.
+- **Sources re-sign; Earthdata tokens are supported (designer's call).**
+  A source takes an optional `signer`, a callable returning a fresh path;
+  `COGSource` calls it when the cached signature is within 5 minutes of
+  expiry, so a long-lived map keeps drawing. NASA Earthdata assets read
+  with a bearer token from `EARTHDATA_TOKEN` (passed to GDAL as an
+  Authorization header); without one, opening says what to set.
+  Requester-pays assets are refused with a message, as before.
+- **`query` is a small portable dict; `filter` is raw CQL2 (designer's
+  call).** `query={"eo:cloud_cover": {"lt": 20}, "platform": {"eq":
+  "sentinel-2a"}}` (operators eq, neq, lt, lte, gt, gte, in) works
+  everywhere: sent as the query extension, translated to CQL2 where that is
+  what the API takes, and evaluated by georest on static catalogs.
+  `filter=` passes CQL2 JSON through to APIs that conform, and raises for a
+  static catalog.
+- **Search functions return a `Results` list (designer's call).** A list of
+  dicts, as `searchPortal` returns, with `.failed` (catalogs that did not
+  answer, and why) and `.to_frame()` (a DataFrame whose `attrs["failed"]`
+  carries the same). A failed catalog is also a `UserWarning`, never
+  silent.
 
 ## Left to the builder
 
