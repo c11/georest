@@ -133,7 +133,7 @@ def _open_one(catalog, collection, files, key, coll_doc):
     if catalog is None:
         src = COGSource(href)
     else:
-        src = COGSource(href, gdal_env=stac.gdal_env_for(catalog, collection),
+        src = COGSource(href, gdal_env=stac.gdal_env_for(catalog, collection, href),
                         signer=stac.signer_for(catalog, collection, href))
     info = src.describe()
     if not info.classes:

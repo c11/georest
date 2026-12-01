@@ -10,7 +10,7 @@ from rio_cogeo.cogeo import cog_validate
 from georest.cog import COGSource, make_test_cogs, read_classes
 from georest.cog._examples import CLASSES
 
-COMMITTED = pathlib.Path(__file__).resolve().parents[2] / "examples" / "data" / "cogs"
+COMMITTED = pathlib.Path(__file__).resolve().parents[1] / "fixtures" / "cogs"
 
 
 def test_the_committed_files_are_what_the_generator_writes(tmp_path):

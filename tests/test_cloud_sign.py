@@ -87,3 +87,10 @@ def test_requester_pays_is_refused_with_a_message():
 
 def test_open_files_need_nothing():
     assert stac.gdal_env_for("earth-search", "sentinel-2-l2a") == {}
+
+
+def test_open_s3_files_are_read_without_signing():
+    # a public bucket refuses a request signed with credentials it does not know
+    env = stac.gdal_env_for("earth-search", "cop-dem-glo-30", "s3://copernicus-dem-30m/x/x.tif")
+    assert env == {"AWS_NO_SIGN_REQUEST": "YES"}
+    assert stac.gdal_env_for("earth-search", "sentinel-2-l2a", "https://x/B04.tif") == {}

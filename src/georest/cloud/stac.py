@@ -869,9 +869,11 @@ def signer_for(catalog: str, collection: str, href: str):
     return signer
 
 
-def gdal_env_for(catalog: str, collection: str) -> dict:
+def gdal_env_for(catalog: str, collection: str, href: str | None = None) -> dict:
     """GDAL settings for reading this catalog's files: Earthdata's bearer token
-    from ``EARTHDATA_TOKEN``; nothing for open or signed files. Raises
+    from ``EARTHDATA_TOKEN``; unsigned requests for open files in S3 (a public
+    bucket refuses a request signed with credentials it does not know, such as
+    a stale key on the machine); nothing else for open or signed files. Raises
     PermissionError, saying what is needed, for Earthdata without a token and
     for requester-pays buckets."""
     entry = _registry.resolve(catalog)
@@ -886,6 +888,8 @@ def gdal_env_for(catalog: str, collection: str) -> dict:
         raise PermissionError(f"{collection} in {entry['name']} is in a requester-pays bucket: reading it "
                               "needs AWS credentials, and the reader pays the transfer. georest does not "
                               "read requester-pays files.")
+    if access == "open" and href and str(href).startswith(("s3://", "/vsis3/")):
+        return {"AWS_NO_SIGN_REQUEST": "YES"}
     return {}
 
 
