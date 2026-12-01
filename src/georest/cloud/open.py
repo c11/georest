@@ -1,0 +1,206 @@
+"""Opening what georest.cloud.stac finds, as georest sources: a scene's file,
+several of its files as bands, or a set of scenes as a time series with one
+mosaic per date. These sources go on a georest map and into the analysis
+helpers like any COG. Needs the ``cog`` extra (``pip install "georest[cog]"``);
+discovery itself does not.
+
+Copyright 2026 Ryan Rock and Ian Housman
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+"""
+from __future__ import annotations
+
+import dataclasses
+import datetime as _dt
+import math
+from typing import Any
+
+from . import catalogs as _registry
+from . import stac
+
+#: formats found in catalogs that georest opens in a later release
+LATER = {
+    "geoparquet": ("GeoParquet", "the vector sources release"),
+    "flatgeobuf": ("FlatGeobuf", "the vector sources release"),
+    "vector": ("This vector format", "the vector sources release"),
+    "pmtiles-vector": ("PMTiles", "the PMTiles release"),
+    "pmtiles-raster": ("PMTiles", "the PMTiles release"),
+    "zarr": ("Zarr", "the multidimensional rasters release (read in place, never converted)"),
+    "copc": ("COPC lidar", "the lidar release"),
+}
+
+#: Colors for classed collections whose metadata names classes but not colors.
+#: Impact Observatory's own palette for its annual land use and land cover.
+PALETTES = {
+    "io-lulc-annual-v02": {1: "#419bdf", 2: "#397d49", 4: "#7a87c6", 5: "#e49635", 7: "#c4281b",
+                           8: "#a59b8f", 9: "#a8ebff", 10: "#616161", 11: "#e3e2c3"},
+}
+#: for classes with no color anywhere: distinct, readable on imagery
+FALLBACK = ["#1b9e77", "#d95f02", "#7570b3", "#e7298a", "#66a61e", "#e6ab02", "#a6761d", "#666666",
+            "#1f78b4", "#b2df8a", "#fb9a99", "#cab2d6"]
+_NO_DATA = {"no data", "nodata", "no_data", "not classified", "fill"}
+
+
+def _get(row, key, default=None):
+    try:
+        v = row[key]
+    except (KeyError, IndexError, TypeError):
+        return default
+    if v is None or (isinstance(v, float) and math.isnan(v)):
+        return default
+    return v
+
+
+def _where(row):
+    """(catalog, collection, item or None) for a scene row, a collection row,
+    or a STAC Item/Collection dict."""
+    if isinstance(row, dict) and row.get("type") == "Feature":
+        return _get(row, "catalog"), row.get("collection"), row.get("id")
+    catalog = _get(row, "catalog")
+    if catalog is None:
+        raise ValueError("Open a row of stac.search, stac.collections or stac.find_collections "
+                         "(it names its catalog).")
+    collection = _get(row, "collection")
+    if collection:
+        return catalog, collection, _get(row, "id")
+    return catalog, _get(row, "id"), None
+
+
+def _collection_doc(catalog, collection):
+    entry = _registry.resolve(catalog)
+    if stac._is_static(entry):
+        return stac._static_collection(entry, collection)[0]
+    import urllib.parse
+    return stac.fetch_json(f"{entry['url']}/collections/{urllib.parse.quote(collection, safe='')}")
+
+
+def _classes(collection, key, asset_raw, coll_doc):
+    """{value: (name, color)} from STAC class metadata for this asset."""
+    meta = dict((coll_doc.get("item_assets") or {}).get(key) or {})
+    meta.update({k: v for k, v in (asset_raw or {}).items() if k in ("classification:classes", "file:values")})
+    palette = PALETTES.get(collection, {})
+    out = {}
+    for c in meta.get("classification:classes") or []:
+        name = c.get("description") or c.get("name") or str(c.get("value"))
+        if str(name).strip().lower() in _NO_DATA:
+            continue
+        color = c.get("color_hint")
+        out[int(c["value"])] = (name, f"#{color.lstrip('#').lower()}" if color else palette.get(int(c["value"])))
+    for c in meta.get("file:values") or []:
+        name = c.get("summary") or ""
+        if str(name).strip().lower() in _NO_DATA:
+            continue
+        for v in c.get("values") or []:
+            out[int(v)] = (name, palette.get(int(v)))
+    for i, v in enumerate(sorted(out)):
+        if not out[v][1]:
+            out[v] = (out[v][0], FALLBACK[i % len(FALLBACK)])
+    return out
+
+
+def _open_one(catalog, collection, files, key, coll_doc):
+    from ..cog import COGSource
+    match = files[files["key"] == key]
+    if not len(match):
+        raise KeyError(f"No asset {key!r} here; the assets are {', '.join(map(str, files['key']))}.")
+    a = match.iloc[0]
+    kind = a["opens_as"]
+    if kind in LATER:
+        name, when = LATER[kind]
+        raise NotImplementedError(f"{name} ({key}) opens in georest's {when}; for now its link is "
+                                  f"{a['href']}.")
+    if kind not in ("cog", "raster"):
+        raise ValueError(f"Asset {key!r} ({a['type']}) is not a raster georest opens.")
+    href = a["href"]
+    src = COGSource(href, gdal_env=stac.gdal_env_for(catalog, collection),
+                    signer=stac.signer_for(catalog, collection, href))
+    info = src.describe()
+    if not info.classes:
+        classes = _classes(collection, key, None, coll_doc)
+        if classes:
+            src._info = dataclasses.replace(info, classes={info.bands[0]: classes})
+    return src
+
+
+def open_asset(scene: Any, asset: Any = None):
+    """A georest source for a scene's (or a collection's) file.
+
+    ``scene`` is a row of ``stac.search`` (a scene), or of ``stac.collections``
+    or ``stac.find_collections`` (a collection's own files, as Portolan keeps
+    them). ``asset`` names the file (``"visual"``), or a list of names stacks
+    those files as the bands of one source (``["red", "nir"]``), read on the
+    first one's grid. Without ``asset``, the first file that is a COG.
+
+    Signed catalogs (Planetary Computer) are signed, and re-signed while the
+    source is in use; NASA's files read with ``EARTHDATA_TOKEN``. Class names
+    and colors from the collection's STAC metadata become the legend when the
+    file carries none.
+
+    Example::
+
+        from georest.cloud import open_asset, stac
+
+        scenes = stac.search("earth-search", "sentinel-2-l2a",
+                             bbox=(-105.2, 40.56, -105.06, 40.68), max_items=1)
+        open_asset(scenes.iloc[0], ["red", "green", "blue"])
+    """
+    catalog, collection, item = _where(scene)
+    files = stac.assets(catalog, collection, item)
+    coll_doc = _collection_doc(catalog, collection)
+    if asset is None:
+        for kind in ("cog", "raster"):
+            hit = files[files["opens_as"] == kind]
+            if len(hit):
+                asset = hit.iloc[0]["key"]
+                break
+        else:
+            raise ValueError(f"No raster file georest opens here; the files are "
+                             f"{', '.join(f'{k} ({o})' for k, o in zip(files['key'], files['opens_as']))}.")
+    if isinstance(asset, (list, tuple)):
+        from ..sources import StackSource
+        return StackSource({k: _open_one(catalog, collection, files, k, coll_doc) for k in asset})
+    return _open_one(catalog, collection, files, asset, coll_doc)
+
+
+def _when(text):
+    return _dt.datetime.fromisoformat(str(text).replace("Z", "+00:00"))
+
+
+_FORMATS = {"day": "%Y-%m-%d", "month": "%Y-%m", "year": "%Y"}
+
+
+def to_collection(scenes: Any, asset: Any = None, by: str = "day"):
+    """A time series of the scenes, as a georest ``Collection`` (a time lapse
+    on the map, a series in the analysis helpers): scenes grouped by ``by``
+    ("day", "month", "year", or "time" for each scene's own time), the
+    groups in time order whatever order the scenes came in, and the scenes
+    of one group mosaicked, least cloudy first.
+
+    Example::
+
+        from georest.cloud import stac, to_collection
+
+        scenes = stac.search("planetary-computer", "io-lulc-annual-v02",
+                             bbox=(-105.2, 40.56, -105.06, 40.68))
+        to_collection(scenes, by="year")
+    """
+    from ..sources import Collection, MosaicSource
+    rows = [r for _, r in scenes.iterrows()] if hasattr(scenes, "iterrows") else list(scenes)
+    if not rows:
+        raise ValueError("No scenes to make a time series of.")
+    groups: dict = {}
+    for r in rows:
+        t = _when(_get(r, "datetime"))
+        label = t.isoformat().replace("+00:00", "Z") if by == "time" else t.strftime(_FORMATS[by])
+        groups.setdefault(label, []).append((t, r))
+    out = []
+    for label in sorted(groups, key=lambda lb: min(t for t, _ in groups[lb])):
+        members = sorted(groups[label], key=lambda tr: (_get(tr[1], "cloud_cover") is None,
+                                                         _get(tr[1], "cloud_cover") or 0.0))
+        sources = [open_asset(r, asset) for _, r in members]
+        out.append((label, sources[0] if len(sources) == 1 else MosaicSource(sources)))
+    return Collection(out)

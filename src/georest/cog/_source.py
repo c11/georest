@@ -61,6 +61,33 @@ def encode_png(rgba: np.ndarray) -> bytes:
     return _encode(rgba[:3], mask=rgba[3], img_format="PNG")
 
 
+def tile_png(data, plan) -> bytes:
+    """A tile's PNG from its values (None or nothing visible: transparent)."""
+    if data is None:
+        return TRANSPARENT_PNG
+    rgba = colorize(data, plan)
+    if not rgba[3].any():
+        return TRANSPARENT_PNG
+    return encode_png(rgba)
+
+
+def finish_render(rgba, bounds, crs, width, height, geometry=None, clip=False, outline=None):
+    """Clip a rendered image to ``geometry`` and draw its outline."""
+    if geometry is None or not (clip or outline):
+        return rgba
+    t = from_bounds(*bounds, int(width), int(height))
+    geom = transform_geom("EPSG:4326", crs, geometry_of(geometry))
+    if clip:
+        outside = _geometry_mask([geom], (int(height), int(width)), t)
+        rgba[:, outside] = 0
+    if outline:
+        edge = rasterize([(_boundary(geom), 1)], out_shape=(int(height), int(width)), transform=t,
+                         all_touched=True, fill=0).astype(bool)
+        r_, g_, b_ = parse_color(outline)
+        rgba[0][edge], rgba[1][edge], rgba[2][edge], rgba[3][edge] = r_, g_, b_, 255
+    return rgba
+
+
 _EQUAL_AREA = ("equal_area", "equal area", "equal-area", "sinusoidal", "mollweide", "equal earth", "equal_earth",
                "eckert_iv", "eckert iv", "goode")
 #: corners sampled across a window, at most, to measure ground area in a
@@ -185,48 +212,49 @@ class COGSource(Source):
                     resolution_m=_resolution_m(ds))
         return self._info
 
-    def _indexes(self, plan):
-        bands = self.describe().bands
-        return [bands.index(b) + 1 for b in plan.bands]
+    def _indexes(self, bands):
+        """1-based band indexes for band names (all bands for None)."""
+        have = self.describe().bands
+        if bands is None:
+            return list(range(1, len(have) + 1))
+        return [have.index(b) + 1 for b in bands]
+
+    # ---- raw values (what StackSource and MosaicSource combine) ----
+    def tile_array(self, z, x, y, bands=None):
+        """The values of a 256 px Web Mercator tile, (bands, 256, 256), masked
+        where there is no data; None outside the file."""
+        n = 2 ** int(z)
+        if not (0 <= int(x) < n and 0 <= int(y) < n):
+            return None
+        try:
+            with self._env(), self._reader() as r:
+                img = r.tile(int(x), int(y), int(z), tilesize=TILE_SIZE, indexes=self._indexes(bands))
+        except TileOutsideBounds:
+            return None
+        return _finite(img.array)
+
+    def read_part(self, bounds, crs, width, height, bands=None):
+        """The values over ``bounds`` (in ``crs``) at ``width`` x ``height``,
+        masked where there is no data; None when the file does not reach it."""
+        try:
+            with self._env(), self._reader() as r:
+                img = r.part(tuple(bounds), dst_crs=CRS.from_user_input(crs), bounds_crs=CRS.from_user_input(crs),
+                             width=int(width), height=int(height), indexes=self._indexes(bands))
+        except TileOutsideBounds:
+            return None
+        return _finite(img.array)
 
     # ---- pictures ----
     def tile(self, z, x, y, plan) -> bytes:
         """A 256 px Web Mercator tile as PNG; outside the file, transparent."""
-        n = 2 ** int(z)
-        if not (0 <= int(x) < n and 0 <= int(y) < n):
-            return TRANSPARENT_PNG
-        try:
-            with self._env(), self._reader() as r:
-                img = r.tile(int(x), int(y), int(z), tilesize=TILE_SIZE, indexes=self._indexes(plan))
-        except TileOutsideBounds:
-            return TRANSPARENT_PNG
-        rgba = colorize(_finite(img.array), plan)
-        if not rgba[3].any():
-            return TRANSPARENT_PNG
-        return encode_png(rgba)
+        return tile_png(self.tile_array(z, x, y, plan.bands), plan)
 
     def render(self, bounds, crs, width, height, viz, *, geometry=None, clip=False, outline=None, scale=None,
                transform=None) -> np.ndarray:
         plan = plan_for(viz, self.describe())
-        try:
-            with self._env(), self._reader() as r:
-                img = r.part(tuple(bounds), dst_crs=CRS.from_user_input(crs), bounds_crs=CRS.from_user_input(crs),
-                             width=int(width), height=int(height), indexes=self._indexes(plan))
-            rgba = colorize(_finite(img.array), plan)
-        except TileOutsideBounds:
-            rgba = np.zeros((4, int(height), int(width)), np.uint8)
-        if geometry is not None and (clip or outline):
-            t = from_bounds(*bounds, int(width), int(height))
-            geom = transform_geom("EPSG:4326", crs, geometry_of(geometry))
-            if clip:
-                outside = _geometry_mask([geom], (int(height), int(width)), t)
-                rgba[:, outside] = 0
-            if outline:
-                edge = rasterize([(_boundary(geom), 1)], out_shape=(int(height), int(width)), transform=t,
-                                 all_touched=True, fill=0).astype(bool)
-                r_, g_, b_ = parse_color(outline)
-                rgba[0][edge], rgba[1][edge], rgba[2][edge], rgba[3][edge] = r_, g_, b_, 255
-        return rgba
+        data = self.read_part(bounds, crs, width, height, plan.bands)
+        rgba = colorize(data, plan) if data is not None else np.zeros((4, int(height), int(width)), np.uint8)
+        return finish_render(rgba, bounds, crs, width, height, geometry, clip, outline)
 
     # ---- numbers ----
     def read(self, geometry, *, crs=None, bounds=None, shape=None, scale=None) -> Window:

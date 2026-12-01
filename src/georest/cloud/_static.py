@@ -20,8 +20,11 @@ PAGE_BUDGET = 200
 
 
 def absolute(href, base):
-    """``href`` resolved against the document it came from."""
-    return urllib.parse.urljoin(base, str(href)) if href and base else href
+    """``href`` resolved against the document it came from; GDAL ``/vsi``
+    paths are kept as they are."""
+    if not href or not base or str(href).startswith("/vsi"):
+        return href
+    return urllib.parse.urljoin(base, str(href))
 
 
 def self_url(doc, fallback):

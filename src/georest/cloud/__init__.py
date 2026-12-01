@@ -40,6 +40,7 @@ You may obtain a copy of the License at
 
 from __future__ import annotations
 
-from . import catalogs, stac
+from . import catalogs, open, stac  # noqa: A004 - georest.cloud.open, not the builtin
+from .open import open_asset, to_collection
 
-__all__ = ["stac", "catalogs"]
+__all__ = ["stac", "catalogs", "open", "open_asset", "to_collection"]

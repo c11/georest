@@ -1,0 +1,166 @@
+"""georest.cloud.open: scenes and collections found with stac, opened as
+sources (one asset, several as bands, mosaics per date). Asset links point at
+local COGs written here, served through patched_stac."""
+from __future__ import annotations
+
+import json
+
+import numpy as np
+import pytest
+
+pytest.importorskip("rio_tiler")
+
+from rasterio.transform import from_origin  # noqa: E402
+
+from georest.cloud import open as cloud_open  # noqa: E402
+from georest.cloud import stac  # noqa: E402
+from georest.cloud._static import absolute  # noqa: E402
+from georest.cog import COGSource, write_cog  # noqa: E402
+from georest.sources import Collection, MosaicSource, StackSource  # noqa: E402
+
+from .cog.conftest import TRANSFORM  # noqa: E402
+from .cog.test_source import inner_box, lonlat_of  # noqa: E402
+from .support import patched_stac  # noqa: E402
+
+ROOT = "https://stac.example.org/api"
+COG = "image/tiff; application=geotiff; profile=cloud-optimized"
+
+
+class Web:
+    def __init__(self, table):
+        self.table = {k.rstrip("/"): v for k, v in table.items()}
+
+    def __call__(self, url, params=None, *a, **k):
+        hit = self.table.get(url.split("?")[0].rstrip("/"))
+        if hit is None:
+            from georest.cloud._http import CloudError
+            raise CloudError(f"{url}: 404")
+        return json.loads(json.dumps(hit))
+
+
+def scene(iid, cid, assets, dt="2024-07-01T18:00:00Z", cloud=5.0):
+    return {"type": "Feature", "stac_version": "1.0.0", "id": iid, "collection": cid,
+            "bbox": [-106, 39, -104, 41], "properties": {"datetime": dt, "eo:cloud_cover": cloud},
+            "links": [], "assets": {k: {"href": v, "type": COG, "roles": ["data"]} for k, v in assets.items()}}
+
+
+def collection(cid, item_assets=None):
+    return {"type": "Collection", "id": cid, "title": cid, "description": "", "license": "CC-BY-4.0",
+            "extent": {"spatial": {"bbox": [[-106, 39, -104, 41]]}, "temporal": {"interval": [[None, None]]}},
+            "links": [], "item_assets": item_assets or {}}
+
+
+def row(iid, cid="lulc", dt="2024-07-01T18:00:00Z", cloud=5.0):
+    return {"catalog": ROOT, "collection": cid, "id": iid, "datetime": dt, "cloud_cover": cloud}
+
+
+@pytest.fixture
+def files(tmp_path):
+    def lc(name, value, cols=slice(None)):
+        a = np.zeros((64, 64), "uint8")
+        a[:, cols] = value
+        return write_cog(a, tmp_path / name, TRANSFORM, "EPSG:5070", nodata=0)
+
+    red = write_cog(np.full((64, 64), 100, "uint16"), tmp_path / "red.tif", TRANSFORM, "EPSG:5070", nodata=0)
+    nir = write_cog(np.full((32, 32), 300, "uint16"), tmp_path / "nir.tif",
+                    from_origin(TRANSFORM.c, TRANSFORM.f, 60, 60), "EPSG:5070", nodata=0)
+    return {"red": red, "nir": nir, "left": lc("left.tif", 2, slice(0, 32)), "right": lc("right.tif", 7, slice(32, 64)),
+            "full": lc("full.tif", 11)}
+
+
+LULC_ITEM_ASSETS = {"data": {"type": COG, "file:values": [
+    {"values": [0], "summary": "No Data"}, {"values": [2], "summary": "Trees"},
+    {"values": [7], "summary": "Built area"}, {"values": [11], "summary": "Rangeland"}]}}
+
+
+def web_for(files, items):
+    t = {ROOT + "/collections/lulc": collection("lulc", LULC_ITEM_ASSETS),
+         ROOT + "/collections/s2": collection("s2")}
+    for it in items:
+        t[f"{ROOT}/collections/{it['collection']}/items/{it['id']}"] = it
+    return Web(t)
+
+
+def test_open_one_cog_asset(files):
+    it = scene("a", "lulc", {"data": files["full"]})
+    with patched_stac(fetch_json=web_for(files, [it])):
+        src = cloud_open.open_asset(row("a"))
+    assert isinstance(src, COGSource)
+    lon, lat = lonlat_of(30, 30)
+    assert src.sample_points([lon], [lat]).iloc[0, 1] == 11
+
+
+def test_stac_classes_become_the_legend_with_the_io_palette(files):
+    it = scene("a", "io-lulc-annual-v02", {"data": files["full"]})
+    t = web_for(files, [it])
+    t.table[ROOT + "/collections/io-lulc-annual-v02"] = collection("io-lulc-annual-v02", LULC_ITEM_ASSETS)
+    with patched_stac(fetch_json=t):
+        src = cloud_open.open_asset(row("a", cid="io-lulc-annual-v02"))
+    (band,) = src.describe().bands
+    classes = src.describe().classes[band]
+    assert classes == {2: ("Trees", "#397d49"), 7: ("Built area", "#c4281b"), 11: ("Rangeland", "#e3e2c3")}
+
+
+def test_open_a_list_stacks_bands_named_by_asset_on_the_first_grid(files):
+    it = scene("b", "s2", {"red": files["red"], "nir": files["nir"]})
+    with patched_stac(fetch_json=web_for(files, [it])):
+        src = cloud_open.open_asset(row("b", cid="s2"), ["red", "nir"])
+    assert isinstance(src, StackSource) and src.describe().bands == ("red", "nir")
+    win = src.read(inner_box())
+    assert win.data.shape[0] == 2 and win.scale_m == pytest.approx(30.0)
+    assert float(win.data[0].mean()) == 100 and float(win.data[1].mean()) == 300
+    lon, lat = lonlat_of(30, 30)
+    df = src.sample_points([lon], [lat])
+    assert df.loc[0, "red"] == 100 and df.loc[0, "nir"] == 300
+
+
+def test_a_later_phase_format_says_when(files):
+    it = scene("c", "s2", {"red": files["red"]})
+    it["assets"]["table"] = {"href": "https://x/t.parquet", "type": "application/vnd.apache.parquet"}
+    with patched_stac(fetch_json=web_for(files, [it])), pytest.raises(NotImplementedError, match="GeoParquet"):
+        cloud_open.open_asset(row("c", cid="s2"), "table")
+
+
+def test_an_unknown_asset_names_the_ones_there(files):
+    it = scene("c", "s2", {"red": files["red"]})
+    with patched_stac(fetch_json=web_for(files, [it])), pytest.raises(KeyError, match="red"):
+        cloud_open.open_asset(row("c", cid="s2"), "blue")
+
+
+def test_items_on_one_date_become_one_mosaic_frame(files):
+    items = [scene("l", "lulc", {"data": files["left"]}, dt="2024-07-01T18:00:00Z", cloud=20),
+             scene("r", "lulc", {"data": files["right"]}, dt="2024-07-01T18:05:00Z", cloud=3),
+             scene("f", "lulc", {"data": files["full"]}, dt="2024-07-11T18:00:00Z")]
+    rows = [row(i["id"], dt=i["properties"]["datetime"], cloud=i["properties"]["eo:cloud_cover"]) for i in items]
+    rows.reverse()  # newest first, as stac.search returns by default
+    with patched_stac(fetch_json=web_for(files, items)):
+        col = cloud_open.to_collection(rows)
+    assert isinstance(col, Collection) and col.labels == ["2024-07-01", "2024-07-11"]
+    first = dict(col)["2024-07-01"]
+    assert isinstance(first, MosaicSource)
+    # least cloudy first: the right half comes from "r", the left from "l"
+    lon_l, lat_l = lonlat_of(30, 10)
+    lon_r, lat_r = lonlat_of(30, 50)
+    df = first.sample_points([lon_l, lon_r], [lat_l, lat_r])
+    assert df.iloc[:, 1].tolist() == [2, 7]
+
+
+def test_group_by_month(files):
+    items = [scene("x", "lulc", {"data": files["full"]}, dt="2024-07-01T18:00:00Z"),
+             scene("y", "lulc", {"data": files["full"]}, dt="2024-07-21T18:00:00Z"),
+             scene("z", "lulc", {"data": files["full"]}, dt="2024-08-02T18:00:00Z")]
+    rows = [row(i["id"], dt=i["properties"]["datetime"]) for i in items]
+    with patched_stac(fetch_json=web_for(files, items)):
+        col = cloud_open.to_collection(rows, by="month")
+    assert col.labels == ["2024-07", "2024-08"]
+
+
+def test_vsi_hrefs_are_kept_as_they_are():
+    assert absolute("/vsis3/bucket/key.tif", "https://x.example/a/item.json") == "/vsis3/bucket/key.tif"
+    assert absolute("./b.tif", "https://x.example/a/item.json") == "https://x.example/a/b.tif"
+
+
+def test_open_asset_is_exposed_on_georest_cloud():
+    import georest.cloud as gc
+    assert gc.open_asset is cloud_open.open_asset and gc.to_collection is cloud_open.to_collection
+    assert stac is not None

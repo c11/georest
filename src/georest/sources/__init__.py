@@ -26,6 +26,8 @@ from ._base import (
     summarize,
 )
 from ._geom import features_of, geometry_of
+from ._mosaic import MosaicSource
+from ._stack import StackSource
 
-__all__ = ["STATS", "TRANSITION_COLUMNS", "Collection", "Source", "SourceInfo", "Window", "check_options",
+__all__ = ["MosaicSource", "StackSource", "STATS", "TRANSITION_COLUMNS", "Collection", "Source", "SourceInfo", "Window", "check_options",
            "summarize", "features_of", "geometry_of"]
