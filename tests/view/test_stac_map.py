@@ -36,7 +36,9 @@ def test_a_scene_row_is_a_layer_with_its_stac_legend(files):  # noqa: F811 - the
         m.addLayer(pd.Series(row("a")), {"asset": "data"}, "Land cover")
     (layer,) = validate(m.document())["layers"]
     assert layer["type"] == "cog" and layer["name"] == "Land cover"
-    assert layer["viz"]["classLegendDict"] == {"Rangeland": "1b9e77"} or "Rangeland" in layer["viz"]["classLegendDict"]
+    # the collection's file:values name the classes (no colors: the fallback palette), "No Data" left out
+    assert list(layer["viz"]["classLegendDict"]) == ["Trees", "Built area", "Rangeland"]
+    assert layer["viz"]["cogClassValues"] == {"Trees": 2, "Built area": 7, "Rangeland": 11}
     assert "asset" not in layer["viz"]
 
 
