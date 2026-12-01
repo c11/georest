@@ -206,3 +206,57 @@ def test_the_document_never_holds_a_path_or_url(lc):
     m.addLayer(lc)
     text = json.dumps(m.document())
     assert os.path.basename(lc) not in text and "lc2019" not in text
+
+
+# ---- centerObject on anything with bounds ----
+
+def _close(a, b):
+    return all(abs(x - y) < 1e-9 for x, y in zip(a, b))
+
+
+def test_center_object_on_a_cog_path_source_and_layer_name(lc, lc2):
+    bounds = list(COGSource(lc).describe().bounds_4326)
+    for obj in (lc, COGSource(lc)):
+        m = mapper()
+        m.centerObject(obj)
+        assert _close(m.document()["view"]["bounds"], bounds)
+    m = mapper()
+    m.addLayer(lc, {}, "Land cover")
+    m.centerObject("Land cover")
+    assert _close(m.document()["view"]["bounds"], bounds)
+
+
+def test_center_object_on_a_series_covers_every_item(lc, tmp_path):
+    import numpy as np
+
+    from georest.cog import write_cog
+    from rasterio.transform import from_origin
+    far = write_cog(np.ones((8, 8), "uint8"), tmp_path / "far.tif", from_origin(-700000.0, 2000000.0, 30, 30),
+                    "EPSG:5070", nodata=0)
+    a, b = COGSource(lc).describe().bounds_4326, COGSource(far).describe().bounds_4326
+    union = [min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])]
+    for obj in ([lc, far], {"x": lc, "y": far}, Collection({"x": COGSource(lc), "y": COGSource(far)})):
+        m = mapper()
+        m.centerObject(obj)
+        assert _close(m.document()["view"]["bounds"], union), obj
+
+
+def test_center_object_on_a_rasterio_dataset(lc):
+    import rasterio
+    with rasterio.open(lc) as ds:
+        m = mapper()
+        m.centerObject(ds)
+    assert _close(m.document()["view"]["bounds"], COGSource(lc).describe().bounds_4326)
+
+
+def test_center_object_with_a_zoom_centers_there(lc):
+    w, s, e, n = COGSource(lc).describe().bounds_4326
+    m = mapper()
+    m.centerObject(lc, zoom=12)
+    view = m.document()["view"]
+    assert view["zoom"] == 12 and _close(view["center"], [(w + e) / 2, (s + n) / 2])
+
+
+def test_center_object_on_something_without_bounds_says_so():
+    with pytest.raises(ValueError, match="bounds"):
+        mapper().centerObject(42)

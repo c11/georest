@@ -277,6 +277,94 @@ def cog_layer(doc, obj, viz=None, name=None, visible=True, opacity=None, *, time
                      opacity=None if opacity is None else float(opacity))
 
 
+def _geojson_bounds(gj):
+    xs, ys = [], []
+
+    def walk(c):
+        if isinstance(c, (list, tuple)) and c and isinstance(c[0], (int, float)):
+            xs.append(c[0])
+            ys.append(c[1])
+        elif isinstance(c, (list, tuple)):
+            for x in c:
+                walk(x)
+
+    def geoms(o):
+        if not o:
+            return
+        if isinstance(o, list):
+            for f in o:
+                geoms(f)
+        elif o.get("type") == "FeatureCollection":
+            for f in o.get("features") or []:
+                geoms(f)
+        elif o.get("type") == "Feature":
+            geoms(o.get("geometry"))
+        elif o.get("type") == "GeometryCollection":
+            for g in o.get("geometries") or []:
+                geoms(g)
+        else:
+            walk(o.get("coordinates"))
+
+    geoms(gj)
+    if not xs:
+        return None
+    return [min(xs), min(ys), max(xs), max(ys)]
+
+
+def _union(boxes):
+    boxes = [b for b in boxes if b]
+    if not boxes:
+        return None
+    return [min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes)]
+
+
+def bounds_of(obj, layers=None):
+    """[w, s, e, n] in degrees for anything with bounds: a box, GeoJSON or
+    ``__geo_interface__``, a georest source or Collection, a COG path or URL
+    (or a list or dict of them), a rasterio dataset, or the name of a layer in
+    ``layers`` (a map document's). ValueError when it has none. Shared by
+    georest's and geeViz's Map.centerObject."""
+    from ..sources import Collection, Source
+    if isinstance(obj, (list, tuple)) and len(obj) == 4 and all(
+            isinstance(v, (int, float)) and not isinstance(v, bool) for v in obj):
+        return [float(v) for v in obj]
+    if isinstance(obj, Source):
+        return list(obj.describe().bounds_4326)
+    if isinstance(obj, Collection):
+        return _union([list(src.describe().bounds_4326) for _lb, src in obj])
+    if hasattr(obj, "crs") and hasattr(obj, "bounds") and not hasattr(obj, "__geo_interface__"):
+        # a rasterio dataset: its bounds in its own CRS
+        from ..cog._source import transform_bounds
+        return list(transform_bounds(obj.crs, "EPSG:4326", *obj.bounds, densify_pts=21))
+    if isinstance(obj, str) and layers is not None:
+        named = [lay for lay in layers if lay.get("name") == obj]
+        if named:
+            src = named[-1]["source"]
+            if "bounds" in src:
+                return list(src["bounds"])
+            if "geojson" in src:
+                box = _geojson_bounds(src["geojson"])
+                if box:
+                    return box
+            raise ValueError(f"The layer {obj!r} has no bounds this map knows; center on its data instead.")
+    items = cog_items(obj) if isinstance(obj, (list, tuple, dict)) else None
+    if items is not None:
+        return _union([bounds_of(o) for _lb, o in items])
+    if isinstance(obj, str):
+        kind, value = classify(obj)
+        if kind == "cog":
+            return list(_open_cog(value, None).describe().bounds_4326)
+    try:
+        gj = _features(obj)
+    except Exception:
+        gj = None
+    box = _geojson_bounds(gj) if gj is not None else None
+    if box is None:
+        raise ValueError(f"Cannot find bounds for {obj!r}: centerObject takes a [w, s, e, n] box, GeoJSON, a COG "
+                         "(a path, URL or source, or a list of them), a rasterio dataset, or a layer's name.")
+    return box
+
+
 class mapper:
     """A map: layers, view and settings, shown with view() or written with
     export_html(). Method names and arguments are geeViz's."""
@@ -553,46 +641,18 @@ class mapper:
         self._cmd("mapSetZoom", zoom)
 
     def centerObject(self, obj, zoom=None):
-        """Center on GeoJSON, a [w, s, e, n] box, or a layer's name."""
+        """Center on anything with bounds: a [w, s, e, n] box, GeoJSON (or an
+        object with ``__geo_interface__``), a COG (a path or URL, a georest
+        source, a list or ``{label: cog}`` dict of them, a Collection), a
+        rasterio dataset, or a layer's name. With ``zoom``, center there at
+        that zoom; without, fit the bounds."""
         if hasattr(obj, "getInfo"):
             raise NotImplementedError(EE_ONLY.format("centerObject on an Earth Engine object"))
-        if isinstance(obj, (list, tuple)) and len(obj) == 4 and all(isinstance(v, (int, float)) for v in obj):
-            self._doc["view"] = {"bounds": [float(v) for v in obj]}
-            return
-        if isinstance(obj, str):
-            match = [l for l in self._doc["layers"] if l["name"] == obj and "geojson" in l["source"]]
-            if not match:
-                raise ValueError(f"no GeoJSON layer named {obj!r} to center on")
-            obj = match[0]["source"]["geojson"]
-        gj = _features(obj)
-        xs, ys = [], []
-
-        def walk(c):
-            if isinstance(c, (list, tuple)) and c and isinstance(c[0], (int, float)):
-                xs.append(c[0])
-                ys.append(c[1])
-            elif isinstance(c, (list, tuple)):
-                for x in c:
-                    walk(x)
-
-        def geoms(o):
-            if not o:
-                return
-            if o.get("type") == "FeatureCollection":
-                for f in o.get("features") or []:
-                    geoms(f)
-            elif o.get("type") == "Feature":
-                geoms(o.get("geometry"))
-            elif o.get("type") == "GeometryCollection":
-                for g in o.get("geometries") or []:
-                    geoms(g)
-            else:
-                walk(o.get("coordinates"))
-
-        geoms(gj)
-        if not xs:
-            raise ValueError("nothing to center on")
-        self._doc["view"] = {"bounds": [min(xs), min(ys), max(xs), max(ys)]}
+        box = bounds_of(obj, self._doc["layers"])
+        if zoom is None:
+            self._doc["view"] = {"bounds": box}
+        else:
+            self._doc["view"] = {"center": [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2], "zoom": int(zoom)}
 
     def setTitle(self, title):
         self._doc["title"] = str(title)
@@ -820,4 +880,4 @@ def _in_notebook() -> bool:
     return bool(ip) and getattr(ip, "kernel", None) is not None
 
 
-__all__ = ["mapper", "cog_layer", "cog_items", "with_maps_key", "cdn_base", "esri_layer", "esri_time_span", "esri_default_name", "esri_kind"]
+__all__ = ["mapper", "cog_layer", "cog_items", "bounds_of", "with_maps_key", "cdn_base", "esri_layer", "esri_time_span", "esri_default_name", "esri_kind"]
