@@ -132,6 +132,9 @@ class TestNoThirdPartyImports(unittest.TestCase):
     #: noaa returns DataFrames, with no Earth Engine path.
     NOAA_EXTRA = {"pandas"}
     #: view serves pages from the standard library; IPython is optional.
+    #: sources: the interface every output is written against; numpy and
+    #: pandas only, so it never needs a raster or service library.
+    SOURCES_EXTRA = {"numpy", "pandas", "abc", "concurrent"}
     VIEW_EXTRA = {"socket", "socketserver", "ipaddress", "mimetypes", "shutil", "string", "copy", "calendar", "atexit",
                   "IPython"}
 
@@ -156,6 +159,8 @@ class TestNoThirdPartyImports(unittest.TestCase):
         # only; IPython only inside the function that shows a notebook frame
         if "view" in path.parts:
             return self.ALLOWED | self.VIEW_EXTRA
+        if "sources" in path.parts:
+            return self.ALLOWED | self.SOURCES_EXTRA
         return self.ALLOWED
 
     def test_package_imports_only_stdlib(self):
@@ -265,3 +270,15 @@ class TestVersionSingleSource(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestSourcesStayLight(unittest.TestCase):
+    def test_importing_sources_loads_no_raster_library(self):
+        """georest.sources is the interface every output uses; importing it
+        must not pull in rasterio or rio-tiler, which only georest[cog] has."""
+        import subprocess
+        import sys
+        code = ("import sys, georest.sources; "
+                "print(sorted(m for m in ('rasterio', 'rio_tiler', 'rio_cogeo') if m in sys.modules))")
+        out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+        self.assertEqual(out.stdout.strip(), "[]")
