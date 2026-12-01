@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import math
 import os
+import time
 
 import numpy as np
 import pandas as pd
@@ -29,7 +30,7 @@ from rio_tiler.utils import render as _encode
 
 from ..sources import Collection, Source, SourceInfo, Window, geometry_of
 from ..sources._viz import colorize, parse_color, plan_for
-from ._check import GDAL_DEFAULTS, checked_path
+from ._check import GDAL_DEFAULTS, checked_path, gdal_path, is_remote
 from ._write import read_classes
 
 #: The most pixels one read (a statistic, a transition) takes; larger areas
@@ -40,6 +41,11 @@ MAX_READ_PIXELS = 4_000_000
 AUTHALIC_RADIUS_M = 6371007.181
 
 TILE_SIZE = 256
+
+#: a signed link is renewed this many seconds before it expires
+RENEW_BEFORE_S = 300
+#: the clock signatures are checked against (tests replace it)
+_now = time.time
 
 
 def _transparent_png(size=TILE_SIZE) -> bytes:
@@ -138,11 +144,24 @@ class COGSource(Source):
         >>> src.reduce([-105.3, 40.0, -105.0, 40.2], "histogram")
     """
 
-    def __init__(self, src, gdal_env=None):
+    def __init__(self, src, gdal_env=None, signer=None):
         self.src = str(src)
         self.gdal_env = dict(gdal_env or {})
-        self.path = checked_path(self.src, gdal_env=self.gdal_env)
+        self._signer = signer
+        self._expiry = None
+        if signer is not None:
+            href, self._expiry = signer()
+            self.path = checked_path(href, gdal_env=self.gdal_env)
+        else:
+            self.path = checked_path(self.src, gdal_env=self.gdal_env)
         self._info = None
+
+    def _fresh(self):
+        """With a signer, a fresh signature when the current one is within
+        five minutes of expiring (a map left open keeps drawing)."""
+        if self._signer is not None and self._expiry is not None and self._expiry - RENEW_BEFORE_S <= _now():
+            href, self._expiry = self._signer()
+            self.path = gdal_path(href) if is_remote(href) else href
 
     def __repr__(self):
         return f"COGSource({self.src!r})"
@@ -151,10 +170,12 @@ class COGSource(Source):
         return rasterio.Env(**{**GDAL_DEFAULTS, **self.gdal_env})
 
     def _reader(self):
+        self._fresh()
         return Reader(self.path)
 
     def describe(self) -> SourceInfo:
         if self._info is None:
+            self._fresh()
             with self._env(), rasterio.open(self.path) as ds:
                 bands = tuple(d or f"b{i + 1}" for i, d in enumerate(ds.descriptions))
                 self._info = SourceInfo(

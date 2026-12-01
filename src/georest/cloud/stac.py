@@ -43,6 +43,8 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import os
+import time
 import re
 import urllib.parse
 from typing import Any
@@ -810,6 +812,32 @@ def _needs_token(href: str) -> bool:
     return host.endswith(_SIGNED_HOST_SUFFIX) and "sig=" not in href
 
 
+#: the clock tokens are checked against (tests replace it)
+_now = time.time
+#: collection -> (token, expiry as epoch seconds); a token is reused until
+#: five minutes before it expires
+_TOKENS: dict = {}
+_RENEW_BEFORE_S = 300
+
+
+def _token(collection: str) -> tuple[str, float | None]:
+    """Planetary Computer's read token for ``collection`` and its expiry."""
+    cached = _TOKENS.get(collection)
+    if cached and (cached[1] is None or cached[1] - _RENEW_BEFORE_S > _now()):
+        return cached
+    reply = fetch_json(_SIGN_TOKEN_URL + urllib.parse.quote(collection, safe=""))
+    token = reply.get("token") if isinstance(reply, dict) else None
+    if not token:
+        raise CloudError(f"Planetary Computer did not issue a token for {collection!r}; "
+                         f"is it a collection there?")
+    expiry = None
+    raw = reply.get("msft:expiry") if isinstance(reply, dict) else None
+    if raw:
+        expiry = _dt.datetime.fromisoformat(str(raw).replace("Z", "+00:00")).timestamp()
+    _TOKENS[collection] = (token, expiry)
+    return _TOKENS[collection]
+
+
 def _sign_hrefs(hrefs: list[str], entry: dict, collection: str) -> list[str]:
     """``hrefs`` with Planetary Computer's read token for ``collection`` added."""
     if entry["assets"] != "sign":
@@ -817,12 +845,48 @@ def _sign_hrefs(hrefs: list[str], entry: dict, collection: str) -> list[str]:
                          f"(its files are {entry['assets']!r}); only Planetary Computer does")
     if not any(_needs_token(h) for h in hrefs):
         return list(hrefs)
-    reply = fetch_json(_SIGN_TOKEN_URL + urllib.parse.quote(collection, safe=""))
-    token = reply.get("token") if isinstance(reply, dict) else None
-    if not token:
-        raise CloudError(f"Planetary Computer did not issue a token for {collection!r}; "
-                         f"is it a collection there?")
+    token, _expiry = _token(collection)
     return [h + ("&" if "?" in h else "?") + token if _needs_token(h) else h for h in hrefs]
+
+
+def _access(entry: dict, collection: str) -> str:
+    return (entry["collections"].get(collection) or {}).get("assets", entry["assets"])
+
+
+def signer_for(catalog: str, collection: str, href: str):
+    """A callable returning (a readable link to ``href``, when it expires as
+    epoch seconds), signing afresh whenever it is called near the expiry; None
+    when the catalog's files need no signing. georest's COG reader takes it,
+    so a map left open keeps drawing after a token runs out."""
+    entry = _registry.resolve(catalog)
+    if _access(entry, collection) != "sign":
+        return None
+
+    def signer():
+        signed = _sign_hrefs([href], entry, collection)[0]
+        return signed, _TOKENS.get(collection, (None, None))[1]
+
+    return signer
+
+
+def gdal_env_for(catalog: str, collection: str) -> dict:
+    """GDAL settings for reading this catalog's files: Earthdata's bearer token
+    from ``EARTHDATA_TOKEN``; nothing for open or signed files. Raises
+    PermissionError, saying what is needed, for Earthdata without a token and
+    for requester-pays buckets."""
+    entry = _registry.resolve(catalog)
+    access = _access(entry, collection)
+    if access == "earthdata":
+        token = os.environ.get("EARTHDATA_TOKEN")
+        if not token:
+            raise PermissionError(f"{entry['name']}'s files need a NASA Earthdata Login token: set the "
+                                  "EARTHDATA_TOKEN environment variable (https://urs.earthdata.nasa.gov).")
+        return {"GDAL_HTTP_HEADERS": f"Authorization: Bearer {token}"}
+    if access == "requester-pays":
+        raise PermissionError(f"{collection} in {entry['name']} is in a requester-pays bucket: reading it "
+                              "needs AWS credentials, and the reader pays the transfer. georest does not "
+                              "read requester-pays files.")
+    return {}
 
 
 def sign(href: Any, collection: str, *, catalog: str = "planetary-computer") -> Any:
