@@ -247,6 +247,13 @@ def cog_items(obj):
     return [(str(lb), o) for lb, o in items]
 
 
+def _stack_bands(asset, viz):
+    """Three assets stacked (["red", "green", "blue"]) draw as red, green and
+    blue in that order unless viz names its bands."""
+    if isinstance(asset, (list, tuple)) and len(asset) == 3 and not viz.get("bands"):
+        viz["bands"] = list(asset)
+
+
 def stac_source(obj, viz):
     """The source for a STAC result on the map (viz's "asset" and "by" are
     taken out): a scene or collection row, or a STAC dict, opened with
@@ -255,6 +262,7 @@ def stac_source(obj, viz):
     from ..cloud.open import open_asset
     asset = viz.pop("asset", None)
     viz.pop("by", None)
+    _stack_bands(asset, viz)
     if hasattr(obj, "iterrows"):
         from ..sources import MosaicSource
         rows = [r for _, r in obj.iterrows()]
@@ -273,6 +281,7 @@ def stac_series(obj, viz):
     from ..cloud.open import to_collection
     asset = viz.pop("asset", None)
     by = viz.pop("by", "day")
+    _stack_bands(asset, viz)
     return to_collection(obj, asset, by=by)
 
 

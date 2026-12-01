@@ -85,3 +85,14 @@ def test_the_document_carries_ids_not_links(files):  # noqa: F811 - the files fi
     with patched_stac(fetch_json=web_for(files, items)):
         m.addLayer(row("a"))
     assert "full.tif" not in json.dumps(m.document())
+
+
+def test_three_stacked_assets_draw_as_rgb_by_default(files):  # noqa: F811 - the files fixture, imported
+    it = scene("b", "s2", {"red": files["red"], "green": files["red"], "blue": files["nir"]})
+    m = mapper()
+    with patched_stac(fetch_json=web_for(files, [it])):
+        m.addLayer(row("b", cid="s2"), {"asset": ["red", "green", "blue"], "min": 0, "max": 3000}, "Color")
+    (layer,) = validate(m.document())["layers"]
+    assert layer["viz"]["bands"] == ["red", "green", "blue"]
+    from georest.view import _cogroutes
+    assert _cogroutes.REGISTRY[layer["source"]["id"]].plan.mode == "rgb"

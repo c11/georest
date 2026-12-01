@@ -101,27 +101,35 @@ For a time-enabled image or map service shown as a time lapse, one frame per
 time step, use `Map.addTimeLapse(url, viz, name)`. `examples/view_example.py`
 shows every kind of input.
 
-### COGs
+### Cloud-native data: find it, map it, summarize it
 
-With `pip install "georest[cog]"`, any Cloud Optimized GeoTIFF is a map layer, wherever it lives: a
-local file, `https://`, `s3://`, `gs://` or a GDAL `/vsi` path. The local view server draws its tiles,
-and Query and Chart area read the file's real values (a value series over a time lapse, class areas, the
-mean, class transitions as a Sankey). The same reads give tables without a map.
+`georest.cloud.stac` finds data in STAC catalogs (Earth Search, Planetary Computer, USGS LandsatLook,
+NASA CMR, any STAC API or static catalog, and Portolan catalogs), and with `pip install "georest[cog]"`
+what it finds goes on the map and into analysis like any layer. Any Cloud Optimized GeoTIFF is a map
+layer wherever it lives: a local file, `https://`, `s3://`, `gs://` or a GDAL `/vsi` path. The local
+view server draws its tiles, and Query and Chart area read the file's real values (a value series over a
+time lapse, class areas, the mean, class transitions as a Sankey). The same reads give tables without a
+map.
 
 ```python
-from georest.cog import make_test_cogs, zonal_stats
+from georest import sample_data
+from georest.cloud import stac
+from georest.cog import zonal_stats
 from georest.view import Map
 
-cogs = make_test_cogs("cogs")                      # small seeded examples, no download
-Map.addTimeLapse(cogs["landcover"], {"canAreaChart": True}, "Land cover")   # classes from the files
-Map.addWindTimeLapse(cogs["wind"], {"units": "mph"}, "Wind")               # u and v as particles
+area = [-105.20, 40.56, -105.06, 40.68]
+lulc = stac.search("planetary-computer", "io-lulc-annual-v02", bbox=area)   # signed for you
+Map.addTimeLapse(lulc, {"by": "year", "canAreaChart": True}, "Land cover")    # classes from STAC
+
+files = sample_data.paths()                        # small real clips, from the repository or downloaded
+Map.addWindTimeLapse(files["wind"], {"units": "mph"}, "HRRR wind")           # u and v as particles
 Map.view()
 
-zonal_stats(cogs["landcover"], [-105.25, 40.60, -105.13, 40.69])  # class areas per year
+zonal_stats(files["landcover"], area)              # class areas per year
 ```
 
 A local file that is not a COG is converted once into a cache; a remote one is served with a warning up
-to 50 MB and refused above that, naming `georest.cog.to_cog` as the fix. `examples/cog_examples.ipynb`
+to 50 MB and refused above that, naming `georest.cog.to_cog` as the fix. `examples/cloud_native_examples.ipynb`
 shows all of it.
 
 ## Layout
@@ -137,7 +145,7 @@ shows all of it.
 | `georest.fema.openfema` | OpenFEMA disaster declarations: by declared county, or one row per disaster |
 | `georest.sources` | One interface for every kind of geo data (describe, render, read, values at points, statistics, class transitions), which the map and the analysis helpers are written against |
 | `georest.cog` | Cloud Optimized GeoTIFFs from anywhere as sources: checks, `write_cog`, `to_cog`, `point_values`, `zonal_stats`, and seeded example COGs (the `cog` extra) |
-| `georest.cloud.stac` | STAC (SpatioTemporal Asset Catalog) APIs, the standard cloud imagery catalogs use: the catalogs georest knows, their collections, scenes over a place and dates, a scene's file links and footprints. Finds data and returns links; it never reads pixels |
+| `georest.cloud.stac` | STAC (SpatioTemporal Asset Catalog) APIs, the standard cloud imagery catalogs use: the catalogs georest knows, their collections, scenes over a place and dates, a scene's file links and footprints, static and Portolan catalogs, several catalogs at once. `georest.cloud.open_asset` opens what it finds (with the `cog` extra) |
 | `georest.noaa` | NWS alerts, forecasts and observations (one unit system per call), NWPS river gauges with flood stages, CO-OPS tides, NHC active storms |
 
 `esri` is the Esri/ArcGIS provider, `usgs` the USGS provider, `usfs` the

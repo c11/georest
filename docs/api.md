@@ -298,10 +298,17 @@ Asset Catalog) APIs, the standard that cloud-hosted imagery catalogs use to list
 catalog holds **collections** (one kind of data, such as Sentinel-2 surface reflectance); a
 collection holds **items**, called **scenes** here (one image of one place on one day); a scene
 holds **assets** (its files, such as one per color band). `stac` finds scenes and returns their
-links. **It never reads pixels**: opening a COG (Cloud Optimized GeoTIFF, an image laid out so a
-program can read just part of it over the internet), a Zarr store or a GeoParquet file is left to
-`rasterio`, `xarray`, `geopandas` and the like, and the guide shows the hand-off. It returns pandas
-DataFrames.
+links, as pandas DataFrames, and needs nothing beyond georest. It also walks static catalogs
+(Portolan's among them), lists STAC Index's public catalogs (`catalogs(index=True)`), and searches
+several catalogs at once (`find_collections`); every file row says what georest opens it as
+(`opens_as`).
+
+Opening what it finds needs the `cog` extra: `georest.cloud.open_asset(row, asset)` returns a georest
+source (a COG, several files stacked as bands, signed and re-signed for Planetary Computer, read with
+`EARTHDATA_TOKEN` for NASA), and `georest.cloud.to_collection(scenes, by="day")` a time series with
+one mosaic per date. `Map.addLayer` and `Map.addTimeLapse` take the rows directly. GeoParquet,
+FlatGeobuf, PMTiles, Zarr and COPC are found and listed now and open in later releases. The MCP tools
+return links only, never signed links.
 
 ```python
 from georest.cloud import stac
