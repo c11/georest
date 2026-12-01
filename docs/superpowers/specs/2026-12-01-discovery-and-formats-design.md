@@ -44,18 +44,20 @@ it finds can be opened.
    `open_asset(item, asset)` returning a source.
 3. Formats, each a georest source with describe, render, read, points and
    statistics:
-   - Rasters: COG (done); Zarr, NetCDF and HDF5 (a variable is a band, a
-     time dimension a Collection); GRIB2; JPEG 2000; any GDAL raster through
-     the COG checks.
+   - Rasters: COG (done); Zarr (v2 and v3), read in place and never
+     converted; NetCDF and HDF5 (a variable is a band, a time dimension a
+     Collection); GRIB2; JPEG 2000; any GDAL raster through the COG checks.
    - Vectors: GeoParquet, FlatGeobuf, GeoPackage, Shapefile (zip), GeoJSON,
      KML, CSV with coordinates, PMTiles (vector).
    - Tiles: PMTiles (raster), shown as a tile layer.
    - Lidar: COPC (and LAZ/LAS locally), gridded on the fly into elevation,
      height, intensity, classification and point density.
-4. Real example data replacing the made-up scene in `cog_examples.ipynb`,
-   found through `georest.stac` in the notebook's first section; small
-   clips committed with their sources and licenses.
-5. A notebook per family: discovery, vectors, lidar; tests run them.
+4. Real example data replacing the made-up scene, found through
+   `georest.stac` in the notebook's first section; small clips committed
+   with their sources and licenses.
+5. One notebook, `examples/cloud_native_examples.ipynb` (the user's name;
+   it replaces `cog_examples.ipynb`), with a section per format family
+   that each phase adds to; the tests run it.
 
 ## Non-goals
 
@@ -144,6 +146,28 @@ The user chose 1.
 - `Map.addLayer` and `addTimeLapse` accept these rows; `viz["asset"]`
   names the asset; a list of items is a time lapse labeled by datetime.
 
+### Zarr, read in place
+
+The user asked that Zarr be handled without conversion. Zarr is already
+cloud-native: chunked, each chunk its own object, read in parts.
+
+- `ZarrSource(src, variable=None)` opens a store (local, `https://`,
+  `s3://`, `gs://`) through the GDAL Zarr driver in rasterio's GDAL (Zarr
+  v2 and v3; consolidated metadata used when present). It is exempt from
+  the COG checks: a Zarr store is never converted, downloaded whole or
+  refused for its size.
+- A variable is a band source; a leading time (or other non-spatial)
+  dimension makes it a `Collection`, one item per step, labeled by the
+  dimension's values.
+- Zoomed-out views: plain Zarr has no overviews, so a tile far below the
+  native resolution would read every chunk. A GeoZarr store's multiscale
+  levels are used when present; otherwise a read is capped at a chunk
+  budget, coarsening by striding, and the result (tile, statistic) says it
+  was read coarsely.
+- NetCDF and HDF5 are not laid out for partial reads over HTTP, so remote
+  ones follow the COG rule (small with a warning, large refused), and local
+  ones are read in place.
+
 ### Vector sources (georest.vector)
 
 - `VectorSource(src, layer=None)`: GeoParquet through pyarrow (row groups
@@ -190,20 +214,23 @@ The user chose 1.
     boundaries) and one PMTiles archive;
   - lidar: one small COPC clip from 3DEP.
 - `make_test_cogs` stays for tests that need exact known values.
-- `cog_examples.ipynb` opens with discovery (search, then map the found
-  items), then works on the real clips; `discovery_examples.ipynb`,
-  `vector_examples.ipynb` and `lidar_examples.ipynb` cover the rest.
+- `cloud_native_examples.ipynb` (renamed from `cog_examples.ipynb`) opens
+  with discovery (search, then map the found items), then has a section per
+  format family on the real clips: COG in phase 1, then vectors and
+  Portolan tables, PMTiles, Zarr and the other multidimensional rasters,
+  and lidar as their phases land.
 - Tests run the notebooks offline on the committed clips; their search
   cells are live-only.
 
 ## Phases
 
 1. Discovery (`georest.stac`) and opening COG assets from results; the
-   real example data; the COG notebook's discovery section.
+   real example data; `cloud_native_examples.ipynb` with its discovery and
+   COG sections.
 2. Vector sources: GeoParquet, FlatGeobuf and the other OGR formats, on
    the map and in analysis; Portolan's tables.
 3. PMTiles (raster and vector).
-4. Multidimensional rasters: Zarr, NetCDF, HDF5, GRIB2.
+4. Multidimensional rasters: Zarr (read in place), NetCDF, HDF5, GRIB2.
 5. Lidar (COPC).
 
 Each phase is its own plan and release; the source and route contracts
