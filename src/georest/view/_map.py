@@ -19,6 +19,7 @@ import calendar
 import copy
 import datetime
 import html as _html
+import math
 import os
 import re
 import secrets
@@ -181,6 +182,97 @@ def _features(obj):
     return None
 
 
+_COG_VIZ_DROP = ("gdal", "layerType", "opacity")
+
+
+def _open_cog(obj, gdal_env):
+    """A COGSource for a path, URL or source (kept separate so tests can
+    stand in for remote files)."""
+    from ..cog import open_cog
+    return open_cog(obj, gdal_env=gdal_env)
+
+
+def _stem(obj) -> str:
+    s = str(getattr(obj, "src", obj)).split("?")[0].rstrip("/")
+    return os.path.splitext(os.path.basename(s))[0] or s
+
+
+def cog_items(obj):
+    """[(label, cog)] when ``obj`` is a series of COGs (a Collection, a list,
+    or a {label: cog} dict), else None."""
+    from ..sources import Collection
+    if isinstance(obj, Collection):
+        return list(obj)
+    if isinstance(obj, dict) and obj and "url" not in obj:
+        items = list(obj.items())
+    elif isinstance(obj, (list, tuple)) and obj:
+        items = [(_stem(o), o) for o in obj]
+    else:
+        return None
+    for _label, o in items:
+        try:
+            kind, _ = classify(o)
+        except ValueError:
+            if isinstance(o, str) and o.lower().endswith((".tif", ".tiff")):
+                raise
+            return None
+        if kind != "cog":
+            return None
+    return [(str(lb), o) for lb, o in items]
+
+
+def _max_zoom(info) -> int:
+    """The zoom whose 256 px tile pixels are finer than the file's, plus one."""
+    res = float(info.resolution)
+    crs = str(info.crs).upper()
+    meters = res * 111320.0 if ("4326" in crs or "4269" in crs or res < 0.5) else res
+    z = math.ceil(math.log2(156543.03392804097 / max(meters, 1e-6)))
+    return int(min(24, max(0, z + 1)))
+
+
+def cog_layer(doc, obj, viz=None, name=None, visible=True, opacity=None, *, timelapse=False, wind=False):
+    """Add a COG layer (or a COG time lapse, or wind) to a map document and
+    return it. Each COG is checked and opened, registered with the view
+    server under an unguessable id, and the document carries only the ids.
+    georest's Map and geeViz's both add COG layers through this."""
+    from ..sources._viz import legend_viz, plan_for
+    from ._cogroutes import register
+    from ._wind import merged_wind_viz, wind_vizzes
+    viz = dict(viz or {})
+    gdal_env = viz.pop("gdal", None)
+    if opacity is None and not wind:
+        opacity = viz.get("opacity")
+    if timelapse:
+        items = cog_items(obj)
+        if items is None:
+            raise ValueError("A COG time lapse takes a list of COGs, a {label: cog} dict or a georest Collection.")
+    else:
+        items = [(None, obj)]
+    sources = [(lb, _open_cog(o, gdal_env)) for lb, o in items]
+    info = sources[0][1].describe()
+    if wind:
+        speed_viz, particle_viz = wind_vizzes(viz)
+        layer_viz = merged_wind_viz(viz, speed_viz, particle_viz)
+        reg_viz = {"windParticles": True, **({"bands": viz["bands"]} if viz.get("bands") else {})}
+        units = particle_viz["windUnits"]
+    else:
+        reg_viz = {k: v for k, v in viz.items() if k not in _COG_VIZ_DROP}
+        layer_viz = {**reg_viz, **legend_viz(plan_for(reg_viz, info), info)}
+        units = None
+    ids = [(lb, register(src, reg_viz, label=lb, wind_units=units)) for lb, src in sources]
+    bounds = [src.describe().bounds_4326 for _lb, src in sources]
+    box = [min(b[0] for b in bounds), min(b[1] for b in bounds), max(b[2] for b in bounds),
+           max(b[3] for b in bounds)]
+    source = {"bounds": box, "maxZoom": _max_zoom(info)}
+    if timelapse:
+        source["frames"] = [{"label": lb, "id": sid} for lb, sid in ids]
+    else:
+        source["id"] = ids[0][1]
+    return add_layer(doc, "cog.timelapse" if timelapse else "cog", source, viz=layer_viz,
+                     name=name or ("Wind" if wind else None), visible=visible,
+                     opacity=None if opacity is None else float(opacity))
+
+
 class mapper:
     """A map: layers, view and settings, shown with view() or written with
     export_html(). Method names and arguments are geeViz's."""
@@ -233,6 +325,20 @@ class mapper:
         ramp), ``maxZoom``, ``canAreaChart`` and ``areaChartParams``: see
         ``addTileLayer`` for what Chart area does with each.
 
+        A COG (Cloud Optimized GeoTIFF): a local ``.tif`` path, a ``.tif``
+        URL, ``s3://``, ``gs://`` or a ``/vsi`` path, or a georest source
+        (``viz={"layerType": "cog"}`` forces any URL). It is drawn by the
+        local view server: ``min``, ``max``, ``palette``, ``gamma`` and
+        ``bands`` as for Earth Engine images, and classes (with a legend)
+        from the file's class metadata or ``classLegendDict``. Query and
+        Chart area read the file's real values. ``viz["gdal"]`` passes GDAL
+        settings for this file (credentials, endpoints). Files that are not
+        COGs: a local one is converted once into a cache; a remote one is
+        served with a warning up to 50 MB and refused above (see
+        ``georest.cog.checked_path``). Anyone who can reach the view
+        server's port and holds a map's ids can read those layers' tiles and
+        values; the server binds 127.0.0.1.
+
         For a time-enabled image or map service shown as a time lapse (one
         frame per time step), use ``addTimeLapse`` instead.
         ``token`` signs in to a secured ArcGIS service (kept by the local
@@ -240,7 +346,11 @@ class mapper:
         viz = dict(viz or {})
         if opacity is not None:
             viz["opacity"] = opacity
+        if viz.get("layerType") == "cog":
+            return cog_layer(self._doc, obj, viz, name=name, visible=visible)
         kind, value = classify(obj)
+        if kind == "cog":
+            return cog_layer(self._doc, value, viz, name=name, visible=visible)
         if kind == "esri":
             time = viz.pop("time", None)
             where = viz.pop("where", "1=1")
@@ -351,6 +461,9 @@ class mapper:
     def addTimeLapse(self, url_or_layers, viz=None, name=None, visible=True):
         """A layer played frame by frame, from one of:
 
+        - COGs, one per frame: a list (labeled by file name), a
+          ``{label: cog}`` dict, or a georest Collection. Query shows the
+          value series over the frames and Chart area reads real values.
         - a time-enabled ArcGIS image or map service (its URL or a portal
           search result), one frame per time step. ``viz["reducer"]``
           ("max", "mean", ...) combines the rasters within each step.
@@ -368,6 +481,9 @@ class mapper:
         charts class transitions between periods as a Sankey, pairing the
         pixels at the same place in each period's frames; periods are years,
         read from the frame labels."""
+        if cog_items(url_or_layers) is not None:
+            return cog_layer(self._doc, url_or_layers, viz, name=name or "Time Lapse", visible=visible,
+                             timelapse=True)
         frames = self._tile_frames(url_or_layers, viz)
         if frames is not None:
             viz = tile_viz(viz)
@@ -516,12 +632,25 @@ class mapper:
     def turnOnAllLayers(self):
         self._cmd("turnOnAllLayers")
 
-    # ---- Earth Engine only ----
-    def addWindLayer(self, *a, **k):
-        raise NotImplementedError(EE_ONLY.format("addWindLayer"))
+    # ---- wind: COGs here, Earth Engine in geeViz ----
+    def addWindLayer(self, image=None, viz=None, name="Wind", visible=True):
+        """Wind from a COG with ``u`` and ``v`` bands in m/s (``viz["bands"]``
+        names them otherwise): the speed field and moving particles, as
+        geeViz's ``addWindLayer`` draws Earth Engine wind, with the same viz
+        keys (``units``, ``min``, ``max``, ``palette``, ``particle*``).
+        Query answers speed and direction."""
+        if image is None or classify(image)[0] != "cog":
+            raise NotImplementedError(EE_ONLY.format("addWindLayer") + " Here it takes a COG with u and v bands.")
+        return cog_layer(self._doc, image, viz, name=name, visible=visible, wind=True)
 
-    def addWindTimeLapse(self, *a, **k):
-        raise NotImplementedError(EE_ONLY.format("addWindTimeLapse"))
+    def addWindTimeLapse(self, collection=None, viz=None, name="Wind", visible=True):
+        """Wind frame by frame from COGs with ``u`` and ``v`` bands: a list, a
+        ``{label: cog}`` dict or a georest Collection. See ``addWindLayer``."""
+        if collection is None or cog_items(collection) is None:
+            raise NotImplementedError(EE_ONLY.format("addWindTimeLapse") + " Here it takes COGs with u and v bands.")
+        return cog_layer(self._doc, collection, viz, name=name, visible=visible, timelapse=True, wind=True)
+
+    # ---- Earth Engine only ----
 
     def setQueryCRS(self, *a, **k):
         raise NotImplementedError(EE_ONLY.format("setQueryCRS"))
@@ -573,7 +702,8 @@ class mapper:
             want_frame = open_iframe if open_iframe is not None else not open_browser
         doc = self.document()
         secured = any((l.get("viz") or {}).get("esri", {}).get("secured") for l in doc["layers"])
-        inline = want_frame and in_notebook and not secured
+        has_cog = any(str(l.get("type", "")).startswith("cog") for l in doc["layers"])
+        inline = want_frame and in_notebook and not secured and not has_cog
         if inline:
             base = cdn_base()
             print("geoView files from {}".format(base), flush=True)
@@ -587,7 +717,14 @@ class mapper:
         srv = server()
         srv.maps_key = self._key()
         doc["proxy"] = "/proxy"
+        # COG tiles and values come from this server; in Colab the browser
+        # reaches it through Colab's port proxy
+        base = (_colab_base(srv.port) if in_notebook else None) or srv.base
+        if has_cog:
+            doc["cog"] = {"base": base}
         url = srv.url_for(doc)
+        if base != srv.base:
+            url = base + url[len(srv.base):]
         print("geoView is serving {} at {}/geoview/".format(STATIC_DIR, srv.base), flush=True)
         print("geoView URL: {}".format(url), flush=True)
         if want_frame and not inline:
@@ -639,6 +776,19 @@ def _display_html(markup):
     display({"text/html": markup}, raw=True)
 
 
+def _colab_base(port):
+    """The URL Colab's port proxy gives the local server, or None outside
+    Colab."""
+    try:
+        from google.colab.output import eval_js
+    except ImportError:
+        return None
+    try:
+        return str(eval_js(f"google.colab.kernel.proxyPort({int(port)})")).rstrip("/")
+    except Exception:
+        return None
+
+
 def _display_frame(url, height):
     from IPython.display import IFrame, display
     display(IFrame(url, width="100%", height=height))
@@ -653,4 +803,4 @@ def _in_notebook() -> bool:
     return bool(ip) and getattr(ip, "kernel", None) is not None
 
 
-__all__ = ["mapper", "with_maps_key", "cdn_base", "esri_layer", "esri_time_span", "esri_default_name", "esri_kind"]
+__all__ = ["mapper", "cog_layer", "cog_items", "with_maps_key", "cdn_base", "esri_layer", "esri_time_span", "esri_default_name", "esri_kind"]

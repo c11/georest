@@ -10,24 +10,42 @@ You may obtain a copy of the License at
     http://www.apache.org/licenses/LICENSE-2.0
 """
 import json
+import os
 import re
 from urllib.parse import parse_qs, urlparse
 
 ACCEPTED = ("an ArcGIS service URL (.../FeatureServer, MapServer or ImageServer), a tile URL with {z}, {x} "
             "and {y}, a GeoJSON URL (.geojson, .json or f=geojson), GeoJSON (text, a dict or features), "
-            "or, in geeViz, an Earth Engine asset id or object")
+            "a COG (a .tif path or URL, s3://, gs:// or /vsi), or, in geeViz, an Earth Engine asset id or "
+            "object")
 
 _ESRI = re.compile(r"/rest/services/.+/(FeatureServer|MapServer|ImageServer)(/\d+)?$", re.I)
 _ASSET = re.compile(r"^[A-Za-z0-9_-]+(/[A-Za-z0-9_.-]+)+$")
+_TIF = (".tif", ".tiff")
+_COG_PREFIXES = ("s3://", "gs://", "/vsi")
 _GEOJSON_TYPES = {"Feature", "FeatureCollection", "Point", "MultiPoint", "LineString", "MultiLineString",
                   "Polygon", "MultiPolygon", "GeometryCollection"}
 
 
-def classify(obj):
+def _is_source(obj) -> bool:
+    if isinstance(obj, (str, bytes, dict, list, tuple)) or obj is None:
+        return False
+    from ..sources import Source
+    return isinstance(obj, Source)
+
+
+def classify(obj, missing_tif_as_asset=False):
     """(kind, value) for addLayer's first argument. kind is "esri", "xyz",
-    "geojson_url", "geojson" (parsed GeoJSON text), "asset" (an Earth Engine
-    asset id), or None for anything that is not a string or a search result
-    (the caller handles objects). ValueError for a string none of these."""
+    "geojson_url", "geojson" (parsed GeoJSON text), "cog" (a COG: an existing
+    local .tif, a .tif URL, an s3://, gs:// or /vsi path, or a georest
+    source), "asset" (an Earth Engine asset id), or None for anything that is
+    not a string or a search result (the caller handles objects).
+    ValueError for a string none of these.
+
+    A local .tif path that does not exist is an error naming it, unless
+    ``missing_tif_as_asset`` (geeViz) and it matches the asset id pattern."""
+    if _is_source(obj):
+        return "cog", obj
     # a portal search result: a dict with a url, whose "type" (if any) is
     # the item's ("Map Service"), not a GeoJSON type
     if isinstance(obj, dict) and "url" in obj and obj.get("type") not in _GEOJSON_TYPES:
@@ -42,6 +60,8 @@ def classify(obj):
             return "geojson", json.loads(s)
         except ValueError:
             raise ValueError("This looks like GeoJSON but is not valid JSON. addLayer takes " + ACCEPTED) from None
+    if s.startswith(_COG_PREFIXES):
+        return "cog", s
     u = urlparse(s)
     if u.scheme in ("http", "https") and u.netloc:
         if all(t in s for t in ("{z}", "{x}", "{y}")):
@@ -53,9 +73,16 @@ def classify(obj):
                                  "as token=, so it stays out of the map document and saved pages.")
             # the viewer writes its own queries: the service is the URL without one
             return "esri", "{}://{}{}".format(u.scheme, u.netloc, path)
+        if path.lower().endswith(_TIF):
+            return "cog", s
         q = {k.lower(): [x.lower() for x in v] for k, v in parse_qs(u.query).items()}
         if path.lower().endswith((".geojson", ".json")) or "geojson" in q.get("f", []):
             return "geojson_url", s
+    elif s.lower().endswith(_TIF) and os.path.isfile(s):
+        return "cog", s
+    elif s.lower().endswith(_TIF) and not (missing_tif_as_asset and _ASSET.match(s)):
+        raise ValueError(f"No file at {s}. A COG is a local .tif path that exists, a .tif URL, or an s3://, gs:// or "
+                         "/vsi path.")
     elif _ASSET.match(s):
         return "asset", s
     raise ValueError("Cannot tell what {!r} is. addLayer takes {}.".format(obj, ACCEPTED))

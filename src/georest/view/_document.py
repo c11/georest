@@ -11,7 +11,13 @@ page, compared and read without running anything.
      "view": {"center": [lng, lat], "zoom": z} | {"bounds": [w, s, e, n]} | None,
      "commands": [[name, *args], ...],
      "ee": {"authProxyAPIURL": str | None, "workloadTag": str | None} | None,
-     "proxy": "/proxy" | None}
+     "proxy": "/proxy" | None,
+     "cog": {"base": str | None} | None}
+
+A "cog" layer's source is {"id", "bounds", "maxZoom"} and a "cog.timelapse"
+one's {"frames": [{"label", "id"}], "bounds", "maxZoom"}: ids the view
+server registered, never a path or URL. "cog.base" is where the server
+answers (None in an exported page, whose tiles are baked in).
 
 Copyright 2026 Ryan Rock and Ian Housman
 
@@ -31,6 +37,7 @@ LAYER_TYPES = (
     "ee.image", "ee.imageCollection", "ee.vectorImage", "ee.vector", "ee.timelapse",
     "ee.select", "ee.areaChart", "geojson", "xyz", "xyz.timelapse",
     "esri.feature", "esri.map", "esri.tile", "esri.image", "esri.timelapse",
+    "cog", "cog.timelapse",
 )
 
 #: The map commands a document may ask for: the viewer's Map methods that
@@ -53,13 +60,13 @@ COMMANDS = frozenset({
     "populateChartLayerSelect",
 })
 
-_KEYS = {"geoview", "title", "brand", "layers", "view", "commands", "ee", "proxy"}
+_KEYS = {"geoview", "title", "brand", "layers", "view", "commands", "ee", "proxy", "cog"}
 
 
 def new_document(title: str = "") -> dict:
     """An empty map document."""
     return {"geoview": VERSION, "title": title, "brand": None, "layers": [],
-            "view": None, "commands": [], "ee": None, "proxy": None}
+            "view": None, "commands": [], "ee": None, "proxy": None, "cog": None}
 
 
 def add_layer(doc: dict, type: str, source: dict, viz: dict | None = None, name: str | None = None,
@@ -96,6 +103,14 @@ def validate(doc: dict) -> dict:
             raise ValueError(f"layer type {t!r} is not one of {', '.join(LAYER_TYPES)}")
         if not isinstance(layer.get("source"), dict):
             raise ValueError(f"layer {layer.get('id')!r}: source is an object")
+        src = layer["source"]
+        if layer["type"] == "cog" and not (isinstance(src.get("id"), str) or isinstance(src.get("baked"), dict)):
+            raise ValueError(f"layer {layer.get('id')!r}: a cog layer's source has an id")
+        if layer["type"] == "cog.timelapse":
+            frames = src.get("frames")
+            if not isinstance(frames, list) or not frames or not all(
+                    isinstance(f, dict) and (isinstance(f.get("id"), str) or "baked" in f) for f in frames):
+                raise ValueError(f"layer {layer.get('id')!r}: a cog time lapse's source has frames, each with an id")
     view = doc.get("view")
     if view is not None:
         ok = isinstance(view, dict) and (
@@ -105,6 +120,10 @@ def validate(doc: dict) -> dict:
                 and all(_number(v) for v in view["bounds"])))
         if not ok:
             raise ValueError("view: {'center': [lng, lat], 'zoom': z} or {'bounds': [w, s, e, n]}")
+    cog = doc.get("cog")
+    if cog is not None and not (isinstance(cog, dict) and set(cog) <= {"base"}
+                                and (cog.get("base") is None or isinstance(cog.get("base"), str))):
+        raise ValueError("cog: {'base': the view server's URL, or None}")
     commands = doc.get("commands") or []
     if not isinstance(commands, list):
         raise ValueError("commands: a list of [name, *args]")

@@ -1,0 +1,199 @@
+"""COG layers in georest's Map: addLayer, addTimeLapse, wind, and view()."""
+import json
+import os
+
+import pytest
+
+pytest.importorskip("rio_tiler")
+
+from georest.cog import COGSource  # noqa: E402
+from georest.sources import Collection  # noqa: E402
+from georest.view import _cogroutes, _map  # noqa: E402
+from georest.view._document import validate  # noqa: E402
+from georest.view._inputs import classify  # noqa: E402
+from georest.view._map import mapper  # noqa: E402
+
+from ..cog.conftest import TRANSFORM, write_landcover  # noqa: E402
+
+
+@pytest.fixture
+def lc(tmp_path):
+    return write_landcover(tmp_path / "lc2019.tif", seed=0)
+
+
+@pytest.fixture
+def lc2(tmp_path):
+    return write_landcover(tmp_path / "lc2020.tif", seed=1)
+
+
+@pytest.fixture
+def uv(tmp_path):
+    import numpy as np
+
+    from georest.cog import write_cog
+    a = np.stack([np.full((64, 64), 10.0, "float32"), np.zeros((64, 64), "float32")])
+    return write_cog(a, tmp_path / "uv.tif", TRANSFORM, "EPSG:5070", band_names=["u", "v"])
+
+
+# ---- classify ----
+
+def test_classify_knows_cogs(lc, tmp_path):
+    assert classify(lc) == ("cog", lc)
+    assert classify("https://example.com/data/dem.tif")[0] == "cog"
+    assert classify("https://example.com/data/dem.TIFF?x=1")[0] == "cog"
+    assert classify("s3://bucket/key.tif")[0] == "cog"
+    assert classify("gs://bucket/any/key")[0] == "cog"
+    assert classify("/vsicurl/https://example.com/x")[0] == "cog"
+    src = COGSource(lc)
+    assert classify(src) == ("cog", src)
+
+
+def test_a_missing_local_tif_says_no_file_not_earth_engine(tmp_path):
+    missing = str(tmp_path / "typo.tif")
+    with pytest.raises(ValueError, match="No file at"):
+        classify(missing)
+    with pytest.raises(ValueError, match="No file at"):
+        classify("data/landcvoer_2019.tif")
+
+
+def test_geeviz_can_keep_asset_ids_that_end_in_tif():
+    # geeViz: a string that is not a file and matches the asset pattern
+    # stays an Earth Engine asset id
+    assert classify("projects/x/assets/y.tif", missing_tif_as_asset=True) == ("asset", "projects/x/assets/y.tif")
+    assert classify("projects/x/assets/y")[0] == "asset"
+
+
+# ---- addLayer ----
+
+def test_add_layer_makes_a_cog_layer_with_the_file_legend(lc):
+    m = mapper()
+    m.addLayer(lc, {}, "Land cover")
+    doc = validate(m.document())
+    (layer,) = doc["layers"]
+    assert layer["type"] == "cog" and layer["name"] == "Land cover"
+    assert layer["viz"]["classLegendDict"] == {"Forest": "228b22", "Water": "1f78b4"}
+    assert layer["viz"]["cogClassValues"] == {"Forest": 1, "Water": 2}
+    sid = layer["source"]["id"]
+    assert sid in _cogroutes.REGISTRY
+    w, s, e, n = layer["source"]["bounds"]
+    assert w < e and s < n
+    assert 14 <= layer["source"]["maxZoom"] <= 20  # 30 m pixels
+
+
+def test_layer_type_cog_forces_a_url_without_tif(monkeypatch, lc):
+    seen = []
+    monkeypatch.setattr(_map, "_open_cog", lambda obj, env: seen.append((obj, env)) or COGSource(lc))
+    m = mapper()
+    m.addLayer("https://example.com/data/get?id=7", {"layerType": "cog", "gdal": {"GDAL_HTTP_UNSAFESSL": "YES"}})
+    assert seen == [("https://example.com/data/get?id=7", {"GDAL_HTTP_UNSAFESSL": "YES"})]
+    viz = m.document()["layers"][0]["viz"]
+    assert "gdal" not in viz and "layerType" not in viz
+
+
+def test_a_bad_viz_is_refused_before_the_map_is_drawn(tmp_path):
+    import numpy as np
+
+    from georest.cog import write_cog
+    p = write_cog(np.ones((8, 8), "float32"), tmp_path / "f.tif", TRANSFORM, "EPSG:5070")
+    with pytest.raises(ValueError, match="min and max"):
+        mapper().addLayer(p, {"palette": "000000,ffffff"})
+
+
+# ---- time lapses ----
+
+def test_add_time_lapse_from_a_dict_keeps_labels(lc, lc2):
+    m = mapper()
+    m.addTimeLapse({"2019": lc, "2020": lc2}, {}, "Land cover")
+    (layer,) = validate(m.document())["layers"]
+    assert layer["type"] == "cog.timelapse"
+    assert [f["label"] for f in layer["source"]["frames"]] == ["2019", "2020"]
+    assert all(f["id"] in _cogroutes.REGISTRY for f in layer["source"]["frames"])
+    assert layer["viz"]["classLegendDict"] == {"Forest": "228b22", "Water": "1f78b4"}
+
+
+def test_add_time_lapse_from_a_list_or_collection(lc, lc2):
+    m = mapper()
+    m.addTimeLapse([lc, lc2])
+    m.addTimeLapse(Collection({"a": COGSource(lc), "b": COGSource(lc2)}))
+    a, b = validate(m.document())["layers"]
+    assert [f["label"] for f in a["source"]["frames"]] == ["lc2019", "lc2020"]
+    assert [f["label"] for f in b["source"]["frames"]] == ["a", "b"]
+
+
+# ---- wind ----
+
+def test_add_wind_layer_from_a_cog(uv):
+    m = mapper()
+    m.addWindLayer(uv, {"units": "mph"})
+    (layer,) = validate(m.document())["layers"]
+    assert layer["type"] == "cog" and layer["name"] == "Wind"
+    v = layer["viz"]
+    assert v["windParticles"] is True and v["windSpeedRaster"] is True
+    assert (v["windTileMin"], v["windTileMax"]) == (-40.0, 40.0)
+    assert v["windUnits"] == "mi/hr"
+    assert _cogroutes.REGISTRY[layer["source"]["id"]].wind_units == "mi/hr"
+
+
+def test_add_wind_time_lapse_from_cogs(uv, tmp_path):
+    import shutil
+    other = str(tmp_path / "uv2.tif")
+    shutil.copy(uv, other)
+    m = mapper()
+    m.addWindTimeLapse({"00Z": uv, "01Z": other})
+    (layer,) = validate(m.document())["layers"]
+    assert layer["type"] == "cog.timelapse" and layer["viz"]["windParticles"] is True
+    assert [f["label"] for f in layer["source"]["frames"]] == ["00Z", "01Z"]
+
+
+def test_wind_without_a_cog_still_points_to_geeviz():
+    with pytest.raises(NotImplementedError, match="geeViz"):
+        mapper().addWindLayer(None)
+
+
+# ---- view ----
+
+def test_a_notebook_map_with_a_cog_frames_from_the_local_server(monkeypatch, lc):
+    shown = {"frame": [], "inline": []}
+    monkeypatch.setattr(_map, "_in_notebook", lambda: True)
+    monkeypatch.setattr(_map, "_colab_base", lambda port: None)
+    monkeypatch.setattr(_map, "_display_frame", lambda url, h: shown["frame"].append(url))
+    monkeypatch.setattr(_map, "_display_html", shown["inline"].append)
+    m = mapper()
+    m.addLayer(lc)
+    url = m.view()
+    assert shown["inline"] == [] and shown["frame"] == [url] and url.startswith("http://127.0.0.1:")
+    from georest.view._server import server
+    key = url.split("doc=/maps/")[1][:-len(".json")]
+    doc = json.loads(server().docs[key])
+    assert doc["cog"] == {"base": server().base}
+
+
+def test_in_colab_the_map_and_tiles_go_through_the_port_proxy(monkeypatch, lc):
+    shown = []
+    monkeypatch.setattr(_map, "_in_notebook", lambda: True)
+    monkeypatch.setattr(_map, "_colab_base", lambda port: f"https://abc-{port}-colab.example")
+    monkeypatch.setattr(_map, "_display_frame", lambda url, h: shown.append(url))
+    m = mapper()
+    m.addLayer(lc)
+    url = m.view()
+    assert url.startswith("https://abc-") and shown == [url]
+    from georest.view._server import server
+    key = url.split("doc=/maps/")[1][:-len(".json")]
+    assert json.loads(server().docs[key])["cog"]["base"].startswith("https://abc-")
+
+
+def test_a_map_without_cogs_is_still_framed_inline(monkeypatch):
+    shown = []
+    monkeypatch.setattr(_map, "_in_notebook", lambda: True)
+    monkeypatch.setattr(_map, "_display_html", shown.append)
+    monkeypatch.setattr(_map, "_display_frame", lambda url, h: pytest.fail("framed from the server"))
+    m = mapper()
+    m.addLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png")
+    assert m.view() is None and len(shown) == 1
+
+
+def test_the_document_never_holds_a_path_or_url(lc):
+    m = mapper()
+    m.addLayer(lc)
+    text = json.dumps(m.document())
+    assert os.path.basename(lc) not in text and "lc2019" not in text

@@ -138,7 +138,10 @@ class TestNoThirdPartyImports(unittest.TestCase):
     #: cog: the georest[cog] extra (rasterio, rio-tiler, rio-cogeo)
     COG_EXTRA = SOURCES_EXTRA | {"rasterio", "rio_tiler", "rio_cogeo", "warnings"}
     VIEW_EXTRA = {"socket", "socketserver", "ipaddress", "mimetypes", "shutil", "string", "copy", "calendar", "atexit",
-                  "IPython"}
+                  "IPython",
+                  # google.colab, only inside the function that asks Colab's
+                  # port proxy for the server's URL
+                  "google"}
 
     def _allowed_for(self, path):
         # georest.frames turns esri's GeoJSON into DataFrames; it is the one
