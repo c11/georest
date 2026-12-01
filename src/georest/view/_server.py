@@ -192,6 +192,14 @@ class ViewServer:
         asks /proxy?layer=<key>."""
         self.tokens[layer_key] = (service_root(service_url), token)
 
+    def register(self, source, viz, label=None, wind_units=None) -> str:
+        """Keep a source (drawn with ``viz``) for the /cog routes and return
+        its unguessable id. ``label`` names it in answers (a time lapse
+        frame); ``wind_units`` makes point answers carry speed and
+        direction in those units."""
+        from ._cogroutes import register
+        return register(source, viz, label=label, wind_units=wind_units)
+
     def stop(self) -> None:
         if self._httpd:
             self._httpd.shutdown()
@@ -218,8 +226,9 @@ def _handler_for(server: ViewServer):
             self.send_response(status)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            for k, v in (extra or {}).items():
+            extra = dict(extra or {})
+            self.send_header("Cache-Control", extra.pop("Cache-Control", "no-store"))
+            for k, v in extra.items():
                 if k.lower() not in ("content-type", "content-length"):
                     self.send_header(k, v)
             self.end_headers()
@@ -257,8 +266,24 @@ def _handler_for(server: ViewServer):
                 return self._send(502, f"The service could not be reached: {e}".encode())
             self._send(status, data, headers.get("Content-Type", "application/octet-stream"), headers)
 
+        def _cog(self, method):
+            from ._cogroutes import handle
+            parts = urllib.parse.urlsplit(self.path)
+            body = None
+            if method == "POST":
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            status, data, ctype, headers = handle(method, parts.path, parts.query, body)
+            self._send(status, data, ctype, headers)
+
+        def do_OPTIONS(self):
+            if urllib.parse.urlsplit(self.path).path.startswith("/cog/"):
+                return self._cog("OPTIONS")
+            self._send(404, b"not found")
+
         def do_GET(self):
             path = urllib.parse.urlsplit(self.path).path
+            if path.startswith("/cog/"):
+                return self._cog("GET")
             if path == "/proxy":
                 return self._proxy("GET")
             if path.startswith("/maps/") and path.endswith(".json"):
@@ -276,7 +301,10 @@ def _handler_for(server: ViewServer):
             self._send(404, b"not found")
 
         def do_POST(self):
-            if urllib.parse.urlsplit(self.path).path == "/proxy":
+            path = urllib.parse.urlsplit(self.path).path
+            if path.startswith("/cog/"):
+                return self._cog("POST")
+            if path == "/proxy":
                 return self._proxy("POST")
             self._send(404, b"not found")
 

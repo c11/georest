@@ -1,0 +1,202 @@
+"""The view server's COG routes: tiles, points, statistics and transitions
+for sources registered under unguessable ids.
+
+The id is the credential, as a hosted service's link token would be: the
+server serves only sources the user's own Python registered, and answers
+any origin (so Colab's port proxy and remote Jupyter work). Anyone who can
+reach the port and holds a map's ids can read those layers' tiles and
+values; the server binds 127.0.0.1.
+
+    GET  /cog/<id>/<z>/<x>/<y>.png
+    GET  /cog/point?ids=a,b&lon=&lat=
+    POST /cog/stats        {"ids": [...], "geometry": GeoJSON, "stat": "histogram" | "mean" | ...}
+    POST /cog/transitions  {"ids": [...], "geometry": GeoJSON}
+
+Copyright 2026 Ryan Rock and Ian Housman
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+"""
+from __future__ import annotations
+
+import dataclasses
+import json
+import math
+import secrets
+import threading
+import urllib.parse
+
+CORS = {"Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type", "Access-Control-Max-Age": "86400"}
+TILE_CACHE = "public, max-age=3600"
+
+
+@dataclasses.dataclass
+class Entry:
+    source: object
+    plan: object
+    label: str | None
+    wind_units: str | None
+
+
+#: id -> Entry, for every map in this process (ids can be issued before the
+#: server starts, so documents can carry them)
+REGISTRY: dict = {}
+_LOCK = threading.Lock()
+
+
+class NotFound(Exception):
+    pass
+
+
+class BadRequest(Exception):
+    pass
+
+
+def register(source, viz, label=None, wind_units=None) -> str:
+    """Keep ``source`` (drawn with ``viz``) and return its id."""
+    from ..sources._viz import plan_for
+    plan = plan_for(viz, source.describe())
+    sid = secrets.token_urlsafe(16)
+    with _LOCK:
+        REGISTRY[sid] = Entry(source, plan, None if label is None else str(label), wind_units)
+    return sid
+
+
+def _entry(sid) -> Entry:
+    e = REGISTRY.get(sid)
+    if e is None:
+        raise NotFound()
+    return e
+
+
+def _clean(v):
+    """JSON-safe: NaN to null, numpy numbers to Python numbers."""
+    if isinstance(v, dict):
+        return {k: _clean(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_clean(x) for x in v]
+    if hasattr(v, "item") and not isinstance(v, (str, bytes)):
+        v = v.item()
+    if isinstance(v, float):
+        if math.isnan(v) or math.isinf(v):
+            return None
+        return int(v) if v.is_integer() else v
+    return v
+
+
+def _rows(df) -> list:
+    return [_clean(r) for r in df.to_dict("records")]
+
+
+def _json(obj):
+    return 200, json.dumps(_clean(obj)).encode(), "application/json", dict(CORS)
+
+
+def _number(q, name):
+    try:
+        v = float((q.get(name) or [""])[0])
+    except ValueError:
+        raise BadRequest(f"{name} must be a number") from None
+    if math.isnan(v):
+        raise BadRequest(f"{name} must be a number")
+    return v
+
+
+def _ids(value) -> list:
+    ids = [i for i in (value if isinstance(value, list) else str(value or "").split(",")) if i]
+    if not ids:
+        raise BadRequest("ids: one or more source ids")
+    return ids
+
+
+def tile(sid, z, x, y):
+    e = _entry(sid)
+    return 200, e.source.tile(int(z), int(x), int(y), e.plan), "image/png", {**CORS, "Cache-Control": TILE_CACHE}
+
+
+def point(q):
+    entries = [(sid, _entry(sid)) for sid in _ids((q.get("ids") or [""])[0])]
+    lon, lat = _number(q, "lon"), _number(q, "lat")
+    rows = []
+    for sid, e in entries:
+        df = e.source.sample_points([lon], [lat])
+        values = {k: v for k, v in _clean(df.iloc[0].to_dict()).items() if k != "point"}
+        row = {"id": sid, "label": e.label, "values": values}
+        if e.wind_units:
+            from ..sources._viz import speed_direction
+            u, v = (values.get(b) for b in e.plan.bands)
+            if u is not None and v is not None:
+                row["speed"], row["direction"] = speed_direction(u, v, e.wind_units)
+            else:
+                row["speed"] = row["direction"] = None
+            row["units"] = e.wind_units
+        rows.append(row)
+    bands = list(entries[0][1].source.describe().bands)
+    return _json({"bands": bands, "rows": rows})
+
+
+def _body(raw) -> dict:
+    try:
+        body = json.loads(raw or b"{}")
+    except ValueError:
+        raise BadRequest("the body must be JSON") from None
+    if not isinstance(body, dict) or "geometry" not in body:
+        raise BadRequest("the body needs ids and geometry")
+    return body
+
+
+def stats(raw):
+    body = _body(raw)
+    entries = [(sid, _entry(sid)) for sid in _ids(body.get("ids"))]
+    stat = body.get("stat") or "mean"
+    rows, scale = [], 0.0
+    for sid, e in entries:
+        df = e.source.reduce(body["geometry"], stat)
+        for r in _rows(df):
+            rows.append({"id": sid, "label": e.label, **r})
+            scale = max(scale, r.get("scale_m") or 0.0)
+    return _json({"rows": rows, "scale_m": scale})
+
+
+def transitions(raw):
+    from ..sources import Collection
+    body = _body(raw)
+    ids = _ids(body.get("ids"))
+    entries = {sid: _entry(sid) for sid in ids}
+    if len(ids) < 2:
+        raise BadRequest("transitions need two or more ids")
+    df = Collection([(sid, entries[sid].source) for sid in ids]).transitions(body["geometry"])
+    rows = []
+    for r in _rows(df):
+        a, b = r.pop("from_label"), r.pop("to_label")
+        rows.append({"from_id": a, "to_id": b, "from_label": entries[a].label, "to_label": entries[b].label, **r})
+    scale = max([r.get("scale_m") or 0.0 for r in rows] or [0.0])
+    return _json({"rows": rows, "scale_m": scale})
+
+
+def handle(method, path, query, body=None):
+    """(status, body, content type, headers) for a /cog request."""
+    try:
+        if method == "OPTIONS":
+            return 204, b"", "text/plain; charset=utf-8", dict(CORS)
+        parts = [p for p in path.split("/") if p]
+        q = urllib.parse.parse_qs(query)
+        if method == "GET" and len(parts) == 5 and parts[4].endswith(".png"):
+            return tile(parts[1], parts[2], parts[3], parts[4][:-4])
+        if method == "GET" and parts == ["cog", "point"]:
+            return point(q)
+        if method == "POST" and parts == ["cog", "stats"]:
+            return stats(body)
+        if method == "POST" and parts == ["cog", "transitions"]:
+            return transitions(body)
+        raise NotFound()
+    except NotFound:
+        return 404, b"not found", "text/plain; charset=utf-8", dict(CORS)
+    except (BadRequest, ValueError, KeyError, TypeError) as e:
+        return 400, str(e).encode(), "text/plain; charset=utf-8", dict(CORS)
+    except Exception as e:  # a read error: the file or the network
+        return 502, f"The file could not be read: {e}".encode(), "text/plain; charset=utf-8", dict(CORS)
