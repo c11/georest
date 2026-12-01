@@ -91,15 +91,29 @@ Engine reduces a collection in one call; a COG collection loops in threads).
   the source uses the most direct one available, as the viewer does:
   - feature layers (`/MapServer/{n}/query`): real attributes and
     geometries, handled as a vector source;
-  - raster layers on a dynamic service (`identify`): real pixel values at
-    points; area summaries sample the layer on a grid with `identify` or
-    `export` at a bounded number of requests;
-  - a cached tile service only, or any XYZ tile service with a legend:
-    values inferred from tile colors through the service's legend
-    (`/legend`), the same nearest-color matching the viewer's Query and
-    Chart area use today (`tilequery.js`, `tilechart.js`), ported to
-    Python. Results inferred from colors are labeled as such in every
-    output (a column in tables, a note on charts and report sections).
+  - raster layers on a dynamic service: `identify` gives real pixel values
+    at points. A MapServer has no `computeHistograms` (that is an
+    ImageServer operation), so an area summary is one `export` of the
+    area's bounding box (PNG, at the largest size the service allows, its
+    `maxImageWidth` / `maxImageHeight`), masked to the shape, with each
+    pixel's class or value inferred from its color through the layer's
+    legend (`/legend`) and counted by its ground area. When an ImageServer
+    of the same name exists beside the MapServer, the result's note says
+    so, since it would give real values; the source does not switch to it
+    on its own, because the two can hold different data;
+  - a cached tile service only, or any XYZ tile service with a legend: the
+    viewer's Chart area method, ported to Python (`tilechart.js`). The
+    tiles covering the area are downloaded at the highest zoom where they
+    fit a tile cap (the viewer's is 64; Python can afford more, the builder
+    sets it), mosaicked, masked to the shape, and every pixel counted by
+    its ground area at its row's latitude. Thematic layers match each
+    pixel to the nearest legend class (`tilequery.js`'s rule); continuous
+    layers read the color back to a value along the palette ramp (a mean);
+    with no legend, area by color. Time lapses pair pixels across frames
+    for class transitions, as the viewer does. The zoom and ground
+    resolution used are reported with the result.
+  - Results inferred from colors are labeled as such in every output (a
+    column in tables, a note on charts and report sections).
 - **ArcGIS FeatureServer, GeoJSON and local vector files**: vector sources,
   using georest's existing ArcGIS query code.
 - **Earth Engine** (in geeViz): `getThumbURL` / `getVideoThumbURL` to
