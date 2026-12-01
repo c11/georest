@@ -70,7 +70,8 @@ all of it.
 
 ## Constraints
 
-- Optional extra `georest[cog]`: `rio-tiler`, `rasterio`, `numpy`.
+- Optional extra `georest[cog]`: `rio-tiler`, `rio-cogeo`, `rasterio`,
+  `numpy`.
   `georest[hrrr]` adds what HRRR and WindNinja need on top (nothing else
   for NOAA's public HTTPS; `google-cloud-storage` only when writing to
   `gs://`).
@@ -138,6 +139,41 @@ later.
   credentials). A `viz` or `Map` option passes GDAL config through for one
   source when needed.
 
+### Checking that a source is a COG
+
+The user's rule: convert only local files; a small remote non-COG gets a
+warning and is served; a large remote non-COG is not served.
+
+- At registration every source is checked with `rio_cogeo.cog_validate`.
+  It reads only the header, so a remote file costs one small range request.
+- A source with no coordinate system raises a `ValueError` naming the
+  file. Drawing it somewhere would be worse than not drawing it.
+- **Valid COG:** served as is.
+- **Local file that is not a COG** (a plain GeoTIFF, or any other format
+  GDAL reads, such as NetCDF, JPEG2000 or VRT): converted once with
+  `rio_cogeo.cog_translate` into a local cache directory and served from
+  there. One line is printed saying the file was converted and where the
+  copy lives. The cache key includes the source path, size and modified
+  time, so an edited file converts again.
+- **Remote file that is not a COG, at or under the size limit:** served
+  directly, with a `UserWarning` that names the file, says why it will be
+  slower than a COG, and gives the fix (`georest.cog.to_cog(src, dst)`).
+  It never fails.
+- **Remote file that is not a COG, over the size limit:** not served.
+  `addLayer` raises a `ValueError` naming the file, its size, the limit,
+  and the fix (`georest.cog.to_cog`, then add the COG). The limit is a
+  module setting (`georest.cog.REMOTE_NON_COG_MAX_BYTES`, default
+  50 MB) so a user who accepts the cost can raise it.
+- A remote file whose size cannot be read (no `Content-Length`) is treated
+  as over the limit.
+- Remote non-COGs are never converted automatically: converting means
+  downloading the whole file, and that cost is the user's choice.
+- `georest.cog.to_cog(src, dst, **profile)` converts any readable raster
+  (local or remote) into a COG at `dst`; it is the documented fix in both
+  messages.
+- Everything georest writes (`write_cog`, HRRR, WindNinja) is a valid COG,
+  and a test runs `cog_validate` on each writer's output.
+
 ### Rendering
 
 - Single band: `min`/`max` rescale and `palette` colormap (a palette list
@@ -202,7 +238,11 @@ later.
   side, KB each) committed under `examples/data/cogs/`:
   a thematic land cover series (several years, with changes and class
   metadata), a continuous index series (monthly), a three-band image, and a
-  `u`/`v` wind series (hourly). Deterministic (seeded).
+  `u`/`v` wind series (hourly). Deterministic (seeded). It also writes one
+  small plain (non-COG) GeoTIFF, used by the notebook to show local
+  conversion and by tests of the checks above. Tests of the remote cases
+  serve plain and COG files from a local HTTP server, with the size limit
+  lowered, so they need no network.
 - `examples/cog_examples.ipynb`: each capability on them (single layer,
   palette, legend from metadata, RGB, time lapse, click series, area chart
   thematic and continuous, Sankey, wind particles, `point_values` and
