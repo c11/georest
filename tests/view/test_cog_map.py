@@ -145,6 +145,15 @@ def test_add_wind_time_lapse_from_cogs(uv, tmp_path):
     assert [f["label"] for f in layer["source"]["frames"]] == ["00Z", "01Z"]
 
 
+def test_wind_tiles_are_served_at_every_zoom(uv):
+    # the particles fetch a URL per tile; a layer drawn scaled up past its
+    # maxZoom hands them an object instead, and the wind stops
+    m = mapper()
+    m.addWindLayer(uv)
+    m.addWindTimeLapse([uv, uv])
+    assert [lay["source"]["maxZoom"] for lay in m.document()["layers"]] == [24, 24]
+
+
 def test_wind_without_a_cog_still_points_to_geeviz():
     with pytest.raises(NotImplementedError, match="geeViz"):
         mapper().addWindLayer(None)

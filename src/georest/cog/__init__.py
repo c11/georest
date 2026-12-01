@@ -39,7 +39,8 @@ from ._source import (  # noqa: E402
     zonal_stats,
 )
 from ._write import read_classes, to_cog, write_cog  # noqa: E402
+from ._examples import make_test_cogs  # noqa: E402
 
-__all__ = ["COGSource", "MAX_READ_PIXELS", "TRANSPARENT_PNG", "encode_png", "open_cog", "point_values",
+__all__ = ["make_test_cogs", "COGSource", "MAX_READ_PIXELS", "TRANSPARENT_PNG", "encode_png", "open_cog", "point_values",
            "zonal_stats", "REMOTE_NON_COG_MAX_BYTES", "cache_dir", "checked_path", "gdal_path", "is_remote", "read_classes",
            "to_cog", "write_cog"]

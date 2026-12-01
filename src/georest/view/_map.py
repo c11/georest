@@ -263,7 +263,9 @@ def cog_layer(doc, obj, viz=None, name=None, visible=True, opacity=None, *, time
     bounds = [src.describe().bounds_4326 for _lb, src in sources]
     box = [min(b[0] for b in bounds), min(b[1] for b in bounds), max(b[2] for b in bounds),
            max(b[3] for b in bounds)]
-    source = {"bounds": box, "maxZoom": _max_zoom(info)}
+    # wind: the particles fetch one URL per tile, which a layer drawn scaled up
+    # past its maxZoom does not give, and the view server renders any zoom
+    source = {"bounds": box, "maxZoom": 24 if wind else _max_zoom(info)}
     if timelapse:
         source["frames"] = [{"label": lb, "id": sid} for lb, sid in ids]
     else:

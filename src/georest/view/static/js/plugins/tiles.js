@@ -67,6 +67,8 @@ export const tilesPlugin = {
       const maxZoom = Number.isFinite(Number(r.viz.maxZoom)) ? Number(r.viz.maxZoom) : 15;
       // past maxZoom the server has no tiles: its maxZoom tiles, scaled up
       r.overlay = ctx.tileOverlay(r, overzoom((coord, zoom) => item(coord, zoom), maxZoom));
+      // a COG wind layer: wind-particles.js fetches and decodes the tiles itself
+      if (r.viz && r.viz.windParticles) r.tileUrl = (coord, zoom) => item(coord, zoom);
       // LOCAL PATCH tile legend v3 is carried by the row: the legend is the row's own, shown whenever the layer is on.
       ctx.setLoading(r, false);
       ctx.sync();

@@ -93,6 +93,29 @@ For a time-enabled image or map service shown as a time lapse, one frame per
 time step, use `Map.addTimeLapse(url, viz, name)`. `examples/view_example.py`
 shows every kind of input.
 
+### COGs
+
+With `pip install "georest[cog]"`, any Cloud Optimized GeoTIFF is a map layer, wherever it lives: a
+local file, `https://`, `s3://`, `gs://` or a GDAL `/vsi` path. The local view server draws its tiles,
+and Query and Chart area read the file's real values (a value series over a time lapse, class areas, the
+mean, class transitions as a Sankey). The same reads give tables without a map.
+
+```python
+from georest.cog import make_test_cogs, zonal_stats
+from georest.view import Map
+
+cogs = make_test_cogs("cogs")                      # small seeded examples, no download
+Map.addTimeLapse(cogs["landcover"], {"canAreaChart": True}, "Land cover")   # classes from the files
+Map.addWindTimeLapse(cogs["wind"], {"units": "mph"}, "Wind")               # u and v as particles
+Map.view()
+
+zonal_stats(cogs["landcover"], [-105.25, 40.60, -105.13, 40.69])  # class areas per year
+```
+
+A local file that is not a COG is converted once into a cache; a remote one is served with a warning up
+to 50 MB and refused above that, naming `georest.cog.to_cog` as the fix. `examples/cog_examples.ipynb`
+shows all of it.
+
 ## Layout
 
 | Import path | What it covers |
@@ -104,6 +127,8 @@ shows every kind of input.
 | `georest.usfs.edw` | The Forest Service Enterprise Data Warehouse (EDW): catalog search, layer-role tagging, FGDC/ISO metadata, and feature and analytic queries through `georest.esri.services`. It was `georest.esri.edw` until 0.5.2; that name still works, with a deprecation warning |
 | `georest.fema.nfhl` | FEMA's National Flood Hazard Layer: the flood zone at a point, when that map took effect, and new maps that are pending or preliminary |
 | `georest.fema.openfema` | OpenFEMA disaster declarations: by declared county, or one row per disaster |
+| `georest.sources` | One interface for every kind of geo data (describe, render, read, values at points, statistics, class transitions), which the map and the analysis helpers are written against |
+| `georest.cog` | Cloud Optimized GeoTIFFs from anywhere as sources: checks, `write_cog`, `to_cog`, `point_values`, `zonal_stats`, and seeded example COGs (the `cog` extra) |
 | `georest.noaa` | NWS alerts, forecasts and observations (one unit system per call), NWPS river gauges with flood stages, CO-OPS tides, NHC active storms |
 
 `esri` is the Esri/ArcGIS provider, `usgs` the USGS provider, `usfs` the

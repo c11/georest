@@ -214,3 +214,15 @@ test("classes in legend order, only those with values", () => {
   });
   assert.equal(classesOf({ classLegendDict: { A: "f00" } }), null);
 });
+
+test("a COG wind layer hands the particles its tile URLs", () => {
+  const plugin = pluginFor("tile");
+  const item = (c, z) => `${BASE}/cog/W/${z}/${c.x}/${c.y}.png`;
+  const ctx = { tileOverlay: () => ({}), setLoading: () => {}, sync: () => {} };
+  const r = { layerType: "tileMapService", viz: { windParticles: true, maxZoom: 24 } };
+  plugin.draw(r, item, ctx);
+  assert.equal(r.tileUrl({ x: 1, y: 2 }, 13), `${BASE}/cog/W/13/1/2.png`);
+  const plain = { layerType: "tileMapService", viz: { maxZoom: 24 } };
+  plugin.draw(plain, item, ctx);
+  assert.equal(plain.tileUrl, undefined);
+});
