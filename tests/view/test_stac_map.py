@@ -15,6 +15,13 @@ from ..support import patched_stac  # noqa: E402
 from ..test_cloud_open import LULC_ITEM_ASSETS, ROOT, collection, files, row, scene, web_for  # noqa: E402, F401
 
 
+@pytest.fixture(autouse=True)
+def local_files_are_trusted(monkeypatch):
+    """These tests stand local COGs in for catalog links."""
+    import georest.cloud.open as cloud_open
+    monkeypatch.setattr(cloud_open, "ALLOW_LOCAL_FILES", True)
+
+
 def test_classify_knows_stac_results():
     r = row("a")
     assert classify(r)[0] == "stac"

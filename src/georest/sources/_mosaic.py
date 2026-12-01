@@ -22,18 +22,21 @@ from ._viz import colorize, plan_for
 
 
 def _fill(acc, part):
-    """acc with its masked pixels taken from part, where part has data."""
+    """acc with whole pixels taken from part where acc lacks any band and part
+    has every band: a pixel's bands always come from one source, so a ratio of
+    two bands (NDVI) never mixes two scenes."""
     if part is None:
         return acc
     if acc is None:
         return part.copy()
-    take = np.ma.getmaskarray(acc) & ~np.ma.getmaskarray(part)
+    am, pm = np.ma.getmaskarray(acc), np.ma.getmaskarray(part)
+    take = (am.any(axis=0) & ~pm.any(axis=0))[None]
     data = np.where(take, np.asarray(part.data), np.asarray(acc.data))
-    return np.ma.MaskedArray(data, mask=np.ma.getmaskarray(acc) & ~take)
+    return np.ma.MaskedArray(data, mask=np.where(take, pm, am))
 
 
 def _done(acc):
-    return acc is not None and not np.ma.getmaskarray(acc).any()
+    return acc is not None and not np.ma.getmaskarray(acc).any(axis=0).any()
 
 
 def _overlaps(a, b):
@@ -120,7 +123,11 @@ class MosaicSource(Source):
         for s in self.sources:
             try:
                 w = s.read(geom, crs=crs, bounds=bounds, shape=shape)
-            except Exception:  # a source that does not reach the area adds nothing
+            except Exception as e:
+                # a source that does not reach the area adds nothing; any other
+                # failure (an expired link, a refused read) is not hidden
+                if type(e).__name__ != "TileOutsideBounds":
+                    raise
                 continue
             if areas is None:
                 areas, scale_m = w.pixel_area_m2, w.scale_m

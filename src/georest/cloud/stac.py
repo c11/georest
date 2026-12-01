@@ -231,8 +231,10 @@ def collections(catalog: str, query: str = "", *, max_items: int = 500) -> Any:
     if max_items < 1:
         raise ValueError("max_items must be at least 1")
     if _is_static(entry):
-        raw = [doc for doc, _url in _static_collections(entry)][: int(max_items)]
-        truncated = False
+        report = {}
+        found = [doc for doc, _url in _static_collections(entry, report)]
+        raw = found[: int(max_items)]
+        truncated = len(found) > int(max_items) or bool(report.get("stopped"))
     else:
         raw, truncated = _all_collections(entry["url"], int(max_items))
 
@@ -270,9 +272,9 @@ def _is_static(entry: dict) -> bool:
     return entry.get("kind") == "static"
 
 
-def _static_collections(entry: dict) -> list:
+def _static_collections(entry: dict, report: dict | None = None) -> list:
     """(collection document, its URL) for every collection under a static catalog."""
-    return list(walk(entry["url"], lambda u: fetch_json(u), want="collections"))
+    return list(walk(entry["url"], lambda u: fetch_json(u), want="collections", report=report))
 
 
 def _static_collection(entry: dict, collection: str) -> tuple:
@@ -313,9 +315,10 @@ def _static_search(entry, ids, bbox, when, filters, max_items, newest_first):
         lo = None if a == ".." else _dt.datetime.fromisoformat(a.replace("Z", "+00:00"))
         hi = None if b == ".." else _dt.datetime.fromisoformat(b.replace("Z", "+00:00"))
     rows = []
+    report: dict = {}
     for cid in ids:
         _doc, curl = _static_collection(entry, cid)
-        for item, url in walk(curl, lambda u: fetch_json(u), want="items"):
+        for item, url in walk(curl, lambda u: fetch_json(u), want="items", report=report):
             item.setdefault("collection", cid)
             ib = item.get("bbox")
             if bbox and ib and not (ib[0] <= bbox[2] and bbox[0] <= ib[2] and ib[1] <= bbox[3] and bbox[1] <= ib[3]):
@@ -331,8 +334,9 @@ def _static_search(entry, ids, bbox, when, filters, max_items, newest_first):
             rows.append(_scene_row(entry, item))
     rows.sort(key=lambda r: r["datetime"] or "", reverse=bool(newest_first))
     df = frame(rows[:max_items], _SCENE_COLUMNS)
-    df.attrs["truncated"] = len(rows) > max_items
-    df.attrs["matched"] = len(rows)
+    stopped = bool(report.get("stopped"))
+    df.attrs["truncated"] = len(rows) > max_items or stopped
+    df.attrs["matched"] = None if stopped else len(rows)
     df.attrs["catalog"] = entry["name"]
     return df
 

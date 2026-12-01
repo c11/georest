@@ -54,6 +54,12 @@ def row(iid, cid="lulc", dt="2024-07-01T18:00:00Z", cloud=5.0):
     return {"catalog": ROOT, "collection": cid, "id": iid, "datetime": dt, "cloud_cover": cloud}
 
 
+@pytest.fixture(autouse=True)
+def local_files_are_trusted(monkeypatch):
+    """These tests stand local COGs in for catalog links."""
+    monkeypatch.setattr(cloud_open, "ALLOW_LOCAL_FILES", True)
+
+
 @pytest.fixture
 def files(tmp_path):
     def lc(name, value, cols=slice(None)):

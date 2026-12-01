@@ -116,6 +116,26 @@ def _files_of(doc):
     return pd.DataFrame(rows, columns=["key", "href", "type", "opens_as"])
 
 
+#: A file named by a catalog opens only from the web or a cloud bucket, so a
+#: catalog cannot make georest read a local file or an internal address. Set
+#: True for a catalog of your own that names local files.
+ALLOW_LOCAL_FILES = False
+
+
+def _check_href(key, href):
+    """A file named by a catalog opens only from the web or a cloud bucket:
+    never a local path, another GDAL /vsi path, or an internal address
+    (unless ALLOW_LOCAL_FILES)."""
+    from ._static import not_public
+    text = str(href or "")
+    if text.startswith(("s3://", "gs://")) or ALLOW_LOCAL_FILES:
+        return
+    why = not_public(text)
+    if why:
+        raise PermissionError(f"The catalog points {key} at {text}, which georest does not open from a catalog: "
+                              f"{why}. Open the file directly (georest.cog.COGSource) if you trust it.")
+
+
 def _open_one(catalog, collection, files, key, coll_doc):
     from ..cog import COGSource
     match = files[files["key"] == key]
@@ -130,6 +150,7 @@ def _open_one(catalog, collection, files, key, coll_doc):
     if kind not in ("cog", "raster"):
         raise ValueError(f"Asset {key!r} ({a['type']}) is not a raster georest opens.")
     href = a["href"]
+    _check_href(key, href)
     if catalog is None:
         src = COGSource(href)
     else:
