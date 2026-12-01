@@ -22,7 +22,7 @@ class TestCatalogs(unittest.TestCase):
     def test_one_row_per_registered_catalog(self):
         df = stac.catalogs()
         self.assertEqual(list(df["name"]), catalogs.names())
-        self.assertEqual(list(df.columns), ["name", "title", "url", "assets", "notes"])
+        self.assertEqual(list(df.columns), ["name", "title", "url", "assets", "notes", "kind"])
 
     def test_no_network_is_touched(self):
         with patched_stac(fetch_json=lambda *a, **k: self.fail("catalogs() made a request")):

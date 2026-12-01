@@ -42,7 +42,7 @@ class TestRegistryShape(unittest.TestCase):
         self.assertEqual(
             set(catalogs.names()),
             {"earth-search", "planetary-computer", "landsatlook", "nasa-lpcloud",
-             "nasa-ornl-cloud"})
+             "nasa-ornl-cloud", "portolan-nl"})
 
     def test_how_files_are_read_matches_what_was_observed(self):
         """Verified against the live servers when the registry was written:

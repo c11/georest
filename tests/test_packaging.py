@@ -160,7 +160,8 @@ class TestNoThirdPartyImports(unittest.TestCase):
                   # port proxy for the server's URL
                   "google"}
     #: cloud returns DataFrames; pandas is imported inside functions.
-    CLOUD_EXTRA = {"pandas"}
+    #: find_collections asks several catalogs at once (concurrent.futures).
+    CLOUD_EXTRA = {"pandas", "concurrent"}
 
     def _allowed_for(self, path):
         # georest.frames turns esri's GeoJSON into DataFrames; it is the one

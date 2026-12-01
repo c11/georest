@@ -586,7 +586,7 @@ class TestAssets(unittest.TestCase):
     def test_one_row_per_file_with_its_facts(self):
         df = self.get(FakeStacSearch([stac_item("a")]), ROOT, "sentinel-2-l2a", "a")
         self.assertEqual(list(df.columns), ["catalog", "collection", "item", "key", "title",
-                                            "type", "roles", "access", "href"])
+                                            "type", "roles", "access", "href", "opens_as"])
         self.assertEqual(list(df["key"]), ["thumbnail", "B04"])
         red = df[df["key"] == "B04"].iloc[0]
         self.assertEqual((red["title"], red["type"], red["roles"], red["item"]),

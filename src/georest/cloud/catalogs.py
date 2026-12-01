@@ -159,6 +159,15 @@ CATALOGS: dict[str, dict] = {
                         "ABoVE region of Alaska and western Canada."},
         },
     },
+    "portolan-nl": {
+        "title": "Portolan NL (Dutch government geodata)",
+        "url": "https://data.source.coop/cholmes/portolan-nl/catalog.json",
+        "kind": "static",
+        "assets": "open",
+        "notes": "A Portolan catalog: static STAC files on Source Cooperative, with GeoParquet "
+                 "tables and PMTiles for maps. Walked rather than searched.",
+        "collections": {},
+    },
 }
 
 
@@ -185,13 +194,15 @@ def resolve(catalog: str) -> dict:
     """
     key = str(catalog or "").strip()
     if key in CATALOGS:
-        return {"name": key, **CATALOGS[key]}
+        return {"name": key, "kind": "api", **CATALOGS[key]}
     if key.lower().startswith(("https://", "http://")):
         url = key.rstrip("/")
         for name, entry in CATALOGS.items():
             if entry["url"].rstrip("/") == url:
-                return {"name": name, **entry}
+                return {"name": name, "kind": "api", **entry}
+        from ._static import is_static_url
         return {"name": url, "title": url, "url": url, "assets": "unknown",
+                "kind": "static" if is_static_url(url) else "api",
                 "notes": "Not in the georest registry; how its files are read is not known.",
                 "collections": {}}
     raise ValueError(f"unknown catalog {catalog!r}; use a name ({', '.join(CATALOGS)}) "

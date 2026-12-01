@@ -48,16 +48,18 @@ import urllib.parse
 from typing import Any
 
 from . import catalogs as _registry
+from ._formats import opens_as
 from ._frames import check_bbox, frame
 from ._http import CloudError, fetch_json, post_json_body
+from ._static import absolute, self_url, walk
 
-_CATALOG_COLUMNS = ("name", "title", "url", "assets", "notes")
+_CATALOG_COLUMNS = ("name", "title", "url", "assets", "notes", "kind")
 _COLLECTION_COLUMNS = ("catalog", "id", "title", "summary", "license", "start", "end",
                        "assets", "featured", "note")
 _SCENE_COLUMNS = ("catalog", "collection", "id", "datetime", "cloud_cover", "platform",
                   "assets", "thumbnail", "bbox", "geometry")
 _ASSET_COLUMNS = ("catalog", "collection", "item", "key", "title", "type", "roles",
-                  "access", "href")
+                  "access", "href", "opens_as")
 
 #: Collections asked for per page; servers may ignore it and send fewer.
 _PAGE_SIZE = 100
@@ -88,8 +90,15 @@ _SIGN_TOKEN_URL = "https://planetarycomputer.microsoft.com/api/sas/v1/token/"
 _SIGNED_HOST_SUFFIX = ".blob.core.windows.net"
 
 
-def catalogs() -> Any:
+def catalogs(query: str = "", *, index: bool = False) -> Any:
     """The STAC catalogs georest knows, and how each one's files are read.
+
+    With ``index=True`` (or a ``query``), the public catalogs listed in STAC
+    Index (https://stacindex.org) follow georest's own, so the search reaches
+    catalogs georest does not know by name; pass their ``url`` as
+    ``catalog`` to the other functions. ``query`` keeps the catalogs whose
+    name, title or notes hold every word. ``kind`` is "api" (searched on the
+    server) or "static" (catalog files georest walks, as Portolan's).
 
     Returns:
         A ``pandas.DataFrame``, one row per catalog: ``name`` (pass it as the
@@ -104,12 +113,28 @@ def catalogs() -> Any:
 
         stac.catalogs()[["name", "assets"]]
     """
+    terms = str(query or "").lower().split()
     rows = []
     for name in _registry.names():
-        entry = _registry.CATALOGS[name]
+        entry = _registry.resolve(name)
         rows.append({"name": name, "title": entry["title"], "url": entry["url"],
-                     "assets": entry["assets"], "notes": entry["notes"]})
+                     "assets": entry["assets"], "notes": entry["notes"], "kind": entry.get("kind", "api")})
+    if index or terms:
+        if not _STAC_INDEX:
+            _STAC_INDEX.extend(fetch_json(_STAC_INDEX_URL))
+        for c in _STAC_INDEX:
+            rows.append({"name": c.get("slug") or str(c.get("id")), "title": c.get("title"),
+                         "url": c.get("url"), "assets": "unknown", "notes": c.get("summary"),
+                         "kind": "api" if c.get("isApi") else "static"})
+    if terms:
+        rows = [r for r in rows
+                if all(t in f"{r['name']} {r['title'] or ''} {r['notes'] or ''}".lower() for t in terms)]
     return frame(rows, _CATALOG_COLUMNS)
+
+
+#: STAC Index's list of public catalogs, fetched once per process
+_STAC_INDEX_URL = "https://stacindex.org/api/catalogs"
+_STAC_INDEX: list = []
 
 
 def _summary(description: Any) -> str | None:
@@ -203,7 +228,11 @@ def collections(catalog: str, query: str = "", *, max_items: int = 500) -> Any:
     entry = _registry.resolve(catalog)
     if max_items < 1:
         raise ValueError("max_items must be at least 1")
-    raw, truncated = _all_collections(entry["url"], int(max_items))
+    if _is_static(entry):
+        raw = [doc for doc, _url in _static_collections(entry)][: int(max_items)]
+        truncated = False
+    else:
+        raw, truncated = _all_collections(entry["url"], int(max_items))
 
     terms = str(query or "").lower().split()
     featured = entry["collections"]
@@ -232,6 +261,116 @@ def collections(catalog: str, query: str = "", *, max_items: int = 500) -> Any:
     df.attrs["truncated"] = truncated
     df.attrs["catalog"] = entry["name"]
     return df
+
+
+def _is_static(entry: dict) -> bool:
+    """A catalog of static files (walked), not a STAC API (searched)."""
+    return entry.get("kind") == "static"
+
+
+def _static_collections(entry: dict) -> list:
+    """(collection document, its URL) for every collection under a static catalog."""
+    return list(walk(entry["url"], lambda u: fetch_json(u), want="collections"))
+
+
+def _static_collection(entry: dict, collection: str) -> tuple:
+    for doc, url in _static_collections(entry):
+        if doc.get("id") == collection:
+            return doc, url
+    raise ValueError(f"no collection {collection!r} in {entry['url']}; stac.collections() lists them")
+
+
+_OPS = {"eq": lambda a, b: a == b, "neq": lambda a, b: a != b, "lt": lambda a, b: a < b,
+        "lte": lambda a, b: a <= b, "gt": lambda a, b: a > b, "gte": lambda a, b: a >= b,
+        "in": lambda a, b: a in b}
+
+
+def _matches_query(props: dict, query: dict) -> bool:
+    """A static item's properties against a search ``query``
+    ({prop: {op: value}}), as the STAC query extension evaluates it."""
+    for prop, tests in (query or {}).items():
+        value = props.get(prop)
+        for op, want in (tests or {}).items():
+            if op not in _OPS:
+                raise ValueError(f"query operator {op!r} is not one of {', '.join(_OPS)}")
+            if value is None:
+                return False
+            try:
+                if not _OPS[op](value, want):
+                    return False
+            except TypeError:
+                return False
+    return True
+
+
+def _static_search(entry, ids, bbox, when, filters, max_items, newest_first):
+    """search() on a static catalog: walk each collection's items, filter here."""
+    lo = hi = None
+    if when:
+        a, b = when.split("/")
+        lo = None if a == ".." else _dt.datetime.fromisoformat(a.replace("Z", "+00:00"))
+        hi = None if b == ".." else _dt.datetime.fromisoformat(b.replace("Z", "+00:00"))
+    rows = []
+    for cid in ids:
+        _doc, curl = _static_collection(entry, cid)
+        for item, url in walk(curl, lambda u: fetch_json(u), want="items"):
+            item.setdefault("collection", cid)
+            ib = item.get("bbox")
+            if bbox and ib and not (ib[0] <= bbox[2] and bbox[0] <= ib[2] and ib[1] <= bbox[3] and bbox[1] <= ib[3]):
+                continue
+            props = item.get("properties") or {}
+            t = props.get("datetime") or props.get("start_datetime")
+            if (lo or hi) and t:
+                tt = _dt.datetime.fromisoformat(str(t).replace("Z", "+00:00"))
+                if (lo and tt < lo) or (hi and tt > hi):
+                    continue
+            if not _matches_query(props, filters):
+                continue
+            rows.append(_scene_row(entry, item))
+    rows.sort(key=lambda r: r["datetime"] or "", reverse=bool(newest_first))
+    df = frame(rows[:max_items], _SCENE_COLUMNS)
+    df.attrs["truncated"] = len(rows) > max_items
+    df.attrs["matched"] = len(rows)
+    df.attrs["catalog"] = entry["name"]
+    return df
+
+
+def find_collections(query: str = "", catalogs: Any = None, *, max_items: int = 500) -> Any:
+    """Collections across several catalogs at once: :func:`collections` on each
+    (default: every catalog georest knows), in parallel, rows in catalog order.
+
+    A catalog that does not answer is listed in ``df.attrs["failed"]``
+    (``[{"catalog", "error"}]``) and warned about; the others are kept.
+
+    Example::
+
+        from georest.cloud import stac
+
+        stac.find_collections("land cover")[["catalog", "id", "title"]]
+    """
+    import warnings
+    from concurrent.futures import ThreadPoolExecutor
+
+    import pandas as pd
+
+    names = _registry.names() if catalogs is None else (
+        [catalogs] if isinstance(catalogs, str) else list(catalogs))
+
+    def one(name):
+        try:
+            return collections(name, query, max_items=max_items), None
+        except Exception as e:  # one catalog never sinks the others
+            return None, {"catalog": name, "error": str(e)}
+
+    with ThreadPoolExecutor(max_workers=max(1, len(names))) as pool:
+        got = list(pool.map(one, names))
+    frames = [df for df, err in got if df is not None and len(df)]
+    failed = [err for _df, err in got if err]
+    for err in failed:
+        warnings.warn(f"The catalog {err['catalog']} did not answer: {err['error']}", UserWarning, stacklevel=2)
+    out = pd.concat(frames, ignore_index=True) if frames else frame([], _COLLECTION_COLUMNS)
+    out.attrs["failed"] = failed
+    return out
 
 
 # --------------------------------------------------------------------------
@@ -564,6 +703,13 @@ def search(catalog: str, collections: Any, *, bbox: Any = None, intersects: Any 
     # One more than asked for, so a full result and a cut one can be told apart.
     body["limit"] = min(max_items + 1, _SEARCH_PAGE_SIZE)
 
+    if _is_static(entry):
+        box = body.get("bbox")
+        if box is None and "intersects" in body:
+            pts = list(_walk_positions(body["intersects"].get("coordinates")))
+            box = [min(p[0] for p in pts), min(p[1] for p in pts), max(p[0] for p in pts), max(p[1] for p in pts)]
+        return _static_search(entry, ids, box, when, filters, max_items, newest_first)
+
     url, method, payload = entry["url"] + "/search", "POST", body
     rows: list[dict] = []
     matched: int | None = None
@@ -716,7 +862,7 @@ def sign(href: Any, collection: str, *, catalog: str = "planetary-computer") -> 
     return _sign_hrefs([str(h) for h in href], entry, collection)
 
 
-def assets(catalog: str, collection: str, item: str, *, sign: bool = False) -> Any:
+def assets(catalog: str, collection: str, item: str | None = None, *, sign: bool = False) -> Any:
     """The files of one scene, one row per file.
 
     Args:
@@ -750,23 +896,41 @@ def assets(catalog: str, collection: str, item: str, *, sign: bool = False) -> A
         stac.assets(row["catalog"], row["collection"], row["id"])[["key", "href"]]
     """
     entry = _registry.resolve(catalog)
-    cid, iid = str(collection).strip(), str(item).strip()
-    if not cid or not iid:
-        raise ValueError("assets() needs the collection id and the item id of a scene")
-    url = (f"{entry['url']}/collections/{urllib.parse.quote(cid, safe='')}"
-           f"/items/{urllib.parse.quote(iid, safe='')}")
-    found = fetch_json(url)
+    cid = str(collection).strip()
+    iid = None if item is None else str(item).strip()
+    if not cid or iid == "":
+        raise ValueError("assets() needs the collection id and the item id of a scene "
+                         "(or only the collection id, for the collection's own files)")
+    if _is_static(entry):
+        cdoc, curl = _static_collection(entry, cid)
+        if iid is None:
+            found, url = cdoc, curl
+        else:
+            found = url = None
+            for doc, u in walk(curl, lambda x: fetch_json(x), want="items"):
+                if doc.get("id") == iid:
+                    found, url = doc, u
+                    break
+            if found is None:
+                raise ValueError(f"no item {iid!r} in collection {cid!r} of {entry['url']}")
+    else:
+        url = f"{entry['url']}/collections/{urllib.parse.quote(cid, safe='')}"
+        if iid is not None:
+            url += f"/items/{urllib.parse.quote(iid, safe='')}"
+        found = fetch_json(url)
     if not isinstance(found, dict) or not isinstance(found.get("assets"), dict):
-        raise ValueError(f"{url} did not return a STAC item")
+        raise ValueError(f"{url} did not return a STAC {'item' if iid else 'collection'} with assets")
+    base = self_url(found, url)
     access = (entry["collections"].get(cid) or {}).get("assets", entry["assets"])
     rows = []
     for key, asset in found["assets"].items():
         asset = asset if isinstance(asset, dict) else {}
         roles = asset.get("roles")
+        href = absolute(asset.get("href"), base) if isinstance(asset.get("href"), str) else asset.get("href")
         rows.append({"catalog": entry["name"], "collection": cid, "item": iid, "key": key,
                      "title": asset.get("title"), "type": asset.get("type"),
                      "roles": ", ".join(map(str, roles)) if isinstance(roles, list) else None,
-                     "access": access, "href": asset.get("href")})
+                     "access": access, "href": href, "opens_as": opens_as({**asset, "href": href})})
     if sign and access == "sign":
         hrefs = [r["href"] for r in rows if isinstance(r["href"], str)]
         signed = iter(_sign_hrefs(hrefs, entry, cid))
