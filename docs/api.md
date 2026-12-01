@@ -257,6 +257,36 @@ CO-OPS error under HTTP 200 is raised as one too.
 dropped connections: 3 attempts, 1 then 2 s. The problem-detail of an NWS error is kept
 in the message.
 
+## georest.sources and georest.cog
+
+`georest.sources` is the interface every kind of geo data implements, so the map and the
+analysis helpers work the same on each: `describe()` (bands, classes, extent), `render()`
+(an RGBA image of an area, styled by a geeViz viz dict), `read()` (pixels in an area, on the
+file's own grid), `sample_points()` and `reduce()` (statistics: `histogram`, `mean`,
+`median`, `min`, `max`, `sum`, `stdDev`, `count`; one row set per feature with `label=`).
+A `Collection` is a series of sources, with `transitions()` for class changes between items.
+Areas are GeoJSON, anything with `__geo_interface__`, or a `[w, s, e, n]` box.
+
+`georest.cog` (the `cog` extra) implements it for Cloud Optimized GeoTIFFs: local paths,
+`https://`, `s3://`, `gs://` and GDAL `/vsi` paths (GDAL settings per file with `gdal_env`).
+
+| Function | What it does |
+|---|---|
+| `COGSource(src, gdal_env=None)` | A COG as a source; the file is checked once (below) |
+| `open_cog(cogs)` | A `COGSource`, or a `Collection` for a list (labeled by file name) or `{label: cog}` |
+| `point_values(cogs, lon, lat)` | Band values at points (NaN where there is no data); a `label` column per COG |
+| `zonal_stats(cogs, geometry, thematic=None, stat=None, label=None)` | Class areas for classed bands, else the mean; `scale_m` says the pixel size read |
+| `write_cog(array, path, transform, crs, band_names=None, nodata=None, classes=None)` | A DEFLATE COG with overviews; `classes` as Earth Engine images carry them |
+| `to_cog(src, dst)` | Any raster GDAL reads, as a COG |
+| `checked_path(src, gdal_env=None)` | The check every source runs: a valid COG is read as is; a local file that is not a COG is converted once into a cache; a remote one is served with a warning up to `REMOTE_NON_COG_MAX_BYTES` (50 MB) and refused above it or when its size is unknown |
+| `make_test_cogs(out_dir)` | Seeded example COGs (land cover, NDVI, RGB, wind), no download |
+
+On the map (`georest.view`), `Map.addLayer`, `addTimeLapse`, `addWindLayer` and
+`addWindTimeLapse` take COGs. The local view server registers each under an unguessable id
+and serves `/cog/<id>/<z>/<x>/<y>.png`, `/cog/point`, `/cog/stats` and `/cog/transitions` to
+any origin; Query and Chart area read the files' values from there. Anyone who can reach the
+server's port and holds a map's ids can read those layers; it binds 127.0.0.1.
+
 ## Using georest from an MCP server
 
 georest ships its own MCP server, `georest.mcp` (`pip install "georest[mcp]"`, then run
