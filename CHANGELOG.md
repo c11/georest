@@ -6,6 +6,34 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `georest.cloud`, a provider for cloud-native catalogs (standard library plus pandas), with
+  `stac`: `catalogs()` lists the STAC catalogs georest knows (Earth Search, Planetary
+  Computer, USGS LandsatLook, NASA CMR-STAC) and how each one's files are read, and
+  `collections(catalog, query)` lists a catalog's collections, with the forest and land
+  ones first.
+- `stac.search(catalog, collections, ...)` finds scenes over a bounding box or a GeoJSON
+  shape (such as an EDW fire perimeter) and a date range, one row per scene, newest first.
+  `df.attrs["truncated"]` says when `max_items` stopped the fetch and `df.attrs["matched"]`
+  how many the server found. Paging follows both POST and GET next links, cloud cover is
+  checked again here for servers that ignore the filter, and an `intersects` that is
+  projected or too detailed is refused with the fix. Repeated vertices are removed, and a
+  polygon that simplification collapsed to a point is dropped rather than sent (Earth Search
+  rejects it).
+- `stac.assets(catalog, collection, item)` lists one scene's files, `stac.footprints(scenes)`
+  returns the scenes' outlines as GeoJSON, and `stac.sign(href, collection)` adds Planetary
+  Computer's short-lived read token to a file link.
+- The MCP server gains `stac_collections`, `stac_search` and `stac_assets`, for finding
+  imagery and gridded data over a place. They return links and metadata, never pixels, and
+  never a signed link. `stac_search` takes a `bbox`, or the EDW service, layer and filter of
+  a fire perimeter, which it fetches and simplifies itself so no shape passes through the
+  model; a filter matching no feature, or 20 or more, is refused with what to change.
+- `examples/guide_fire_imagery.ipynb`, "What imagery exists over this fire?": finds the
+  Sentinel-2 scenes over the 2020 Cameron Peak fire with `stac`, charts when they were taken,
+  maps their footprints, and hands one image file to `rasterio` to read. `rasterio` joins the
+  `examples` extra.
+
 ## [0.6.3] - 2026-11-28
 
 ### Changed
