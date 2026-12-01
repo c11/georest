@@ -1,0 +1,251 @@
+{
+ "assets": {
+  "gemeentegebied": {
+   "description": "342 municipal boundaries in EPSG:28992.",
+   "file:size": 8163901,
+   "href": "./gemeentegebied.parquet",
+   "roles": [
+    "data"
+   ],
+   "title": "Municipalities (Gemeenten)",
+   "type": "application/vnd.apache.parquet"
+  },
+  "landgebied": {
+   "description": "1 national territory boundary in EPSG:28992.",
+   "file:checksum": "1220bd676f1df06affe5baab07b76de8f2250f3ad3b29b5a2ad62203bae5a1fe4fc1",
+   "file:size": 435243,
+   "href": "./landgebied.parquet",
+   "roles": [
+    "data"
+   ],
+   "title": "National Territory (Landgebied)",
+   "type": "application/vnd.apache.parquet"
+  },
+  "pmtiles": {
+   "description": "Municipality boundaries as vector tiles for web visualization.",
+   "file:checksum": "1220fa3f427d7c80b5c664ebc2179a00cc037fce86c6e2382e934f4c45bf4b715cda",
+   "file:size": 1705191,
+   "href": "./bestuurlijke_gebieden.pmtiles",
+   "roles": [
+    "visual"
+   ],
+   "title": "Administrative areas (vector tiles)",
+   "type": "application/vnd.pmtiles"
+  },
+  "provinciegebied": {
+   "description": "12 provincial boundaries in EPSG:28992.",
+   "file:checksum": "12205c50f78bf884338b931610393855bc89059c33bae2a47471f0ad88b89a1aa78c",
+   "file:size": 1647247,
+   "href": "./provinciegebied.parquet",
+   "roles": [
+    "data"
+   ],
+   "title": "Provinces (Provincies)",
+   "type": "application/vnd.apache.parquet"
+  },
+  "styles/default": {
+   "description": "MapLibre style 'default' for the PMTiles visual asset.",
+   "file:checksum": "1220dcbbb12fc31aade739a125fa12d16d28063487b092b243e04c8a22f7f8236a2f",
+   "file:size": 1021,
+   "href": "./styles/default.json",
+   "roles": [
+    "style"
+   ],
+   "title": "Administrative Areas \u2014 Default",
+   "type": "application/vnd.mapbox.style+json"
+  },
+  "thumbnail": {
+   "description": "WebP preview rendering of Administrative Areas (Bestuurlijke Gebieden) for catalog browsing.",
+   "file:checksum": "12203703f42eb55950c35c87fa30802194b74de80b6ad3d0e35c4521e372f51cb8d7",
+   "file:size": 45628,
+   "href": "./thumbnail.webp",
+   "roles": [
+    "thumbnail"
+   ],
+   "title": "Thumbnail",
+   "type": "image/webp"
+  }
+ },
+ "description": "The official administrative boundaries of the Netherlands: 342 municipalities (gemeenten), 12 provinces (provincies), and 1 national territory (landgebied). Updated annually on January 1st to reflect municipal mergers. Published by Kadaster via PDOK. This is the authoritative reference dataset for Dutch administrative boundaries \u2014 CBS municipality/province codes from this dataset are used across all Dutch government data.\n\n2026 edition. Three separate GeoParquet files: gemeentegebied, provinciegebied, landgebied.\n\n\ud83e\udd16 AI/Agent users: See AGENTS.md for field descriptions, query examples, and usage tips.",
+ "extent": {
+  "spatial": {
+   "bbox": [
+    [
+     3.205182,
+     50.733413,
+     7.244186,
+     53.582785
+    ]
+   ]
+  },
+  "temporal": {
+   "interval": [
+    [
+     "2026-01-01T00:00:00Z",
+     null
+    ]
+   ]
+  }
+ },
+ "geoparquet:feature_count": 355,
+ "geoparquet:geometry_type": "MultiPolygon",
+ "id": "bestuurlijke_gebieden",
+ "license": "CC-BY-4.0",
+ "links": [
+  {
+   "href": "../../catalog.json",
+   "rel": "root",
+   "title": "Portolan NL \u2014 Cloud-Native Dutch Geodata",
+   "type": "application/json"
+  },
+  {
+   "href": "../catalog.json",
+   "rel": "parent",
+   "title": "Het Kadaster",
+   "type": "application/json"
+  },
+  {
+   "href": "https://www.pdok.nl/introductie/-/article/0c3b462c-0a5d-463f-b082-51ed7bdf7684",
+   "rel": "via",
+   "title": "PDOK dataset page",
+   "type": "text/html"
+  },
+  {
+   "href": "https://service.pdok.nl/kadaster/brk-bestuurlijke-gebieden/atom/downloads/BestuurlijkeGebieden_2026.gpkg",
+   "rel": "via",
+   "title": "Source GeoPackage download",
+   "type": "application/geopackage+sqlite3"
+  },
+  {
+   "href": "https://data.source.coop/cholmes/portolan-nl/kadaster/bestuurlijke_gebieden/bestuurlijke_gebieden.pmtiles",
+   "pmtiles:layers": [
+    "gemeenten"
+   ],
+   "rel": "pmtiles",
+   "type": "application/vnd.pmtiles"
+  },
+  {
+   "href": "./README.md",
+   "rel": "describedby",
+   "title": "Administrative Areas (Bestuurlijke Gebieden) documentation",
+   "type": "text/markdown"
+  },
+  {
+   "href": "./AGENTS.md",
+   "rel": "agents",
+   "type": "text/markdown"
+  }
+ ],
+ "pmtiles:center": [
+  6.2841796,
+  52.6697122,
+  12
+ ],
+ "pmtiles:layers": [
+  "gemeenten"
+ ],
+ "pmtiles:max_zoom": 12,
+ "pmtiles:min_zoom": 0,
+ "pmtiles:tile_type": "mvt",
+ "portolan:styles": [
+  {
+   "href": "./styles/default.json",
+   "name": "default"
+  }
+ ],
+ "proj:epsg": 28992,
+ "providers": [
+  {
+   "name": "Het Kadaster",
+   "roles": [
+    "producer",
+    "licensor"
+   ],
+   "url": "https://www.kadaster.nl/"
+  },
+  {
+   "name": "Source Cooperative",
+   "roles": [
+    "host"
+   ],
+   "url": "https://source.coop/cholmes/portolan-nl"
+  }
+ ],
+ "stac_extensions": [
+  "https://schemas.portolan-sdi.org/portolan/v0.3.0/schema.json",
+  "https://stac-extensions.github.io/table/v1.2.0/schema.json",
+  "https://stac-extensions.github.io/vector/v0.1.0/schema.json",
+  "https://stac-extensions.github.io/web-map-links/v1.3.0/schema.json",
+  "https://stac-extensions.github.io/projection/v2.0.0/schema.json",
+  "https://stac-extensions.github.io/file/v2.1.0/schema.json"
+ ],
+ "stac_version": "1.1.0",
+ "summaries": {
+  "geoparquet:feature_count": [
+   355
+  ],
+  "geoparquet:geometry_type": [
+   "MultiPolygon"
+  ],
+  "vector:geometry_types": [
+   "MultiPolygon"
+  ]
+ },
+ "table:columns": [
+  {
+   "description": "Internal feature ID",
+   "name": "fid",
+   "type": "int64"
+  },
+  {
+   "description": "CBS code \u2014 4-digit municipality code, province identifier, or country identifier",
+   "name": "identificatie",
+   "type": "string"
+  },
+  {
+   "description": "Name of the administrative area",
+   "name": "naam",
+   "type": "string"
+  },
+  {
+   "description": "Prefixed code: GM0363 (gemeente), PV27 (provincie), LND6030 (land)",
+   "name": "code",
+   "type": "string"
+  },
+  {
+   "description": "Province code (gemeentegebied only)",
+   "name": "ligt_in_provincie_code",
+   "type": "string"
+  },
+  {
+   "description": "Province name (gemeentegebied only)",
+   "name": "ligt_in_provincie_naam",
+   "type": "string"
+  },
+  {
+   "description": "Boundary polygon in EPSG:28992 (Amersfoort / RD New), WKB encoded",
+   "name": "geom",
+   "type": "binary"
+  },
+  {
+   "description": "Boundary polygon in EPSG:28992 (Amersfoort / RD New), WKB encoded",
+   "name": "geom_bbox",
+   "type": "struct<xmin: float not null, ymin: float not null, xmax: float not null, ymax: float not null>"
+  },
+  {
+   "description": "Country code (provinciegebied only)",
+   "name": "ligt_in_land_code",
+   "type": "string"
+  },
+  {
+   "description": "Country name (provinciegebied only)",
+   "name": "ligt_in_land_naam",
+   "type": "string"
+  }
+ ],
+ "table:primary_geometry": "geom",
+ "table:row_count": 355,
+ "title": "Administrative Areas (Bestuurlijke Gebieden)",
+ "type": "Collection",
+ "updated": "2026-07-31T23:32:09Z"
+}

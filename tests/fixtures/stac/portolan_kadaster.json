@@ -1,0 +1,59 @@
+{
+ "description": "Open geodatasets from Het Kadaster (the Netherlands' Cadastre, Land Registry and Mapping Agency). Kadaster manages key registrations including addresses (BAG), topography (BRT/BGT), cadastral parcels, and administrative boundaries.",
+ "id": "kadaster",
+ "links": [
+  {
+   "href": "../catalog.json",
+   "rel": "root",
+   "title": "Portolan NL \u2014 Cloud-Native Dutch Geodata",
+   "type": "application/json"
+  },
+  {
+   "href": "../catalog.json",
+   "rel": "parent",
+   "type": "application/json"
+  },
+  {
+   "href": "./logo.png",
+   "rel": "icon",
+   "title": "Kadaster logo",
+   "type": "image/png"
+  },
+  {
+   "href": "./README.md",
+   "rel": "describedby",
+   "title": "Het Kadaster documentation",
+   "type": "text/markdown"
+  },
+  {
+   "href": "./inspire_buildings/collection.json",
+   "rel": "child",
+   "title": "Buildings (INSPIRE Harmonized)",
+   "type": "application/json"
+  },
+  {
+   "href": "./panden/collection.json",
+   "rel": "child",
+   "title": "Buildings (Panden)",
+   "type": "application/json"
+  },
+  {
+   "href": "./bestuurlijke_gebieden/collection.json",
+   "rel": "child",
+   "title": "Administrative Areas (Bestuurlijke Gebieden)",
+   "type": "application/json"
+  },
+  {
+   "href": "./AGENTS.md",
+   "rel": "agents",
+   "type": "text/markdown"
+  }
+ ],
+ "stac_extensions": [
+  "https://schemas.portolan-sdi.org/portolan/v0.3.0/schema.json"
+ ],
+ "stac_version": "1.1.0",
+ "title": "Het Kadaster",
+ "type": "Catalog",
+ "updated": "2026-07-31T23:32:16Z"
+}

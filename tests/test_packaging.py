@@ -168,6 +168,9 @@ class TestNoThirdPartyImports(unittest.TestCase):
             return self.ALLOWED | self.SOURCES_EXTRA
         if "cog" in path.parts:
             return self.ALLOWED | self.COG_EXTRA
+        # stac: discovery is standard library only, results become DataFrames
+        if "stac" in path.parts:
+            return self.ALLOWED | {"pandas", "concurrent"}
         return self.ALLOWED
 
     def test_package_imports_only_stdlib(self):
