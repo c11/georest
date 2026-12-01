@@ -135,6 +135,8 @@ class TestNoThirdPartyImports(unittest.TestCase):
     #: sources: the interface every output is written against; numpy and
     #: pandas only, so it never needs a raster or service library.
     SOURCES_EXTRA = {"numpy", "pandas", "abc", "concurrent"}
+    #: cog: the georest[cog] extra (rasterio, rio-tiler, rio-cogeo)
+    COG_EXTRA = SOURCES_EXTRA | {"rasterio", "rio_tiler", "rio_cogeo", "warnings"}
     VIEW_EXTRA = {"socket", "socketserver", "ipaddress", "mimetypes", "shutil", "string", "copy", "calendar", "atexit",
                   "IPython"}
 
@@ -161,6 +163,8 @@ class TestNoThirdPartyImports(unittest.TestCase):
             return self.ALLOWED | self.VIEW_EXTRA
         if "sources" in path.parts:
             return self.ALLOWED | self.SOURCES_EXTRA
+        if "cog" in path.parts:
+            return self.ALLOWED | self.COG_EXTRA
         return self.ALLOWED
 
     def test_package_imports_only_stdlib(self):
