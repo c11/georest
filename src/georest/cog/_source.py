@@ -22,7 +22,7 @@ import rasterio
 from rasterio.crs import CRS
 from rasterio.features import geometry_mask, rasterize
 from rasterio.transform import from_bounds
-from rasterio.warp import transform_bounds, transform_geom
+from rasterio.warp import transform, transform_bounds, transform_geom
 from rio_tiler.errors import PointOutsideBounds, TileOutsideBounds
 from rio_tiler.io import Reader
 from rio_tiler.utils import render as _encode
@@ -55,9 +55,23 @@ def encode_png(rgba: np.ndarray) -> bytes:
     return _encode(rgba[:3], mask=rgba[3], img_format="PNG")
 
 
-def _row_areas(bounds, rows, cols, crs) -> np.ndarray:
-    """Each pixel's ground area in square meters, (rows, 1): constant for a
-    projected CRS, by latitude for a geographic one."""
+_EQUAL_AREA = ("equal_area", "equal area", "equal-area", "sinusoidal", "mollweide", "equal earth", "equal_earth",
+               "eckert_iv", "eckert iv", "goode")
+#: corners sampled across a window, at most, to measure ground area in a
+#: projection that is not equal-area (Web Mercator, UTM, Lambert conformal)
+_AREA_LATTICE = 64
+
+
+def _equal_area(crs) -> bool:
+    wkt = crs.to_wkt().lower()
+    return any(k in wkt for k in _EQUAL_AREA)
+
+
+def _pixel_areas(bounds, rows, cols, crs) -> np.ndarray:
+    """Each pixel's ground area in square meters: (rows, 1) for a geographic or
+    equal-area CRS, (rows, cols) for any other projection, where a pixel's
+    ground area changes across the map (by sec squared of latitude in Web
+    Mercator)."""
     left, bottom, right, top = bounds
     crs = CRS.from_user_input(crs)
     if crs.is_geographic:
@@ -67,7 +81,51 @@ def _row_areas(bounds, rows, cols, crs) -> np.ndarray:
         return (AUTHALIC_RADIUS_M ** 2 * dlon * band)[:, None]
     unit = crs.linear_units_factor[1] if crs.linear_units_factor else 1.0
     px = abs((right - left) / cols * unit) * abs((top - bottom) / rows * unit)
-    return np.full((rows, 1), px)
+    if _equal_area(crs):
+        return np.full((rows, 1), px)
+    # measure on a lattice of corners: each cell's ground area (on the
+    # authalic sphere, locally flat) over its map area gives the scale there
+    nr, nc = min(rows, _AREA_LATTICE), min(cols, _AREA_LATTICE)
+    xs = np.linspace(left, right, nc + 1)
+    ys = np.linspace(top, bottom, nr + 1)
+    gx, gy = np.meshgrid(xs, ys)
+    lon, lat = transform(crs, "EPSG:4326", gx.ravel().tolist(), gy.ravel().tolist())
+    lon = np.radians(np.asarray(lon).reshape(gx.shape))
+    lat = np.radians(np.asarray(lat).reshape(gx.shape))
+    lat0 = (lat[:-1, :-1] + lat[1:, 1:]) / 2
+    X = AUTHALIC_RADIUS_M * lon
+    Y = AUTHALIC_RADIUS_M * np.log(np.tan(np.pi / 4 + lat / 2))  # Mercator: conformal, then scale back
+    # each lattice cell as a quadrilateral, shoelace in a local Mercator frame
+    ax, ay = X[:-1, :-1], Y[:-1, :-1]
+    bx, by = X[:-1, 1:], Y[:-1, 1:]
+    cx, cy = X[1:, 1:], Y[1:, 1:]
+    dx, dy = X[1:, :-1], Y[1:, :-1]
+    merc = 0.5 * np.abs((ax * by - bx * ay) + (bx * cy - cx * by) + (cx * dy - dx * cy) + (dx * ay - ax * dy))
+    ground = merc * np.cos(lat0) ** 2
+    cell_map = abs((right - left) / nc * unit) * abs((top - bottom) / nr * unit)
+    scale = ground / cell_map
+    ri = np.minimum((np.arange(rows) * nr) // rows, nr - 1)
+    ci = np.minimum((np.arange(cols) * nc) // cols, nc - 1)
+    return px * scale[np.ix_(ri, ci)]
+
+
+def _finite(data) -> np.ma.MaskedArray:
+    """Mask NaN and infinite values too: float files often mean "no data" by
+    NaN without declaring a nodata value."""
+    data = np.ma.asarray(data)
+    if np.issubdtype(data.dtype, np.floating):
+        return np.ma.MaskedArray(data.data, mask=np.ma.getmaskarray(data) | ~np.isfinite(data.data))
+    return data
+
+
+def _resolution_m(ds) -> float:
+    """The pixel size in meters (at the file's center for a geographic CRS)."""
+    res = abs(float(ds.res[0]))
+    if ds.crs.is_geographic:
+        lat = (ds.bounds.bottom + ds.bounds.top) / 2
+        return res * 111320.0 * max(math.cos(math.radians(lat)), 0.01)
+    unit = ds.crs.linear_units_factor[1] if ds.crs.linear_units_factor else 1.0
+    return res * unit
 
 
 class COGSource(Source):
@@ -102,7 +160,8 @@ class COGSource(Source):
                 self._info = SourceInfo(
                     bands=bands, dtype=ds.dtypes[0], nodata=ds.nodata, classes=read_classes(ds),
                     bounds_4326=tuple(transform_bounds(ds.crs, "EPSG:4326", *ds.bounds, densify_pts=21)),
-                    crs=ds.crs.to_string(), resolution=float(ds.res[0]), kind="raster")
+                    crs=ds.crs.to_string(), resolution=float(ds.res[0]), kind="raster",
+                    resolution_m=_resolution_m(ds))
         return self._info
 
     def _indexes(self, plan):
@@ -120,7 +179,7 @@ class COGSource(Source):
                 img = r.tile(int(x), int(y), int(z), tilesize=TILE_SIZE, indexes=self._indexes(plan))
         except TileOutsideBounds:
             return TRANSPARENT_PNG
-        rgba = colorize(img.array, plan)
+        rgba = colorize(_finite(img.array), plan)
         if not rgba[3].any():
             return TRANSPARENT_PNG
         return encode_png(rgba)
@@ -132,7 +191,7 @@ class COGSource(Source):
             with self._env(), self._reader() as r:
                 img = r.part(tuple(bounds), dst_crs=CRS.from_user_input(crs), bounds_crs=CRS.from_user_input(crs),
                              width=int(width), height=int(height), indexes=self._indexes(plan))
-            rgba = colorize(img.array, plan)
+            rgba = colorize(_finite(img.array), plan)
         except TileOutsideBounds:
             rgba = np.zeros((4, int(height), int(width)), np.uint8)
         if geometry is not None and (clip or outline):
@@ -164,10 +223,10 @@ class COGSource(Source):
             img = r.part(b, dst_crs=dst, bounds_crs=dst, width=cols, height=rows)
         inside = ~_geometry_mask([transform_geom("EPSG:4326", dst, geom)], (rows, cols),
                                  from_bounds(*b, cols, rows))
-        data = img.array
+        data = _finite(img.array)
         mask = np.ma.getmaskarray(data) | ~inside[None]
         data = np.ma.MaskedArray(np.asarray(data.data), mask=mask)
-        areas = _row_areas(b, rows, cols, dst)
+        areas = _pixel_areas(b, rows, cols, dst)
         return Window(data=data, bounds=b, crs=dst.to_string(), pixel_area_m2=areas,
                       scale_m=float(math.sqrt(areas.mean())))
 

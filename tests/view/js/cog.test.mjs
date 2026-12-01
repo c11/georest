@@ -226,3 +226,11 @@ test("a COG wind layer hands the particles its tile URLs", () => {
   plugin.draw(plain, item, ctx);
   assert.equal(plain.tileUrl, undefined);
 });
+
+test("Query names classes on the band the layer draws, not the file's first", async () => {
+  const f = fakeFetch({ [`${BASE}/cog/point`]: { bands: ["change", "landcover"], drawn: ["landcover"], rows: [{ id: "ID1", values: { change: 1, landcover: 2 } }] } });
+  const [r] = await cogQuery(target(LEGEND), layer, point, {}, { fetch: f });
+  const byBand = Object.fromEntries(r.data.bands.map((b) => [b.band, b]));
+  assert.equal(byBand.landcover.label, "Water");
+  assert.equal(byBand.change.label, null);
+});

@@ -223,9 +223,11 @@ def cog_items(obj):
 
 def _max_zoom(info) -> int:
     """The zoom whose 256 px tile pixels are finer than the file's, plus one."""
-    res = float(info.resolution)
-    crs = str(info.crs).upper()
-    meters = res * 111320.0 if ("4326" in crs or "4269" in crs or res < 0.5) else res
+    meters = getattr(info, "resolution_m", None)
+    if not meters:
+        res = float(info.resolution)
+        crs = str(info.crs).upper()
+        meters = res * 111320.0 if ("4326" in crs or "4269" in crs) else res
     z = math.ceil(math.log2(156543.03392804097 / max(meters, 1e-6)))
     return int(min(24, max(0, z + 1)))
 

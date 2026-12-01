@@ -49,6 +49,8 @@ class SourceInfo:
     crs: str
     resolution: float
     kind: str = "raster"
+    #: the pixel size in meters, when the source knows it
+    resolution_m: float | None = None
 
 
 @dataclasses.dataclass

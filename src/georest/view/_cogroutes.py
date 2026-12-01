@@ -136,7 +136,8 @@ def point(q):
             row["units"] = e.wind_units
         rows.append(row)
     bands = list(entries[0][1].source.describe().bands)
-    return _json({"bands": bands, "rows": rows})
+    # every band's value, and which the layer draws (its classes are that band's)
+    return _json({"bands": bands, "drawn": list(entries[0][1].plan.bands), "rows": rows})
 
 
 def _body(raw) -> dict:
@@ -156,6 +157,7 @@ def stats(raw):
     rows, scale = [], 0.0
     for sid, e in entries:
         df = e.source.reduce(body["geometry"], stat)
+        df = df[df["band"].isin(e.plan.bands)]  # the band(s) the layer draws
         for r in _rows(df):
             rows.append({"id": sid, "label": e.label, **r})
             scale = max(scale, r.get("scale_m") or 0.0)
@@ -169,7 +171,8 @@ def transitions(raw):
     entries = {sid: _entry(sid) for sid in ids}
     if len(ids) < 2:
         raise BadRequest("transitions need two or more ids")
-    df = Collection([(sid, entries[sid].source) for sid in ids]).transitions(body["geometry"])
+    df = Collection([(sid, entries[sid].source) for sid in ids]).transitions(
+        body["geometry"], band=entries[ids[0]].plan.bands[0])
     rows = []
     for r in _rows(df):
         a, b = r.pop("from_label"), r.pop("to_label")
