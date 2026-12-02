@@ -18,6 +18,7 @@ import dataclasses
 import re
 import datetime as _dt
 import math
+import warnings
 from typing import Any
 
 from . import catalogs as _registry
@@ -242,16 +243,24 @@ def _when(text):
 _FORMATS = {"day": "%Y-%m-%d", "month": "%Y-%m", "year": "%Y"}
 
 
+#: The share of an area a date must cover to count as all of it with cover=
+#: (the footprint grid resolves about 1/200 of the area's width).
+FULL_COVER = 0.999
+
 #: Files to_collection opens at once.
 OPEN_WORKERS = 8
 
 
-def to_collection(scenes: Any, asset: Any = None, by: str = "day"):
+def to_collection(scenes: Any, asset: Any = None, by: str = "day", *, cover: Any = None):
     """A time series of the scenes, as a georest ``Collection`` (a time lapse
     on the map, a series in the analysis helpers): scenes grouped by ``by``
     ("day", "month", "year", or "time" for each scene's own time), the
     groups in time order whatever order the scenes came in, and the scenes
     of one group mosaicked, least cloudy first.
+
+    With ``cover`` (a ``[west, south, east, north]`` box or a GeoJSON polygon),
+    only the groups whose scenes cover all of it are kept, judged from their
+    footprints (see ``stac.coverage``); the others are dropped with a warning.
 
     Example::
 
@@ -265,11 +274,20 @@ def to_collection(scenes: Any, asset: Any = None, by: str = "day"):
     rows = [r for _, r in scenes.iterrows()] if hasattr(scenes, "iterrows") else list(scenes)
     if not rows:
         raise ValueError("No scenes to make a time series of.")
+    from ._coverage import coverage, label_of
     groups: dict = {}
     for r in rows:
         t = _when(_get(r, "datetime"))
-        label = t.isoformat().replace("+00:00", "Z") if by == "time" else t.strftime(_FORMATS[by])
-        groups.setdefault(label, []).append((t, r))
+        groups.setdefault(label_of(_get(r, "datetime"), by), []).append((t, r))
+    if cover is not None:
+        cov = coverage(rows, cover, by)
+        short = [f"{lb} ({100 * c:.0f}%)" for lb, c in cov.items() if c < FULL_COVER]
+        if short:
+            warnings.warn(f"Left out {len(short)} of {len(cov)} dates whose scenes do not cover the area: "
+                          f"{', '.join(short)}.", UserWarning, stacklevel=2)
+        groups = {lb: g for lb, g in groups.items() if cov[lb] >= FULL_COVER}
+        if not groups:
+            raise ValueError("No date's scenes cover the whole area; see stac.coverage for how much each covers.")
     order = []
     for label in sorted(groups, key=lambda lb: min(t for t, _ in groups[lb])):
         members = sorted(groups[label], key=lambda tr: (_get(tr[1], "cloud_cover") is None,

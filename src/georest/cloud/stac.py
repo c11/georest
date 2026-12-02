@@ -617,6 +617,14 @@ def _scene_row(entry: dict, item: dict) -> dict:
     }
 
 
+def coverage(scenes: Any, area: Any, by: str = "day") -> Any:
+    from ._coverage import coverage as _coverage
+    return _coverage(scenes, area, by)
+
+
+coverage.__doc__ = __import__("georest.cloud._coverage", fromlist=["coverage"]).coverage.__doc__
+
+
 def search(catalog: str, collections: Any, *, bbox: Any = None, intersects: Any = None,
            datetime: Any = None, max_cloud_cover: float | None = None,
            query: dict | None = None, max_items: int = 100, newest_first: bool = True) -> Any:

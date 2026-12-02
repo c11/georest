@@ -306,7 +306,9 @@ several catalogs at once (`find_collections`); every file row says what georest 
 Opening what it finds needs the `cog` extra: `georest.cloud.open_asset(row, asset)` returns a georest
 source (a COG, several files stacked as bands, signed and re-signed for Planetary Computer, read with
 `EARTHDATA_TOKEN` for NASA), and `georest.cloud.to_collection(scenes, by="day")` a time series with
-one mosaic per date. `Map.addLayer` and `Map.addTimeLapse` take the rows directly. GeoParquet,
+one mosaic per date. `stac.coverage(scenes, area)` says how much of an area each date's scenes cover,
+from their footprints (nothing is read), and `to_collection(..., cover=area)` keeps only the dates
+that cover all of it. `Map.addLayer` and `Map.addTimeLapse` take the rows directly. GeoParquet,
 FlatGeobuf, PMTiles, Zarr and COPC are found and listed now and open in later releases. The MCP tools
 return links only, never signed links.
 
