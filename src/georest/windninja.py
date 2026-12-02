@@ -255,18 +255,30 @@ def _hrrr_grids(hrrr_path, dem_path, tmp, tag):
     return paths
 
 
-def _run_hour(hour, dem_path, cli, settings, store, tmp):
+#: The stages of one WindNinja hour, as its status bar counts them.
+STAGES = ("preparing", "running", "writing")
+
+
+def _run_hour(hour, dem_path, cli, settings, store, tmp, status):
     """Run WindNinja for one hour and write its u and v as a COG."""
     import numpy as np
     import rasterio
 
     tag = hour["tag"]
-    hrrr_path = hour["hrrr_store"].fetch(hour["hrrr_name"], os.path.join(tmp, f"hrrr_{tag}.tif"))
-    speed_grid, dir_grid = _hrrr_grids(hrrr_path, dem_path, tmp, tag)
+    status.enter("preparing")
+    try:
+        hrrr_path = hour["hrrr_store"].fetch(hour["hrrr_name"], os.path.join(tmp, f"hrrr_{tag}.tif"))
+        speed_grid, dir_grid = _hrrr_grids(hrrr_path, dem_path, tmp, tag)
+    finally:
+        status.leave("preparing")
     out_dir = os.path.join(tmp, f"out_{tag}")
     os.makedirs(out_dir, exist_ok=True)
     args = command(cli, dem_path, speed_grid, dir_grid, out_dir, threads=1, **settings)
-    proc = subprocess.run(args, capture_output=True, text=True)
+    status.enter("running")
+    try:
+        proc = subprocess.run(args, capture_output=True, text=True)
+    finally:
+        status.leave("running")
     us = glob.glob(os.path.join(out_dir, "*_u.asc"))
     if proc.returncode != 0 or not us:
         tail = "\n".join((proc.stdout + proc.stderr).strip().splitlines()[-8:])
@@ -275,12 +287,16 @@ def _run_hour(hour, dem_path, cli, settings, store, tmp):
         stack = np.stack([u.read(1), v.read(1)]).astype("float32")
         crs, tr = u.crs, u.transform
     out = os.path.join(tmp, f"wn_{tag}.tif")
-    with rasterio.open(out, "w", driver="COG", width=stack.shape[2], height=stack.shape[1], count=2,
-                       dtype="float32", crs=crs, transform=tr, compress="DEFLATE", predictor=3,
-                       nodata=float("nan")) as dst:
-        dst.write(stack)
-        dst.descriptions = ("u", "v")
-    store.put(out, hour["name"])
+    status.enter("writing")
+    try:
+        with rasterio.open(out, "w", driver="COG", width=stack.shape[2], height=stack.shape[1], count=2,
+                           dtype="float32", crs=crs, transform=tr, compress="DEFLATE", predictor=3,
+                           nodata=float("nan")) as dst:
+            dst.write(stack)
+            dst.descriptions = ("u", "v")
+        store.put(out, hour["name"])
+    finally:
+        status.leave("writing")
 
 
 def getWindNinja(region, start, end, resolution=100, vegetation="grass", height=10, out=None, hourStep=1,
@@ -331,8 +347,10 @@ def getWindNinja(region, start, end, resolution=100, vegetation="grass", height=
     command("x", "d", "s", "d", "o", threads=1, **settings)  # checks vegetation before anything runs
     hours_n = len(hrrr.valid_hours(start, end, hourStep))
     if hours_n > max_hours:
-        raise ValueError(f"{hours_n} hours requested; max_hours is {max_hours}. Each hour is a "
-                         f"WindNinja run. Use hourStep to thin the window, or raise max_hours.")
+        raise ValueError(f"{hours_n} hours requested; max_hours is {max_hours}. Each hour is a WindNinja run "
+                         f"(about 15 to 20 s for an area like the examples'). To run them all, pass "
+                         f"max_hours={hours_n}; or take every few hours with hourStep (hourStep=3 runs "
+                         f"{len(range(0, hours_n, 3))}).")
     cli = find_windninja(windninja)
     store = hrrr.Store(hrrr.default_out() if out is None else out)
 
@@ -358,13 +376,26 @@ def getWindNinja(region, start, end, resolution=100, vegetation="grass", height=
               f"{len(hours) - len(todo)} already run, {len(todo)} to run{running}")
     if todo:
         with tempfile.TemporaryDirectory() as tmp:
+            if verbose:
+                print(f"  elevation  USGS 3DEP at {DEM_RESOLUTION} m, on a grid centered on the region "
+                      f"(kept with the files after the first run)", flush=True)
             dem_path = _dem(bbox, domain_crs(bbox), store, tmp)
-            with concurrent.futures.ThreadPoolExecutor(workers) as ex:
-                futures = [ex.submit(_run_hour, h, dem_path, cli, settings, store, tmp) for h in todo]
-                for i, f in enumerate(concurrent.futures.as_completed(futures), 1):
-                    f.result()
-                    if verbose:
-                        print(f"  {i}/{len(todo)} done ({time.time() - t0:.0f} s)", flush=True)
+            bar = hrrr._status_bar(len(todo), "WindNinja") if verbose else None
+            # the bar counts finished hours (under the status lock)
+            status = hrrr._Status(bar, STAGES, lambda st: f"{st.bar.n} of {st.bar.total} run")
+
+            def work(h):
+                started = time.time()
+                _run_hour(h, dem_path, cli, settings, store, tmp, status)
+                status.done(f"{h['valid_time']:%m-%d %H}Z, {time.time() - started:.0f} s")
+
+            try:
+                with concurrent.futures.ThreadPoolExecutor(workers) as ex:
+                    for f in concurrent.futures.as_completed([ex.submit(work, h) for h in todo]):
+                        f.result()
+            finally:
+                if bar is not None:
+                    bar.close()
 
     import pandas as pd
     files = hrrr.HRRRFiles()

@@ -513,7 +513,8 @@ class mapper:
         (``"nearest"``, the default, ``"bilinear"``, or ``"bicubic"`` /
         ``"cubic"``) is how the map draws between cells, as Earth Engine's
         ``image.resample``; class layers stay nearest, and Query and Chart
-        area always read the cells' own values. Query and
+        area always read the cells' own values. ``maskBelow`` (a number)
+        leaves smaller values undrawn (display only). Query and
         Chart area read the file's real values. ``viz["gdal"]`` passes GDAL
         settings for this file (credentials, endpoints). Files that are not
         COGs: a local one is converted once into a cache; a remote one is

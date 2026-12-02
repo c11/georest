@@ -230,7 +230,7 @@ def test_hours_already_run_are_not_run_again(stand_ins, tmp_path):
 
 
 def test_too_many_hours_or_cells_raise_before_anything_runs(stand_ins, tmp_path):
-    with pytest.raises(ValueError, match="max_hours"):
+    with pytest.raises(ValueError, match="max_hours=30"):
         wn.getWindNinja(MARSHALL, "2021-12-30T00:00", "2021-12-31T06:00", out=tmp_path, verbose=False)
     with pytest.raises(ValueError, match="resolution"):
         wn.getWindNinja([-112.0, 38.0, -104.0, 42.0], "2021-12-30T18:00", "2021-12-30T19:00", out=tmp_path,
@@ -254,3 +254,19 @@ def test_one_live_hour_of_the_marshall_fire(tmp_path):
     # HRRR's 3 km mean here is about 13 m/s from the west; WindNinja keeps the mean and adds terrain peaks
     assert 10 < np.percentile(speed, 50) < 18 and np.percentile(speed, 99) > 22
     assert np.nanmean(u) > 8  # a west wind blows toward the east
+
+
+def test_progress_is_shown_as_for_hrrr(stand_ins, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(hrrr, "_in_notebook", lambda: False)
+    wn.getWindNinja(MARSHALL, "2021-12-30T18:00", "2021-12-30T20:00", out=tmp_path / "out", verbose=True)
+    out = capsys.readouterr().out
+    assert "elevation" in out.lower()                        # the 3DEP step says what it does
+    assert "1/2 hours" in out and "2/2 hours" in out         # HRRR's status bar, one line per hour
+    assert "last done: 12-30 1" in out                       # which hour just finished, and how long it took
+
+
+def test_in_a_notebook_windninja_uses_the_notebook_bar(stand_ins, tmp_path, monkeypatch):
+    bars = []
+    monkeypatch.setattr(hrrr, "_status_bar", lambda total, desc="HRRR": bars.append(desc) or hrrr._PrintBar(total, desc))
+    wn.getWindNinja(MARSHALL, "2021-12-30T18:00", "2021-12-30T19:00", out=tmp_path / "out", verbose=True)
+    assert "WindNinja" in bars

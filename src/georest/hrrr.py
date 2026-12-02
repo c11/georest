@@ -599,14 +599,17 @@ def _status_bar(total, desc="HRRR"):
 
 
 class _Status:
-    """Counts shown in the status bar, shared by the worker threads."""
+    """Counts shown in the status bar, shared by the worker threads: how many
+    hours are in each stage, the totals ``summary`` describes, and the hour
+    done last. WindNinja's runs use it with their own stages and summary."""
 
-    def __init__(self, bar):
+    def __init__(self, bar, stages=("fetching", "decoding", "writing"), summary=None):
         self.bar = bar
         self.lock = threading.Lock()
-        self.stage = {"fetching": 0, "decoding": 0, "writing": 0}
+        self.stage = {s: 0 for s in stages}
         self.fetched = self.written = 0
         self.last = ""
+        self.summary = summary or (lambda st: f"{st.fetched / 1e6:.1f} MB fetched, {st.written / 1e6:.2f} MB written")
 
     def enter(self, stage):
         with self.lock:
@@ -630,9 +633,8 @@ class _Status:
         if self.bar is None:
             return
         busy = ", ".join(f"{k} {v}" for k, v in self.stage.items() if v)
-        self.bar.set_postfix_str(
-            f"{busy or 'idle'} | {self.fetched / 1e6:.1f} MB fetched, "
-            f"{self.written / 1e6:.2f} MB written | last done: {self.last or 'none yet'}", refresh=True)
+        self.bar.set_postfix_str(f"{busy or 'idle'} | {self.summary(self)} | last done: {self.last or 'none yet'}",
+                                 refresh=True)
 
 
 def _prepare_hour(step, bands, bbox, store, name, idx_cache, status):
@@ -774,8 +776,9 @@ def getHRRR(region, start, end, variables=None, out=None, hourStep=1, now=None, 
     if len(hours) > max_hours:
         raise ValueError(
             f"{len(hours)} hours requested; max_hours is {max_hours}. That would take about "
-            f"{_duration(len(hours) * SECONDS_PER_HOUR_ESTIMATE / max(workers, 1))}. "
-            f"Use hourStep to thin the window, or raise max_hours.")
+            f"{_duration(len(hours) * SECONDS_PER_HOUR_ESTIMATE / max(workers, 1))}. To fetch them all, pass "
+            f"max_hours={len(hours)}; or take every few hours with hourStep (hourStep=3 fetches "
+            f"{len(hours[::3])}).")
 
     clock = _to_utc(datetime.datetime.now(datetime.timezone.utc) if now is None else now)
     latest = latest_run(clock)

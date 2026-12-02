@@ -203,3 +203,20 @@ def test_rgb_and_wind_can_be_smoothed():
     assert plan_for({"bands": ["red", "green", "blue"], "min": 0, "max": 255, "resample": "bicubic"},
                     RGB).resampling == "cubic"
     assert plan_for({"windParticles": True, "resample": "bilinear"}, UV).resampling == "bilinear"
+
+
+# ---- maskBelow (display only) ----
+
+def test_mask_below_draws_small_values_transparent():
+    # hourly rain: 0 and drizzle under 0.5 mm/hr are not drawn, as Earth Engine's updateMask(rain.gte(0.5))
+    plan = plan_for({"min": 0, "max": 25, "palette": "ffffff,0000ff", "maskBelow": 0.5}, INFO1)
+    alpha = [p[3] for p in pixels(colorize(ma([[0.0, 0.3, 0.5, 10.0]]), plan))]
+    assert alpha == [0, 0, 255, 255]
+
+
+def test_mask_below_is_a_number_and_not_for_classes():
+    with pytest.raises(ValueError, match="maskBelow"):
+        plan_for({"min": 0, "max": 1, "maskBelow": "some"}, INFO1)
+    with pytest.raises(ValueError, match="maskBelow"):
+        plan_for({"maskBelow": 1}, LC)
+

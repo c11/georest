@@ -103,6 +103,7 @@ class RenderPlan:
     class_names: dict = dataclasses.field(default_factory=dict)
     db: bool = False  # values are linear power, drawn and reported in decibels
     resampling: str = "nearest"  # how pixels are drawn between cells (display only)
+    mask_below: float | None = None  # values below this are not drawn (display only)
 
 
 def parse_color(c) -> tuple:
@@ -168,6 +169,14 @@ def plan_for(viz, info) -> RenderPlan:
     viz = dict(viz or {})
     plan = _plan_for(viz, info)
     plan.resampling = _resampling(viz, plan.mode)
+    if viz.get("maskBelow") is not None:
+        try:
+            plan.mask_below = float(viz["maskBelow"])
+        except (TypeError, ValueError):
+            raise ValueError(f"maskBelow is a number (values below it are not drawn); got {viz['maskBelow']!r}.") from None
+        if plan.mode == "classes":
+            raise ValueError("maskBelow hides small values of a continuous layer; a class layer draws only its "
+                             "classes already.")
     if viz.get("db"):
         if plan.mode not in ("palette", "rgb"):
             raise ValueError("db draws continuous values (radar backscatter as linear power) in decibels; "
@@ -248,6 +257,8 @@ def colorize(data, plan: RenderPlan) -> np.ndarray:
     if plan.db:
         vals = to_db(vals)
         masked = masked | np.isnan(vals).any(axis=0)
+    if plan.mask_below is not None:
+        masked = masked | (vals[0] < plan.mask_below)
     rows, cols = vals.shape[1:]
     out = np.zeros((4, rows, cols), np.uint8)
     if plan.mode == "palette":

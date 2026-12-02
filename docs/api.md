@@ -296,7 +296,9 @@ The viz key `resample` sets how a layer is drawn between cells, with Earth Engin
 Use it for smooth fields such as temperature or elevation; bicubic can overshoot (negative rain,
 humidity over 100%) where bilinear cannot. Class layers refuse anything but nearest. It is for
 display only: tiles, rendered pictures and exported pages; Query and Chart area read the cells'
-own values.
+own values. `maskBelow` (a number) leaves values below it undrawn, as Earth Engine's
+`updateMask(image.gte(x))` would, also for display only: hourly rain under 0.5 mm/hr, say.
+`georest.palettes` has ramps to color them: Gena's ee-palettes and the weather ramps.
 
 ## georest.cloud
 

@@ -76,6 +76,10 @@
   // enough that nothing far outside keeps pulling tiles.
   var CULL_MARGIN = 64;
 
+  // Frames a particle keeps the last wind it had once it runs off the
+  // data, before it starts to fade: it slips a little past the edge.
+  var COAST_FRAMES = 6;
+
   // Grid spacing of the prebuilt field, in canvas pixels. Not a viz knob:
   // the forecast grids are 0.25 deg (GFS) and 0.1 deg (WeatherNext), and
   // at every map zoom an 8 px cell is already finer than the data, so
@@ -1560,6 +1564,8 @@
     p.dead = false;
     p.retiring = false;
     p.retire = 0;
+    p.last = null;
+    p.coast = 0;
     return p;
   }
 
@@ -1683,9 +1689,22 @@
       }
 
       var d = fieldAt(st, p.x, p.y);
-      // A gap in the grid, or its edge. Age the particle out rather
-      // than freezing it in place.
-      if (!d) {
+      if (d) {
+        p.last = d;
+        p.coast = 0;
+      } else if (p.last) {
+        // Past the edge of the data (or into a gap): carry on with the
+        // last wind for a few frames, then fade while still moving.
+        // Stopping here parked every particle that reached the edge in a
+        // line along it until it was old.
+        d = p.last;
+        p.coast = (p.coast || 0) + 1;
+        if (p.coast > COAST_FRAMES && !p.retiring) {
+          p.retiring = true;
+          p.retire = p.xs.length;
+        }
+      } else {
+        // Born where there is no wind: age it out.
         p.age += 1;
         if (p.age > p.maxAge && !p.retiring) {
           p.retiring = true;

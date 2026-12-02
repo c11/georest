@@ -348,8 +348,10 @@ def test_too_many_hours_raises_before_any_network_call(monkeypatch):
         raise AssertionError("contacted NOAA before checking the window")
     monkeypatch.setattr(hrrr, "latest_run", boom)
     monkeypatch.setattr(hrrr, "_get", boom)
-    with pytest.raises(ValueError, match="hourStep"):
+    with pytest.raises(ValueError, match="hourStep") as e:
         hrrr.getHRRR([-105.7, 39.9, -105.0, 40.3], "2026-08-01", "2026-08-08", verbose=False)
+    # it says how to ask for more: the argument, sized to this request
+    assert "max_hours=168" in str(e.value) and "hourStep=" in str(e.value)
 
 
 def test_a_region_can_be_a_geojson_polygon():
