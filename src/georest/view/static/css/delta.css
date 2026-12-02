@@ -300,8 +300,8 @@ input[type="range"].dz.op::-moz-range-progress { height: 2.5px; border-radius: 2
 input[type="range"].dz.op::-moz-range-thumb { width: 11px; height: 11px; border: 2px solid var(--dz-teal); border-radius: 50%; background: color-mix(in srgb, var(--dz-teal) calc(var(--a) * 100%), var(--dz-solid)); }
 /* legend inside the row; an off layer folds it and keeps its open state */
 /* the legend stops where the opacity slider ends, never under the legend button */
-.legend { margin: 8px calc(var(--leg-w) + var(--lrow-gap)) 0 calc(var(--op-indent) + var(--tl-pad)); display: none; gap: 3px 8px; grid-template-columns: 12px 1fr; font-size: 12px; color: var(--dz-mute); }
-.layer.leg-open .legend { display: grid; }
+div.legend { margin: 8px calc(var(--leg-w) + var(--lrow-gap)) 0 calc(var(--op-indent) + var(--tl-pad)); display: none; gap: 3px 8px; grid-template-columns: 12px 1fr; font-size: 12px; color: var(--dz-mute); }
+.layer.leg-open div.legend { display: grid; }
 /* a service's own legend swatches (ArcGIS /legend), and its sublayer titles */
 .legend .lgimg { width: 16px; height: 16px; margin-top: 0; object-fit: contain; image-rendering: auto; }
 .legend .lgsec { grid-column: 1 / -1; font-weight: 600; color: var(--dz-ink); margin-top: 4px; }
@@ -316,7 +316,7 @@ input[type="range"].dz.op::-moz-range-thumb { width: 11px; height: 11px; border:
 .legend .ramp-l.lgr { display: flex; justify-content: space-between; font-size: 11px; }
 .legend .lgnote { grid-column: 1 / -1; font-size: 11px; font-style: italic; }
 .legend .lgnote.lgcap { font-style: normal; }
-.layer.off .legend { display: none !important; }
+.layer.off div.legend { display: none !important; }
 .layer.off .legbtn { opacity: 0.45; pointer-events: none; }
 .layer.off .spin { display: none; }
 .sw { width: 12px; height: 12px; border-radius: 3px; margin-top: 2px; box-shadow: inset 0 0 0 1px var(--dz-swatch-edge); }

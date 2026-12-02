@@ -147,6 +147,19 @@ test("Query on a decibel layer shows dB after the value", async () => {
   assert.match(b.display, /dB/);
 });
 
+test("Query on a multi-band time lapse leads with the band the layer draws", async () => {
+  const vals = (u, p) => ({ u, v: -3, wind_gust: 20, precipitation: p });
+  const f = fakeFetch({
+    [`${BASE}/cog/point`]: { bands: ["u", "v", "wind_gust", "precipitation"], drawn: ["precipitation"],
+      rows: [{ id: "A", label: "12:00", values: vals(5, 2) }, { id: "B", label: "13:00", values: vals(6, 3) }] },
+  });
+  const [r] = await cogQuery(target({ bands: ["precipitation"], min: 0, max: 25 }, ["A", "B"], ["12:00", "13:00"]), layer, point, {}, { fetch: f });
+  // every band is charted, named, with the drawn one first: the headline is the rain, not u
+  assert.deepEqual(r.data.series.map((s) => s.name), ["precipitation", "u", "v", "wind_gust"]);
+  assert.deepEqual(r.data.series[0].y, [2, 3]);
+  assert.equal(r.data.latest.value, 3);
+});
+
 // ---- Chart area ----
 
 const chartLayer = (viz, ids = ["ID1"], labels = ["Land cover"]) => ({

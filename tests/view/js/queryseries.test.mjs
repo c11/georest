@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { displayReducer, summarize, modeOf, seriesResult } from "../../../src/georest/view/static/js/engine/query.js";
-import { classSegments } from "../../../src/georest/view/static/js/ui/output.js";
+import { classSegments, seriesLegend } from "../../../src/georest/view/static/js/ui/output.js";
 
 // as geeView.py serializes viz.reducer (ee.Reducer.X().serialize())
 const ser = (name, args = {}) => JSON.stringify({ result: "0", values: { 0: { functionInvocationValue: { functionName: "Reducer." + name, arguments: args } } } });
@@ -56,4 +56,13 @@ test("thematic line segments take the class color of the year they start from", 
   const two = classSegments(["a", "b", "c"], [1, 3, 3], ["#0a0", "#cc0", "#cc0"], "#888");
   assert.deepEqual(two.map((s) => [s.line.color, s.x]), [["#0a0", ["a", "b"]], ["#cc0", ["b", "c"]]]);
   assert.ok(two.every((s) => s.hoverinfo === "skip" && s.showlegend === false));
+});
+
+test("several lines get a legend above the chart, with room made for it", () => {
+  const many = seriesLegend(4, 10);
+  assert.equal(many.showlegend, true);
+  assert.equal(many.legend.orientation, "h");
+  assert.ok(many.legend.y > 1 && many.legend.yanchor === "bottom", "above the plot, clear of the dates");
+  assert.ok(many.room > 0, "the card grows to hold it");
+  assert.deepEqual(seriesLegend(1, 10), { showlegend: false, room: 0 });
 });

@@ -87,18 +87,31 @@ function chartFigure(r, settings, big) {
       yaxis = { ...yaxis, tickmode: "array", tickvals: vals, ticktext: breakLabels(labels, settings) };
     }
   }
+  const legend = seriesLegend(d.series.length, fontSize);
   const layout = {
     paper_bgcolor: "rgba(0,0,0,0)",
     plot_bgcolor: "rgba(0,0,0,0)",
     font: { family: token("--dz-font-body"), color: ink, size: 11 },
-    margin: { l: 40, r: 8, t: 8, b: 40, pad: 0 },
-    height: big ? 520 : 220,
-    showlegend: d.series.length > 1,
-    legend: { font: { size: fontSize } },
+    margin: { l: 40, r: 8, t: 8 + legend.room, b: 40, pad: 0 },
+    height: (big ? 520 : 220) + legend.room,
+    showlegend: legend.showlegend,
+    legend: legend.legend,
     xaxis: { tickangle: 45, tickformat: d.xTickDateFormat || undefined, tickfont: { size: fontSize, color: mute }, gridcolor: line, automargin: true },
     yaxis,
   };
   return { traces, layout };
+}
+
+// Several lines are named in a legend above the chart: below it the rotated
+// dates fill the card's fixed height, and at the right a Query card is too
+// narrow. `room` is the height the legend adds to the card.
+export function seriesLegend(count, fontSize) {
+  if (count < 2) return { showlegend: false, room: 0 };
+  return {
+    showlegend: true,
+    legend: { orientation: "h", x: 0, xanchor: "left", y: 1.02, yanchor: "bottom", font: { size: fontSize } },
+    room: 28,
+  };
 }
 
 // Step-line traces for a thematic series: one trace per run of points that

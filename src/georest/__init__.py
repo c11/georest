@@ -62,10 +62,11 @@ __version__ = "0.6.3"
 
 __all__ = ["esri", "edw", "portal", "services", "usgs", "waterdata",
            "usfs", "fia", "lcms", "fema", "nfhl", "noaa", "nws", "nwps", "coops",
-           "nhc", "view", "cloud", "stac", "hrrr", "windninja", "to_frame", "__version__"]
+           "nhc", "view", "cloud", "stac", "hrrr", "windninja", "palettes", "to_frame",
+           "__version__"]
 
 if TYPE_CHECKING:  # so IDEs, mypy and pyright resolve the re-exports statically
-    from . import cloud, esri, fema, hrrr, noaa, usfs, usgs, view, windninja
+    from . import cloud, esri, fema, hrrr, noaa, palettes, usfs, usgs, view, windninja
     from .cloud import stac
     from .esri import portal, services
     from .fema import nfhl
@@ -100,6 +101,7 @@ _LAZY = {
     "stac": ".cloud.stac",
     "hrrr": ".hrrr",
     "windninja": ".windninja",
+    "palettes": ".palettes",
     # Pre-0.5 names, kept importable (with a DeprecationWarning); not in __all__.
     "restesri": ".restesri",
     "restusgs": ".restusgs",

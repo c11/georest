@@ -77,3 +77,20 @@ def test_the_wheel_ships_the_viewer():
 def test_the_tab_icon_is_georest():
     html = (STATIC / "geoview.html").read_text(encoding="utf-8")
     assert '<link rel="icon" href="./images/georest-logo-dark.png" />' in html
+
+
+def test_the_map_legend_rule_does_not_hide_plotlys_chart_legends():
+    """geoView hides its layer legends (div.legend) until opened. Plotly names
+    its SVG legend group "legend" too: a bare .legend { display: none } hid
+    every chart legend, so a Query chart of several bands had no names."""
+    import pathlib
+    import re
+    css = (pathlib.Path(__file__).resolve().parents[2] / "src" / "georest" / "view" / "static" / "css"
+           / "delta.css").read_text(encoding="utf-8")
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)  # comments are not selectors
+    hiding = [sel.strip() for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css)
+              if re.search(r"display\s*:\s*none", body)]
+    for sel in hiding:
+        for part in sel.split(","):
+            last = part.strip().split()[-1]
+            assert last != ".legend", f"{part.strip()!r} hides Plotly's legend group too"
