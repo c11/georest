@@ -141,3 +141,39 @@ def test_legend_viz_for_classes_and_palette():
     assert legend_viz(plan_for({"min": 0, "max": 1, "palette": "#000000,#ffffff"}, INFO1), INFO1) == {
         "palette": ["000000", "ffffff"], "min": 0, "max": 1}
     assert legend_viz(plan_for({"windParticles": True}, UV), UV) == {}
+
+
+# ---- decibels (SAR backscatter) ----
+
+SAR = SourceInfo(bands=("vv", "vh"), dtype="float32", nodata=-32768, classes={}, bounds_4326=(0, 0, 1, 1),
+                 crs="EPSG:32613", resolution=10.0)
+
+
+def test_db_stretches_linear_power_in_decibels():
+    # 0.01, 0.1 and 1 are -20, -10 and 0 dB
+    rgba = colorize(ma([[0.01, 0.1, 1.0]]), plan_for({"bands": ["vv"], "db": True, "min": -20, "max": 0,
+                                                     "palette": "000000,ffffff"}, SAR))
+    assert pixels(rgba) == [(0, 0, 0, 255), (128, 128, 128, 255), (255, 255, 255, 255)]
+
+
+def test_db_of_zero_or_negative_power_is_transparent():
+    rgba = colorize(ma([[0.0, -1.0, 0.1]]), plan_for({"bands": ["vv"], "db": True, "min": -20, "max": 0}, SAR))
+    assert [p[3] for p in pixels(rgba)] == [0, 0, 255]
+
+
+def test_db_applies_to_each_band_of_a_color_composite():
+    rgba = colorize(ma([[[0.1]], [[0.01]], [[1.0]]]),
+                    plan_for({"bands": ["vv", "vh", "vv"], "db": True, "min": -20, "max": 0}, SAR))
+    assert pixels(rgba) == [(128, 0, 255, 255)]
+
+
+def test_db_is_refused_for_classes_and_wind():
+    with pytest.raises(ValueError, match="db"):
+        plan_for({"db": True}, LC)
+    with pytest.raises(ValueError, match="db"):
+        plan_for({"windParticles": True, "db": True}, UV)
+
+
+def test_db_legend_keeps_the_decibel_range():
+    plan = plan_for({"bands": ["vv"], "db": True, "min": -25, "max": 0}, SAR)
+    assert legend_viz(plan, SAR) == {"palette": ["000000", "ffffff"], "min": -25, "max": 0, "db": True}

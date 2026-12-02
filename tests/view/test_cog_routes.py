@@ -153,3 +153,40 @@ def test_proxy_still_refuses_foreign_origins(srv):
     status, _, _ = get(f"{srv.base}/proxy?url=https://example.com/arcgis/rest/services",
                        {"Origin": "https://evil.example"})
     assert status == 403
+
+
+@pytest.fixture
+def sar_id(srv, tmp_path):
+    a = np.full((64, 64), 0.1, "float32")
+    a[:, 32:] = 0.01
+    src = COGSource(write_cog(a, tmp_path / "vv.tif", TRANSFORM, "EPSG:5070", band_names=["vv"], nodata=-32768))
+    return srv.register(src, {"db": True, "min": -25, "max": 0})
+
+
+def test_db_point_values_are_decibels_and_say_so(srv, sar_id):
+    lon, lat = lonlat_of(30, 10)
+    row = json.loads(get(f"{srv.base}/cog/point?ids={sar_id}&lon={lon}&lat={lat}")[2])["rows"][0]
+    assert row["values"]["vv"] == pytest.approx(-10.0, abs=1e-4)
+    assert row["band_units"] == {"vv": "dB"}
+
+
+def test_db_mean_averages_power_then_converts(srv, sar_id):
+    # about half 0.1 and half 0.01: the mean power is about 0.055, -12.6 dB, not the -15 dB mean of decibels
+    from georest.view import _cogroutes
+    power = _cogroutes.REGISTRY[sar_id].source.reduce(box_polygon(inner_box()), "mean")["mean"].iloc[0]
+    status, _, body = post(f"{srv.base}/cog/stats", {"ids": [sar_id], "geometry": box_polygon(inner_box())})
+    (row,) = json.loads(body)["rows"]
+    assert status == 200 and row["mean"] == pytest.approx(10 * np.log10(power))
+    assert -13.5 < row["mean"] < -12.0
+
+
+def test_db_point_converts_a_band_drawn_twice_once(srv, tmp_path):
+    vv = np.full((64, 64), 0.1, "float32")
+    vh = np.full((64, 64), 0.01, "float32")
+    src = COGSource(write_cog(np.stack([vv, vh]), tmp_path / "s1.tif", TRANSFORM, "EPSG:5070",
+                              band_names=["vv", "vh"], nodata=-32768))
+    sid = srv.register(src, {"bands": ["vv", "vh", "vv"], "db": True, "min": -20, "max": -3})
+    lon, lat = lonlat_of(30, 30)
+    row = json.loads(get(f"{srv.base}/cog/point?ids={sid}&lon={lon}&lat={lat}")[2])["rows"][0]
+    assert row["values"]["vv"] == pytest.approx(-10.0, abs=1e-4)
+    assert row["values"]["vh"] == pytest.approx(-20.0, abs=1e-4)

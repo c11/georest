@@ -139,6 +139,14 @@ test("Query on a wind layer is speed and direction in its units", async () => {
   assert.equal(byBand.Direction.value, 270);
 });
 
+test("Query on a decibel layer shows dB after the value", async () => {
+  const f = fakeFetch({ [`${BASE}/cog/point`]: { bands: ["vv"], drawn: ["vv"], rows: [{ id: "S", values: { vv: -10.5 }, band_units: { vv: "dB" } }] } });
+  const [r] = await cogQuery(target({ db: true, min: -25, max: 0 }, ["S"]), layer, point, {}, { fetch: f });
+  const [b] = r.data.bands;
+  assert.equal(b.value, -10.5);
+  assert.match(b.display, /dB/);
+});
+
 // ---- Chart area ----
 
 const chartLayer = (viz, ids = ["ID1"], labels = ["Land cover"]) => ({

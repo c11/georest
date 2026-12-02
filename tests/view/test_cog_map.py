@@ -261,3 +261,15 @@ def test_center_object_with_a_zoom_centers_there(lc):
 def test_center_object_on_something_without_bounds_says_so():
     with pytest.raises(ValueError, match="bounds"):
         mapper().centerObject(42)
+
+
+def test_a_db_layer_carries_db_in_its_document(tmp_path):
+    import numpy as np
+
+    from georest.cog import write_cog
+    vv = write_cog(np.full((64, 64), 0.1, "float32"), tmp_path / "vv.tif", TRANSFORM, "EPSG:5070",
+                   band_names=["vv"], nodata=-32768)
+    m = mapper()
+    m.addLayer(vv, {"db": True, "min": -25, "max": 0}, "VV")
+    (layer,) = validate(m.document())["layers"]
+    assert layer["viz"]["db"] is True and layer["viz"]["min"] == -25

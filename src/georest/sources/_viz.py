@@ -2,7 +2,8 @@
 
 The same keys as Earth Engine layers in geeViz (bands, min, max, palette,
 gamma, classLegendDict, autoViz), so one viz works for every source, plus
-the wind encoding geeViz's particle layers decode.
+the wind encoding geeViz's particle layers decode, and ``db`` for radar
+backscatter stored as linear power (min and max are then in decibels).
 
 Copyright 2026 Ryan Rock and Ian Housman
 
@@ -100,6 +101,7 @@ class RenderPlan:
     palette: list = dataclasses.field(default_factory=list)
     class_colors: dict = dataclasses.field(default_factory=dict)
     class_names: dict = dataclasses.field(default_factory=dict)
+    db: bool = False  # values are linear power, drawn and reported in decibels
 
 
 def parse_color(c) -> tuple:
@@ -134,9 +136,26 @@ def _per_band(v, n, name):
     return vals
 
 
+def to_db(x):
+    """Decibels, 10 * log10(x), of linear power; NaN where x is not positive."""
+    x = np.asarray(x, dtype=float)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return np.where(x > 0, 10.0 * np.log10(np.where(x > 0, x, 1.0)), np.nan)
+
+
 def plan_for(viz, info) -> RenderPlan:
     """The RenderPlan for a viz dict and the source it styles."""
     viz = dict(viz or {})
+    plan = _plan_for(viz, info)
+    if viz.get("db"):
+        if plan.mode not in ("palette", "rgb"):
+            raise ValueError("db draws continuous values (radar backscatter as linear power) in decibels; "
+                             f"it does not apply to a {plan.mode} layer.")
+        plan.db = True
+    return plan
+
+
+def _plan_for(viz, info) -> RenderPlan:
     bands = _list(viz.get("bands"))
     if viz.get("windParticles"):
         bands = bands or ["u", "v"]
@@ -205,6 +224,9 @@ def colorize(data, plan: RenderPlan) -> np.ndarray:
     data = np.ma.asarray(data)
     vals = np.asarray(data.data, dtype=float)
     masked = np.ma.getmaskarray(data).any(axis=0)
+    if plan.db:
+        vals = to_db(vals)
+        masked = masked | np.isnan(vals).any(axis=0)
     rows, cols = vals.shape[1:]
     out = np.zeros((4, rows, cols), np.uint8)
     if plan.mode == "palette":
@@ -241,5 +263,6 @@ def legend_viz(plan: RenderPlan, info) -> dict:
                 "cogClassValues": {plan.class_names[v]: v for v in order}}
     if plan.mode == "palette":
         num = lambda x: int(x) if float(x).is_integer() else x  # noqa: E731
-        return {"palette": [hex_of(c) for c in plan.palette], "min": num(plan.mins[0]), "max": num(plan.maxs[0])}
-    return {}
+        out = {"palette": [hex_of(c) for c in plan.palette], "min": num(plan.mins[0]), "max": num(plan.maxs[0])}
+        return {**out, "db": True} if plan.db else out
+    return {"db": True} if plan.db else {}

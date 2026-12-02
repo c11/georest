@@ -126,6 +126,12 @@ def point(q):
         df = e.source.sample_points([lon], [lat])
         values = {k: v for k, v in _clean(df.iloc[0].to_dict()).items() if k != "point"}
         row = {"id": sid, "label": e.label, "values": values}
+        if e.plan.db:
+            from ..sources._viz import to_db
+            for b in dict.fromkeys(e.plan.bands):  # a band drawn twice is converted once
+                if values.get(b) is not None:
+                    values[b] = _clean(float(to_db(values[b])))
+            row["band_units"] = {b: "dB" for b in dict.fromkeys(e.plan.bands)}
         if e.wind_units:
             from ..sources._viz import speed_direction
             u, v = (values.get(b) for b in e.plan.bands)
@@ -158,6 +164,10 @@ def stats(raw):
     for sid, e in entries:
         df = e.source.reduce(body["geometry"], stat)
         df = df[df["band"].isin(e.plan.bands)]  # the band(s) the layer draws
+        if e.plan.db and stat in df:
+            # power is averaged, then converted: the mean of decibels is not the mean backscatter
+            from ..sources._viz import to_db
+            df = df.assign(**{stat: to_db(df[stat]) if stat in ("mean", "median", "min", "max") else df[stat]})
         for r in _rows(df):
             rows.append({"id": sid, "label": e.label, **r})
             scale = max(scale, r.get("scale_m") or 0.0)

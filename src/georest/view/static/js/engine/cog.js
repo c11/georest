@@ -87,7 +87,7 @@ export async function cogQuery(target, layer, point, qctx = {}, deps = {}) {
     return r.values || {};
   };
   const bands = wind ? ["Speed", "Direction"] : out.bands || [];
-  const units = wind && rows.length ? { Speed: rows[0].units, Direction: "degrees from" } : null;
+  const units = wind && rows.length ? { Speed: rows[0].units, Direction: "degrees from" } : (rows.length && rows[0].band_units) || null;
   // the classes belong to the band the layer draws, not to the file's first
   const qv = queryViz(viz, wind ? bands[0] : (out.drawn || [])[0] || bands[0]);
   if (rows.length === 1) {

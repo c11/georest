@@ -499,7 +499,9 @@ class mapper:
         (``viz={"layerType": "cog"}`` forces any URL). It is drawn by the
         local view server: ``min``, ``max``, ``palette``, ``gamma`` and
         ``bands`` as for Earth Engine images, and classes (with a legend)
-        from the file's class metadata or ``classLegendDict``. Query and
+        from the file's class metadata or ``classLegendDict``. ``db=True``
+        draws radar backscatter stored as linear power in decibels (``min``
+        and ``max`` in dB; Query and Chart area answer in dB). Query and
         Chart area read the file's real values. ``viz["gdal"]`` passes GDAL
         settings for this file (credentials, endpoints). Files that are not
         COGs: a local one is converted once into a cache; a remote one is
