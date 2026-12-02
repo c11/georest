@@ -46,3 +46,12 @@ def test_to_cog_output_validates_and_keeps_tags(tmp_path, plain_tif):
     with rasterio.open(out) as ds:
         assert ds.tags()["landcover_class_values"] == "[1, 2]"
         assert ds.descriptions == ("landcover",)
+
+
+def test_four_byte_bands_are_data_not_red_green_blue_and_alpha(tmp_path):
+    # red, green, blue and near infrared (NAIP's layout): the 4th band is a value, not transparency
+    a = np.stack([np.full((64, 64), v, "uint8") for v in (10, 20, 30, 40)])
+    p = write_cog(a, tmp_path / "rgbn.tif", TRANSFORM, "EPSG:5070", band_names=["red", "green", "blue", "nir"])
+    with rasterio.open(p) as ds:
+        assert rasterio.enums.ColorInterp.alpha not in ds.colorinterp
+        assert ds.read_masks(1).min() == 255  # every pixel has data

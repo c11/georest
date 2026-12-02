@@ -170,3 +170,46 @@ def test_open_asset_is_exposed_on_georest_cloud():
     import georest.cloud as gc
     assert gc.open_asset is cloud_open.open_asset and gc.to_collection is cloud_open.to_collection
     assert stac is not None
+
+
+def test_a_multiband_file_takes_its_band_names_from_stac(tmp_path):
+    img = write_cog(np.stack([np.full((64, 64), v, "uint8") for v in (10, 20, 30, 40)]), tmp_path / "naip.tif",
+                    TRANSFORM, "EPSG:5070")  # no band descriptions: b1..b4 in the file
+    eo = [{"name": n.title(), "common_name": n} for n in ("red", "green", "blue", "nir")]
+    it = scene("n", "naip", {"image": img})
+    t = web_for({}, [it])
+    t.table[ROOT + "/collections/naip"] = collection("naip", {"image": {"type": COG, "eo:bands": eo}})
+    with patched_stac(fetch_json=t):
+        src = cloud_open.open_asset(row("n", cid="naip"), "image")
+    assert src.describe().bands == ("red", "green", "blue", "nir")
+    lon, lat = lonlat_of(30, 30)
+    assert src.sample_points([lon], [lat]).loc[0, "nir"] == 40
+
+
+def test_stac_11_bands_and_a_count_mismatch(tmp_path):
+    img = write_cog(np.stack([np.full((64, 64), 1, "uint8")] * 2), tmp_path / "two.tif", TRANSFORM, "EPSG:5070")
+    t = web_for({}, [scene("a", "c11", {"data": img}), scene("b", "bad", {"data": img})])
+    t.table[ROOT + "/collections/c11"] = collection("c11", {"data": {"bands": [{"name": "HH"}, {"name": "HV"}]}})
+    t.table[ROOT + "/collections/bad"] = collection("bad", {"data": {"eo:bands": [{"common_name": "red"}]}})
+    with patched_stac(fetch_json=t):
+        assert cloud_open.open_asset(row("a", cid="c11"), "data").describe().bands == ("HH", "HV")
+        # one name for two bands: the file's own names stay
+        assert cloud_open.open_asset(row("b", cid="bad"), "data").describe().bands == ("b1", "b2")
+
+
+def test_to_collection_fetches_the_collection_once(files):
+    items = [scene(i, "lulc", {"data": files["full"]}, dt=f"2024-07-{d:02d}T18:00:00Z")
+             for i, d in (("x", 1), ("y", 2), ("z", 3), ("w", 3))]
+    rows = [row(i["id"], dt=i["properties"]["datetime"]) for i in items]
+    web = web_for(files, items)
+    seen = []
+
+    def counting(url, *a, **k):
+        seen.append(url.split("?")[0].rstrip("/"))
+        return web(url, *a, **k)
+
+    with patched_stac(fetch_json=counting):
+        col = cloud_open.to_collection(rows)
+    assert col.labels == ["2024-07-01", "2024-07-02", "2024-07-03"]
+    assert seen.count(ROOT + "/collections/lulc") == 1
+    assert sorted(u for u in seen if "/items/" in u) == sorted(f"{ROOT}/collections/lulc/items/{i}" for i in "xyzw")

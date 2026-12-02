@@ -60,11 +60,14 @@ def write_cog(array, path, transform, crs, band_names=None, nodata=None, classes
     if len(names) != count:
         raise ValueError(f"band_names has {len(names)} names for {count} bands.")
     profile = {"driver": "GTiff", "dtype": arr.dtype.name, "count": count, "height": arr.shape[1],
-               "width": arr.shape[2], "crs": crs, "transform": transform, "nodata": nodata}
+               "width": arr.shape[2], "crs": crs, "transform": transform, "nodata": nodata,
+               # bands are data: GDAL would otherwise take 3 or 4 byte bands as RGB(A), and a 4th as alpha
+               "photometric": "MINISBLACK"}
     resampling = "nearest" if np.issubdtype(arr.dtype, np.integer) or classes else "average"
     with MemoryFile() as mem:
         with mem.open(**profile) as ds:
             ds.write(arr)
+            ds.colorinterp = [rasterio.enums.ColorInterp.gray] + [rasterio.enums.ColorInterp.undefined] * (count - 1)
             for i, n in enumerate(names, start=1):
                 ds.set_band_description(i, n)
             ds.update_tags(**_class_tags(classes))

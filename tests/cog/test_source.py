@@ -240,3 +240,14 @@ def test_open_cog_and_point_values(lc2019, lc2020):
 def test_reduce_refuses_earth_engine_options(lc2019):
     with pytest.raises(TypeError, match="tile_scale"):
         lc2019.reduce(inner_box(), "mean", tile_scale=4)
+
+
+def test_a_tile_far_from_the_file_is_answered_without_opening_it(lc2019, monkeypatch):
+    src = lc2019
+    src.describe()  # the bounds are known once the file is checked
+
+    def no_reads():
+        raise AssertionError("opened the file for a tile it cannot reach")
+
+    monkeypatch.setattr(src, "_reader", no_reads)
+    assert src.tile_array(10, 0, 0) is None  # the far northwest of the world

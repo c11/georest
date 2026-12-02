@@ -226,6 +226,8 @@ class COGSource(Source):
         n = 2 ** int(z)
         if not (0 <= int(x) < n and 0 <= int(y) < n):
             return None
+        if not _reaches(self.describe().bounds_4326, _tile_lonlat(int(z), int(x), int(y))):
+            return None  # without opening the file: a mosaic asks every file for every tile
         try:
             with self._env(), self._reader() as r:
                 img = r.tile(int(x), int(y), int(z), tilesize=TILE_SIZE, indexes=self._indexes(bands))
@@ -324,6 +326,21 @@ class COGSource(Source):
                     row.update(dict.fromkeys(bands, np.nan))
                 rows.append(row)
         return pd.DataFrame(rows, columns=["point", *bands])
+
+
+def _tile_lonlat(z, x, y):
+    """(west, south, east, north) in degrees of a Web Mercator tile."""
+    n = 2.0 ** z
+
+    def lat(row):
+        return math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * row / n))))
+
+    return (x / n * 360.0 - 180.0, lat(y + 1), (x + 1) / n * 360.0 - 180.0, lat(y))
+
+
+def _reaches(a, b):
+    """Two (west, south, east, north) boxes touch or overlap."""
+    return a[0] <= b[2] and b[0] <= a[2] and a[1] <= b[3] and b[1] <= a[3]
 
 
 def _geometry_mask(geoms, shape, transform):

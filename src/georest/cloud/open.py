@@ -15,6 +15,7 @@ You may obtain a copy of the License at
 from __future__ import annotations
 
 import dataclasses
+import re
 import datetime as _dt
 import math
 from typing import Any
@@ -102,6 +103,19 @@ def _classes(collection, key, asset_raw, coll_doc):
     return out
 
 
+def _band_names(key, coll_doc, count):
+    """Band names for a multi-band file from its STAC metadata (eo:bands, or
+    STAC 1.1 bands): the common name ("red", "nir") where there is one, else
+    the name; None unless there is one distinct name per band."""
+    meta = (coll_doc.get("item_assets") or {}).get(key) or {}
+    listed = meta.get("eo:bands") or meta.get("bands") or []
+    names = tuple(str(b.get("common_name") or b.get("eo:common_name") or b.get("name") or "")
+                  for b in listed if isinstance(b, dict))
+    if len(names) != count or count < 2 or not all(names) or len(set(names)) != count:
+        return None
+    return names
+
+
 def _files_of(doc):
     """The assets table of a STAC Item or Collection dict."""
     import pandas as pd
@@ -157,6 +171,9 @@ def _open_one(catalog, collection, files, key, coll_doc):
         src = COGSource(href, gdal_env=stac.gdal_env_for(catalog, collection, href),
                         signer=stac.signer_for(catalog, collection, href))
     info = src.describe()
+    names = _band_names(key, coll_doc, len(info.bands))
+    if names and all(re.fullmatch(r"b\d+", b) for b in info.bands):
+        src._info = info = dataclasses.replace(info, bands=names)
     if not info.classes:
         classes = _classes(collection, key, None, coll_doc)
         if classes:
@@ -186,6 +203,11 @@ def open_asset(scene: Any, asset: Any = None):
                              bbox=(-105.2, 40.56, -105.06, 40.68), max_items=1)
         open_asset(scenes.iloc[0], ["red", "green", "blue"])
     """
+    return _open(scene, asset, {})
+
+
+def _open(scene, asset, docs):
+    """open_asset, with ``docs`` caching collection documents across calls."""
     if isinstance(scene, dict) and scene.get("type") in ("Feature", "Collection") and not scene.get("catalog"):
         # a STAC Item or Collection dict from anywhere: its own links, unsigned
         catalog, collection = None, scene.get("collection") or scene.get("id")
@@ -194,7 +216,10 @@ def open_asset(scene: Any, asset: Any = None):
     else:
         catalog, collection, item = _where(scene)
         files = stac.assets(catalog, collection, item)
-        coll_doc = _collection_doc(catalog, collection)
+        key = (catalog, collection)
+        if key not in docs:
+            docs[key] = _collection_doc(catalog, collection)
+        coll_doc = docs[key]
     if asset is None:
         for kind in ("cog", "raster"):
             hit = files[files["opens_as"] == kind]
@@ -215,6 +240,10 @@ def _when(text):
 
 
 _FORMATS = {"day": "%Y-%m-%d", "month": "%Y-%m", "year": "%Y"}
+
+
+#: Files to_collection opens at once.
+OPEN_WORKERS = 8
 
 
 def to_collection(scenes: Any, asset: Any = None, by: str = "day"):
@@ -241,10 +270,23 @@ def to_collection(scenes: Any, asset: Any = None, by: str = "day"):
         t = _when(_get(r, "datetime"))
         label = t.isoformat().replace("+00:00", "Z") if by == "time" else t.strftime(_FORMATS[by])
         groups.setdefault(label, []).append((t, r))
-    out = []
+    order = []
     for label in sorted(groups, key=lambda lb: min(t for t, _ in groups[lb])):
         members = sorted(groups[label], key=lambda tr: (_get(tr[1], "cloud_cover") is None,
                                                          _get(tr[1], "cloud_cover") or 0.0))
-        sources = [open_asset(r, asset) for _, r in members]
-        out.append((label, sources[0] if len(sources) == 1 else MosaicSource(sources)))
+        order.append((label, [r for _, r in members]))
+    # each file is a few web requests: open them side by side, the collection
+    # document fetched once (first, so the threads share it)
+    from concurrent.futures import ThreadPoolExecutor
+    docs: dict = {}
+    first = order[0][1][0]
+    if not (isinstance(first, dict) and first.get("type") in ("Feature", "Collection") and not first.get("catalog")):
+        catalog, collection, _item = _where(first)
+        docs[(catalog, collection)] = _collection_doc(catalog, collection)
+    with ThreadPoolExecutor(max_workers=OPEN_WORKERS) as pool:
+        opened = [(label, [pool.submit(_open, r, asset, docs) for r in rows]) for label, rows in order]
+        out = []
+        for label, futures in opened:
+            sources = [f.result() for f in futures]
+            out.append((label, sources[0] if len(sources) == 1 else MosaicSource(sources)))
     return Collection(out)
