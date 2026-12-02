@@ -273,3 +273,18 @@ def test_a_db_layer_carries_db_in_its_document(tmp_path):
     m.addLayer(vv, {"db": True, "min": -25, "max": 0}, "VV")
     (layer,) = validate(m.document())["layers"]
     assert layer["viz"]["db"] is True and layer["viz"]["min"] == -25
+
+
+def test_resample_reaches_the_layer_the_server_draws(tmp_path):
+    import numpy as np
+
+    from georest.cog import write_cog
+    t = write_cog(np.linspace(0, 30, 64 * 64, dtype="float32").reshape(64, 64), tmp_path / "t.tif", TRANSFORM,
+                  "EPSG:5070", band_names=["temperature"])
+    m = mapper()
+    m.addLayer(t, {"min": 0, "max": 30, "resample": "bicubic"}, "Temperature")
+    m.addTimeLapse({"a": t, "b": t}, {"min": 0, "max": 30, "resample": "bilinear"}, "Series")
+    layer, series = validate(m.document())["layers"]
+    assert _cogroutes.REGISTRY[layer["source"]["id"]].plan.resampling == "cubic"
+    assert {_cogroutes.REGISTRY[f["id"]].plan.resampling for f in series["source"]["frames"]} == {"bilinear"}
+    assert layer["viz"]["resample"] == "bicubic"

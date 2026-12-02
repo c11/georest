@@ -76,3 +76,30 @@ def test_stack_render_draws_three_assets_as_rgb(tmp_path):
                      for k, v in (("red", 200), ("green", 100), ("blue", 50))})
     img = s.render(inner_box(), "EPSG:4326", 8, 8, {"bands": ["red", "green", "blue"], "min": 0, "max": 200})
     assert tuple(img[:3, 4, 4]) == (255, 128, 64)
+
+
+def test_stacks_and_mosaics_pass_the_display_resampling_to_each_file():
+    import numpy as np
+
+    from georest.sources import MosaicSource, SourceInfo, StackSource
+    seen = []
+
+    class Rec:
+        def __init__(self, band):
+            self.band = band
+
+        def describe(self):
+            return SourceInfo(bands=(self.band,), dtype="float32", nodata=None, classes={},
+                              bounds_4326=(0, 0, 1, 1), crs="EPSG:4326", resolution=1.0)
+
+        def tile_array(self, z, x, y, bands=None, resampling="nearest"):
+            seen.append(("tile", resampling))
+            return np.ma.MaskedArray(np.ones((1, 2, 2)), mask=np.zeros((1, 2, 2), bool))
+
+        def read_part(self, bounds, crs, width, height, bands=None, resampling="nearest"):
+            seen.append(("part", resampling))
+            return np.ma.MaskedArray(np.ones((1, 2, 2)), mask=np.zeros((1, 2, 2), bool))
+
+    StackSource({"a": Rec("a"), "b": Rec("b")}).tile_array(1, 0, 0, ["a", "b"], resampling="cubic")
+    MosaicSource([Rec("a")]).read_part((0, 0, 1, 1), "EPSG:4326", 2, 2, ["a"], resampling="bilinear")
+    assert seen == [("tile", "cubic"), ("tile", "cubic"), ("part", "bilinear")]

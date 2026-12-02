@@ -291,6 +291,13 @@ and serves `/cog/<id>/<z>/<x>/<y>.png`, `/cog/point`, `/cog/stats` and `/cog/tra
 any origin; Query and Chart area read the files' values from there. Anyone who can reach the
 server's port and holds a map's ids can read those layers; it binds 127.0.0.1.
 
+The viz key `resample` sets how a layer is drawn between cells, with Earth Engine's names:
+`"nearest"` (the default, the cells as they are), `"bilinear"`, or `"bicubic"` (`"cubic"` too).
+Use it for smooth fields such as temperature or elevation; bicubic can overshoot (negative rain,
+humidity over 100%) where bilinear cannot. Class layers refuse anything but nearest. It is for
+display only: tiles, rendered pictures and exported pages; Query and Chart area read the cells'
+own values.
+
 ## georest.cloud
 
 The cloud-native provider. Its one public module so far, `stac`, searches **STAC** (SpatioTemporal

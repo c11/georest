@@ -442,6 +442,14 @@ def bounds_of(obj, layers=None):
     return box
 
 
+
+class _PrintedURL(str):
+    """The map's URL, already printed by view(): still the URL string, but a
+    notebook does not show it again when view() is a cell's last line."""
+
+    def _ipython_display_(self):
+        pass
+
 class mapper:
     """A map: layers, view and settings, shown with view() or written with
     export_html(). Method names and arguments are geeViz's."""
@@ -501,7 +509,11 @@ class mapper:
         ``bands`` as for Earth Engine images, and classes (with a legend)
         from the file's class metadata or ``classLegendDict``. ``db=True``
         draws radar backscatter stored as linear power in decibels (``min``
-        and ``max`` in dB; Query and Chart area answer in dB). Query and
+        and ``max`` in dB; Query and Chart area answer in dB). ``resample``
+        (``"nearest"``, the default, ``"bilinear"``, or ``"bicubic"`` /
+        ``"cubic"``) is how the map draws between cells, as Earth Engine's
+        ``image.resample``; class layers stay nearest, and Query and Chart
+        area always read the cells' own values. Query and
         Chart area read the file's real values. ``viz["gdal"]`` passes GDAL
         settings for this file (credentials, endpoints). Files that are not
         COGs: a local one is converted once into a cache; a remote one is
@@ -883,6 +895,7 @@ class mapper:
                   "(GEOREST_VIEW_ASSETS=cdn uses the released ones)", flush=True)
         print("geoView is serving {} at {}/geoview/".format(STATIC_DIR, srv.base), flush=True)
         print("geoView URL: {}".format(url), flush=True)
+        url = _PrintedURL(url)
         if want_frame and not inline:
             _display_frame(url, iframe_height)
         if want_browser:

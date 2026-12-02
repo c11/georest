@@ -177,3 +177,29 @@ def test_db_is_refused_for_classes_and_wind():
 def test_db_legend_keeps_the_decibel_range():
     plan = plan_for({"bands": ["vv"], "db": True, "min": -25, "max": 0}, SAR)
     assert legend_viz(plan, SAR) == {"palette": ["000000", "ffffff"], "min": -25, "max": 0, "db": True}
+
+
+# ---- resample (display only) ----
+
+@pytest.mark.parametrize("given,used", [(None, "nearest"), ("nearest", "nearest"), ("bilinear", "bilinear"),
+                                        ("bicubic", "cubic"), ("cubic", "cubic"), ("Bilinear", "bilinear")])
+def test_resample_names_earth_engines_methods(given, used):
+    viz = {"min": 0, "max": 1} if given is None else {"min": 0, "max": 1, "resample": given}
+    assert plan_for(viz, INFO1).resampling == used
+
+
+def test_an_unknown_resample_names_the_choices():
+    with pytest.raises(ValueError, match="nearest.*bilinear.*bicubic"):
+        plan_for({"min": 0, "max": 1, "resample": "lanczos"}, INFO1)
+
+
+def test_classes_refuse_smoothing_but_take_nearest():
+    with pytest.raises(ValueError, match="class"):
+        plan_for({"resample": "bilinear"}, LC)
+    assert plan_for({"resample": "nearest"}, LC).resampling == "nearest"
+
+
+def test_rgb_and_wind_can_be_smoothed():
+    assert plan_for({"bands": ["red", "green", "blue"], "min": 0, "max": 255, "resample": "bicubic"},
+                    RGB).resampling == "cubic"
+    assert plan_for({"windParticles": True, "resample": "bilinear"}, UV).resampling == "bilinear"

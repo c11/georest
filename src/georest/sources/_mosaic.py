@@ -80,31 +80,31 @@ class MosaicSource(Source):
         box = (min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes))
         return dataclasses.replace(infos[0], bounds_4326=box)
 
-    def tile_array(self, z, x, y, bands=None):
+    def tile_array(self, z, x, y, bands=None, resampling="nearest"):
         acc = None
         for s in self.sources:
-            acc = _fill(acc, s.tile_array(z, x, y, bands))
+            acc = _fill(acc, s.tile_array(z, x, y, bands, resampling=resampling))
             if _done(acc):
                 break
         return acc
 
-    def read_part(self, bounds, crs, width, height, bands=None):
+    def read_part(self, bounds, crs, width, height, bands=None, resampling="nearest"):
         acc = None
         for s in self.sources:
-            acc = _fill(acc, s.read_part(bounds, crs, width, height, bands))
+            acc = _fill(acc, s.read_part(bounds, crs, width, height, bands, resampling=resampling))
             if _done(acc):
                 break
         return acc
 
     def tile(self, z, x, y, plan):
         from ..cog._source import tile_png
-        return tile_png(self.tile_array(z, x, y, plan.bands), plan)
+        return tile_png(self.tile_array(z, x, y, plan.bands, resampling=plan.resampling), plan)
 
     def render(self, bounds, crs, width, height, viz, *, geometry=None, clip=False, outline=None, scale=None,
                transform=None):
         from ..cog._source import finish_render
         plan = plan_for(viz, self.describe())
-        data = self.read_part(bounds, crs, width, height, plan.bands)
+        data = self.read_part(bounds, crs, width, height, plan.bands, resampling=plan.resampling)
         rgba = colorize(data, plan) if data is not None else np.zeros((4, int(height), int(width)), np.uint8)
         return finish_render(rgba, bounds, crs, width, height, geometry, clip, outline)
 

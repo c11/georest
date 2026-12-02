@@ -220,9 +220,10 @@ class COGSource(Source):
         return [have.index(b) + 1 for b in bands]
 
     # ---- raw values (what StackSource and MosaicSource combine) ----
-    def tile_array(self, z, x, y, bands=None):
+    def tile_array(self, z, x, y, bands=None, resampling="nearest"):
         """The values of a 256 px Web Mercator tile, (bands, 256, 256), masked
-        where there is no data; None outside the file."""
+        where there is no data; None outside the file. ``resampling`` (GDAL's
+        nearest, bilinear or cubic) is how values between cells are drawn."""
         n = 2 ** int(z)
         if not (0 <= int(x) < n and 0 <= int(y) < n):
             return None
@@ -230,18 +231,20 @@ class COGSource(Source):
             return None  # without opening the file: a mosaic asks every file for every tile
         try:
             with self._env(), self._reader() as r:
-                img = r.tile(int(x), int(y), int(z), tilesize=TILE_SIZE, indexes=self._indexes(bands))
+                img = r.tile(int(x), int(y), int(z), tilesize=TILE_SIZE, indexes=self._indexes(bands),
+                             resampling_method=resampling, reproject_method=resampling)
         except TileOutsideBounds:
             return None
         return _finite(img.array)
 
-    def read_part(self, bounds, crs, width, height, bands=None):
+    def read_part(self, bounds, crs, width, height, bands=None, resampling="nearest"):
         """The values over ``bounds`` (in ``crs``) at ``width`` x ``height``,
         masked where there is no data; None when the file does not reach it."""
         try:
             with self._env(), self._reader() as r:
                 img = r.part(tuple(bounds), dst_crs=CRS.from_user_input(crs), bounds_crs=CRS.from_user_input(crs),
-                             width=int(width), height=int(height), indexes=self._indexes(bands))
+                             width=int(width), height=int(height), indexes=self._indexes(bands),
+                             resampling_method=resampling, reproject_method=resampling)
         except TileOutsideBounds:
             return None
         return _finite(img.array)
@@ -249,12 +252,12 @@ class COGSource(Source):
     # ---- pictures ----
     def tile(self, z, x, y, plan) -> bytes:
         """A 256 px Web Mercator tile as PNG; outside the file, transparent."""
-        return tile_png(self.tile_array(z, x, y, plan.bands), plan)
+        return tile_png(self.tile_array(z, x, y, plan.bands, resampling=plan.resampling), plan)
 
     def render(self, bounds, crs, width, height, viz, *, geometry=None, clip=False, outline=None, scale=None,
                transform=None) -> np.ndarray:
         plan = plan_for(viz, self.describe())
-        data = self.read_part(bounds, crs, width, height, plan.bands)
+        data = self.read_part(bounds, crs, width, height, plan.bands, resampling=plan.resampling)
         rgba = colorize(data, plan) if data is not None else np.zeros((4, int(height), int(width)), np.uint8)
         return finish_render(rgba, bounds, crs, width, height, geometry, clip, outline)
 

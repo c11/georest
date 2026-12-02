@@ -73,7 +73,7 @@ class _Fake:
         return SourceInfo(bands=("red", "nir"), dtype="float32", nodata=None, classes={},
                           bounds_4326=(0, 0, 1, 1), crs="EPSG:4326", resolution=1.0)
 
-    def tile_array(self, z, x, y, bands=None):
+    def tile_array(self, z, x, y, bands=None, resampling="nearest"):
         return self.values
 
     def read(self, geometry, **kw):

@@ -102,6 +102,7 @@ class RenderPlan:
     class_colors: dict = dataclasses.field(default_factory=dict)
     class_names: dict = dataclasses.field(default_factory=dict)
     db: bool = False  # values are linear power, drawn and reported in decibels
+    resampling: str = "nearest"  # how pixels are drawn between cells (display only)
 
 
 def parse_color(c) -> tuple:
@@ -143,10 +144,30 @@ def to_db(x):
         return np.where(x > 0, 10.0 * np.log10(np.where(x > 0, x, 1.0)), np.nan)
 
 
+#: ``resample`` values, as Earth Engine's ``image.resample``, to GDAL's names.
+RESAMPLING = {"nearest": "nearest", "bilinear": "bilinear", "bicubic": "cubic", "cubic": "cubic"}
+
+
+def _resampling(viz, mode):
+    """GDAL's resampling for the viz's ``resample`` (display only: Query and
+    Chart area always read the cells' own values)."""
+    given = viz.get("resample")
+    if given is None:
+        return "nearest"
+    name = RESAMPLING.get(str(given).strip().lower())
+    if name is None:
+        raise ValueError(f"resample is nearest, bilinear or bicubic (or cubic); got {given!r}.")
+    if name != "nearest" and mode == "classes":
+        raise ValueError(f"resample={given!r} would blend class values into values that are no class; a class "
+                         "layer is drawn with nearest.")
+    return name
+
+
 def plan_for(viz, info) -> RenderPlan:
     """The RenderPlan for a viz dict and the source it styles."""
     viz = dict(viz or {})
     plan = _plan_for(viz, info)
+    plan.resampling = _resampling(viz, plan.mode)
     if viz.get("db"):
         if plan.mode not in ("palette", "rgb"):
             raise ValueError("db draws continuous values (radar backscatter as linear power) in decibels; "

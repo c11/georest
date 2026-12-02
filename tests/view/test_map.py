@@ -398,3 +398,25 @@ def test_an_installed_package_uses_the_cdn(monkeypatch, tmp_path):
     monkeypatch.delenv("GEOREST_VIEW_ASSETS", raising=False)
     monkeypatch.setattr(_map, "_PACKAGE_DIR", tmp_path / "site-packages" / "georest")
     assert _map.view_assets() == "cdn"
+
+
+def test_in_a_notebook_the_returned_url_is_not_shown_a_second_time(monkeypatch, capsys):
+    """view() prints the URL and shows the map; as a cell's last line its
+    return value would print the URL again. It is still the URL string."""
+    from georest.view import _map
+    monkeypatch.setattr(_map, "_in_notebook", lambda: True)
+    monkeypatch.setattr(_map, "_display_frame", lambda url, h: None)
+    m = mapper()
+    m.addEsriMapService("https://example.com/arcgis/rest/services/a/MapServer", token="T")
+    url = m.view()
+    printed = capsys.readouterr().out
+    assert isinstance(url, str) and url.startswith("http://127.0.0.1:") and url in printed
+    IPython = pytest.importorskip("IPython")
+    from IPython.core.displayhook import DisplayHook
+    from IPython.core.interactiveshell import InteractiveShell
+    shell = InteractiveShell.instance()
+    hook = DisplayHook(shell=shell)
+    shown = []
+    monkeypatch.setattr(hook, "write_format_data", lambda data, md=None: shown.append(data))
+    hook(url)  # what Jupyter does with a cell's last value
+    assert shown == []

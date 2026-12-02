@@ -251,3 +251,41 @@ def test_a_tile_far_from_the_file_is_answered_without_opening_it(lc2019, monkeyp
 
     monkeypatch.setattr(src, "_reader", no_reads)
     assert src.tile_array(10, 0, 0) is None  # the far northwest of the world
+
+
+# ---- resampling for display ----
+
+def _center_tile(src, z=18):
+    lon, lat = lonlat_of(40, 40)
+    x, y = tile_of(lon, lat, z)
+    return x, y, z
+
+
+def test_bilinear_tiles_are_smooth_where_nearest_tiles_are_blocks(ndvi):
+    x, y, z = _center_tile(ndvi)
+    nearest = ndvi.tile_array(z, x, y, ["ndvi"])
+    smooth = ndvi.tile_array(z, x, y, ["ndvi"], resampling="bilinear")
+    assert len(np.unique(nearest.compressed())) < 40       # about 5 by 5 cells of 30 m
+    assert len(np.unique(smooth.compressed())) > 1000       # interpolated between them
+    # bilinear stays within its neighbor cells' values (one row of this gradient apart, at the
+    # tile's edge); it fills between cells and never overshoots
+    row = 1.1 / (64 * 64 - 1) * 64
+    assert smooth.min() >= nearest.min() - row and smooth.max() <= nearest.max() + row
+
+
+def test_the_viz_resample_reaches_tiles_and_renders(ndvi):
+    from georest.sources._viz import plan_for
+    x, y, z = _center_tile(ndvi)
+    viz = {"min": -0.2, "max": 0.9, "palette": ["000000", "ffffff"]}
+    assert ndvi.tile(z, x, y, plan_for(viz, ndvi.describe())) != \
+        ndvi.tile(z, x, y, plan_for({**viz, "resample": "bilinear"}, ndvi.describe()))
+    box = inner_box()
+    near = ndvi.render(box, "EPSG:4326", 400, 400, viz)
+    smooth = ndvi.render(box, "EPSG:4326", 400, 400, {**viz, "resample": "bicubic"})
+    assert not np.array_equal(near, smooth)
+
+
+def test_query_reads_the_cell_not_the_smoothed_display(ndvi):
+    lon, lat = lonlat_of(40, 40)
+    expected = float(np.linspace(-0.2, 0.9, 64 * 64, dtype="float32").reshape(64, 64)[40, 40])
+    assert ndvi.sample_points([lon], [lat]).loc[0, "ndvi"] == pytest.approx(expected)
