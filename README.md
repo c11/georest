@@ -132,6 +132,28 @@ A local file that is not a COG is converted once into a cache; a remote one is s
 to 50 MB and refused above that, naming `georest.cog.to_cog` as the fix. `examples/cloud_native_examples.ipynb`
 shows all of it.
 
+### Weather: HRRR and WindNinja
+
+With `pip install "georest[hrrr]"`, NOAA's 3 km HRRR model becomes one COG per hour for any area of the lower 48:
+only the fields and area asked for are downloaded, winds are rotated to true north, and files are cached by name.
+WindNinja (a separate program) bends HRRR's wind over the terrain at 100 m.
+
+```python
+from georest.hrrr import getHRRR
+from georest.windninja import getWindNinja
+from georest.view import Map
+
+marshall = [-105.40, 39.88, -105.08, 40.06]
+hrrr = getHRRR(marshall, "2021-12-30T15:00", "2021-12-30T23:00", "wind")   # {valid time: COG}, plus .table
+ninja = getWindNinja(marshall, "2021-12-30T15:00", "2021-12-30T23:00")    # needs WindNinja installed
+Map.addWindTimeLapse(hrrr, {"units": "mph"}, "HRRR 3 km")
+Map.addWindTimeLapse(ninja, {"units": "mph"}, "WindNinja 100 m")
+Map.view()
+```
+
+`examples/hrrr_examples.ipynb` has a county afternoon with fire weather, Hurricane Helene's rain and gusts, and the
+Marshall Fire. geeViz's `getHRRR` and `getWindNinja` write the same files to a bucket and read them in Earth Engine.
+
 ## Layout
 
 | Import path | What it covers |
@@ -146,6 +168,8 @@ shows all of it.
 | `georest.sources` | One interface for every kind of geo data (describe, render, read, values at points, statistics, class transitions), which the map and the analysis helpers are written against |
 | `georest.cog` | Cloud Optimized GeoTIFFs from anywhere as sources: checks, `write_cog`, `to_cog`, `point_values`, `zonal_stats`, and seeded example COGs (the `cog` extra) |
 | `georest.cloud.stac` | STAC (SpatioTemporal Asset Catalog) APIs, the standard cloud imagery catalogs use: the catalogs georest knows, their collections, scenes over a place and dates, a scene's file links and footprints, static and Portolan catalogs, several catalogs at once. `georest.cloud.open_asset` opens what it finds (with the `cog` extra) |
+| `georest.hrrr` | NOAA's HRRR (3 km, hourly) as one COG per hour for a region and time window: byte-range downloads of the fields asked for, winds rotated to true north, files cached locally or in `gs://` (with the `hrrr` extra) |
+| `georest.windninja` | HRRR's wind downscaled over the terrain at 100 m by WindNinja, with elevation from USGS 3DEP (WindNinja installed separately) |
 | `georest.noaa` | NWS alerts, forecasts and observations (one unit system per call), NWPS river gauges with flood stages, CO-OPS tides, NHC active storms |
 
 `esri` is the Esri/ArcGIS provider, `usgs` the USGS provider, `usfs` the

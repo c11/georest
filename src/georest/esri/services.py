@@ -963,7 +963,8 @@ def exportImage(
         interpolation (str, optional): Resampling method, e.g.
             ``"RSP_BilinearInterpolation"``, ``"RSP_NearestNeighbor"``,
             ``"RSP_CubicConvolution"``. Defaults to
-            ``"RSP_BilinearInterpolation"``.
+            ``"RSP_BilinearInterpolation"``; ``None`` leaves it to the
+            server.
         out_path (str, optional): If given, write the image bytes to this
             path and return the path instead of the raw bytes.
         token (str, optional): ArcGIS token for secured services.
@@ -998,9 +999,10 @@ def exportImage(
         "size": f"{size[0]},{size[1]}",
         "imageSR": str(out_sr if out_sr is not None else bbox_sr),
         "format": image_format,
-        "interpolation": interpolation,
         "f": "image",
     }
+    if interpolation is not None:  # None: the server's own default
+        params["interpolation"] = interpolation
     if mosaic_rule is not None:
         params["mosaicRule"] = json.dumps(mosaic_rule)
     if rendering_rule is not None:

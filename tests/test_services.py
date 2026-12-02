@@ -489,6 +489,14 @@ class ExportImageTests(unittest.TestCase):
         self.assertEqual(p["format"], "tiff")
         self.assertEqual(p["interpolation"], "RSP_BilinearInterpolation")
 
+    def test_interpolation_none_leaves_the_parameter_out(self):
+        # 3DEP's ImageServer answers 502 to some requests that name it; the
+        # server's own default applies instead
+        fake = _FakeBytes(self.TIFF)
+        with patched_services(fetch_bytes=fake):
+            S.exportImage(IMG, bbox="-1,-2,3,4", size=(64, 32), interpolation=None)
+        self.assertNotIn("interpolation", fake.calls[0][1])
+
     def test_image_sr_defaults_to_the_bbox_sr(self):
         fake = _FakeBytes(self.TIFF)
         with patched_services(fetch_bytes=fake):

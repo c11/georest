@@ -348,6 +348,29 @@ fetches and simplifies itself so no shape passes through the model (not both; a 
 none, or 20 or more, features is refused). It returns `count`, `rows`, `truncated`, `matched`
 and `catalog`, clamps `max_items` to 500, and fails as `{"error": ..., "hint": ...}`.
 
+## georest.hrrr and georest.windninja
+
+Weather as COGs, with the `hrrr` extra (`pip install "georest[hrrr]"`).
+
+`georest.hrrr.getHRRR(region, start, end, variables=None, out=None, hourStep=1, now=None,
+max_hours=72, workers=8, verbose=True)` writes one COG per hour of NOAA's HRRR for a region
+(`[west, south, east, north]` or a GeoJSON polygon) and a window `[start, end)`. Past hours are
+each hour's own analysis; hours ahead come from one forecast run (out to 48 hours). Only the
+fields asked for are downloaded, by byte range; winds are rotated from HRRR's grid to true north;
+each hour is resampled onto HRRR's Lambert grid on WGS84 at 3 km. Files go to `out`, a folder or
+`gs://bucket/prefix` (default `$GEOREST_CACHE/hrrr`), named by run, forecast hour, fields and
+region, so asking again reads them. It returns `HRRRFiles`: `{valid time: file}` (what
+`Map.addTimeLapse`, `Map.addWindTimeLapse`, `point_values` and `zonal_stats` take), with `table`
+(each hour's `valid_time`, `run_time`, `lead_hours`, `source`, `file`), `units` and `bands`.
+
+`georest.windninja.getWindNinja(region, start, end, resolution=100, vegetation="grass", height=10,
+out=None, ...)` runs WindNinja (installed separately; `WINDNINJA_CLI` names it) once per hour from
+HRRR's wind over 3DEP elevation, and returns the `u`/`v` COGs the same way, with the settings in
+`table`. Domains are limited to `MAX_CELLS` mesh cells.
+
+geeViz's `getHRRR` and `getWindNinja` call these with `out=gs://...` and return Earth Engine
+collections reading the files.
+
 ## Using georest from an MCP server
 
 georest ships its own MCP server, `georest.mcp` (`pip install "georest[mcp]"`, then run
