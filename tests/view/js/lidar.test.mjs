@@ -383,3 +383,18 @@ test("a lidar layer shown as a surface is its surface model in 3D, draped with i
   const out2 = layers3d(fakeDeck, { ...st, baseUrl: "B/{z}/{x}/{y}" }, [], plain, 1650);
   assert.equal(out2.find((l) => l.props.id.startsWith("surface-")).props.texture, "B/{z}/{x}/{y}");
 });
+
+test("every terrain layer starts knowing the ground's height, so the tiles under the camera load first", () => {
+  // deck.gl otherwise picks tiles where the view meets sea level, far from
+  // ground 1,650 m up: the foreground stays black while they load
+  const drapes = [{ id: "a", urlFor: (c, z) => `t/${z}/${c.x}/${c.y}`, opacity: 1 }];
+  const st = { exaggeration: 2, relief: true, base: "imagery", labelsUrl: "L/{z}/{x}/{y}" };
+  const out = layers3d(fakeDeck, st, drapes, new Map(), 1650);
+  const terrains = out.filter((l) => l.props.elevationData);
+  assert.equal(terrains.length, 3); // the basemap, the drape, the labels
+  for (const l of terrains) {
+    const [lo, hi] = l.props.zRange;
+    // the ground, as drawn: exaggerated about itself, so still at 1650
+    assert.ok(lo < 1650 && hi > 1650 && hi - lo < 5000, l.props.id);
+  }
+});

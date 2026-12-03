@@ -465,7 +465,9 @@ function drapeOnTerrain(deck, d, state, ground, parameters) {
   const texture = templateOf(d.urlFor);
   if (!texture) return null;
   const dec = terrainDecoder(state.exaggeration, ground);
-  return new deck.TerrainLayer({
+  const Terrain = seededTerrain(deck);
+  return new Terrain({
+    zRange: groundRange(dec, ground, state.exaggeration),
     id: "drape-" + d.id + "-" + state.exaggeration + (parameters ? "-over" : ""),
     minZoom: 0,
     maxZoom: TERRARIUM_MAX_ZOOM,
@@ -486,7 +488,9 @@ function labelsLayer(deck, state, ground) {
   const top = { depthCompare: "always", depthWriteEnabled: false };
   if (!state.relief) return tileLayer(deck, "labels-" + url, fill(url), 1, GOOGLE_MAX_ZOOM, top);
   const dec = terrainDecoder(state.exaggeration, ground);
-  return new deck.TerrainLayer({
+  const Terrain = seededTerrain(deck);
+  return new Terrain({
+    zRange: groundRange(dec, ground, state.exaggeration),
     id: "labels-" + url + "-" + state.exaggeration,
     minZoom: 0,
     maxZoom: TERRARIUM_MAX_ZOOM,
@@ -521,8 +525,10 @@ function tileLayer(deck, id, urlFor, opacity, maxZoom, parameters) {
 export function layers3d(deck, state, drapes, active, ground) {
   const baseUrl = state.baseUrl || BASEMAPS_3D[state.base].url;
   const baseMax = state.baseMaxZoom || USGS_IMAGERY_MAX_ZOOM;
+  const Terrain = seededTerrain(deck);
   const floor = state.relief
-    ? new deck.TerrainLayer({
+    ? new Terrain({
+        zRange: groundRange(terrainDecoder(state.exaggeration, ground), ground, state.exaggeration),
         id: "terrain-" + baseUrl + "-" + state.exaggeration, // a new basemap or session: new tiles
         minZoom: 0,
         maxZoom: TERRARIUM_MAX_ZOOM,
@@ -587,6 +593,14 @@ function seededTerrain(deck) {
     SEEDED.set(deck, SeededTerrainLayer);
   }
   return SEEDED.get(deck);
+}
+
+// The heights a terrain layer is drawn over, before it knows (see
+// seededTerrain): some hundreds of meters below the ground in view to a
+// mountain above it, through the layer's decoder.
+function groundRange(dec, ground, exaggeration) {
+  const drawn = (m) => (m + 32768) * exaggeration + dec.offset;
+  return [drawn(ground - 500), drawn(ground + 1500)];
 }
 
 // The lidar's surface model (draping, the other way): the view server's
