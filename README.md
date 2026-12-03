@@ -172,7 +172,7 @@ of when to use which, GFS beside HRRR, and a regression and a random forest that
 | `georest.weather.hrrr` | NOAA's HRRR (3 km, hourly) as one COG per hour for a region and time window: byte-range downloads of the fields asked for, winds rotated to true north, files cached locally or in `gs://` (with the `hrrr` extra) |
 | `georest.weather.windninja` | HRRR's wind downscaled over the terrain at 100 m by WindNinja, with elevation from USGS 3DEP (WindNinja installed separately) |
 | `georest.weather.downscale` | HRRR's wind, temperature, dewpoint and rain sharpened with 3DEP terrain (MicroMet, seconds an hour), or wind by WindNinja |
-| `georest.lidar` | USGS 3DEP lidar (COPC) read by area and level of detail into rasters: surface, ground, canopy height, intensity, density, ground fraction |
+| `georest.lidar` | USGS 3DEP lidar (COPC) read by area and level of detail into rasters: surface, ground, height above ground (trees and buildings), intensity, density, ground fraction |
 | `georest.weather.gfs` | NOAA's GFS (0.25 degree, global) as one COG per hour, by byte range like HRRR |
 | `georest.weather.learn` | A model of HRRR from GFS (regression or random forest) trained on pairs of the two, scored on held-out dates, that makes HRRR-like files from GFS |
 | `georest.noaa` | NWS alerts, forecasts and observations (one unit system per call), NWPS river gauges with flood stages, CO-OPS tides, NHC active storms |

@@ -42,8 +42,8 @@ def test_the_products_on_known_points():
     tree = (slice(5, 10), slice(5, 10))
     assert np.allclose(g["surface"][tree], 110)
     assert np.allclose(g["ground"], 100, atol=0.05)
-    assert np.allclose(g["canopy_height"][tree], 10, atol=0.05)
-    assert np.allclose(g["canopy_height"][0:3, 0:3], 0, atol=0.05)
+    assert np.allclose(g["height_above_ground"][tree], 10, atol=0.05)
+    assert np.allclose(g["height_above_ground"][0:3, 0:3], 0, atol=0.05)
     assert np.allclose(g["density"][0:3, 0:3], 4)  # 4 points in each open 1 m cell
     assert np.allclose(g["density"][tree], 8)
     assert np.allclose(g["intensity"][tree], 40) and np.allclose(g["intensity"][0:3, 0:3], 20)  # first returns
@@ -119,13 +119,13 @@ def test_rasters_are_one_cog_per_collection(stand_ins, tmp_path):
     import rasterio
     files = lidar.rasters(REGION, resolution=1.0, out=str(tmp_path), verbose=False)
     assert list(files) == ["CO_A_2013", "CO_B_2020"]
-    assert files.bands == list(lidar.PRODUCTS) and files.units["canopy_height"] == "m"
-    chm = {}
+    assert files.bands == list(lidar.PRODUCTS) and files.units["height_above_ground"] == "m"
+    hag = {}
     for label, path in files.items():
         with rasterio.open(path) as d:
             assert d.descriptions == tuple(lidar.PRODUCTS) and d.res == (1.0, 1.0)
-            chm[label] = d.read(lidar.PRODUCTS.index("canopy_height") + 1)
-    assert np.nanmax(chm["CO_B_2020"]) == pytest.approx(np.nanmax(chm["CO_A_2013"]) + 5, abs=0.1)
+            hag[label] = d.read(lidar.PRODUCTS.index("height_above_ground") + 1)
+    assert np.nanmax(hag["CO_B_2020"]) == pytest.approx(np.nanmax(hag["CO_A_2013"]) + 5, abs=0.1)
     # points read at a level of detail fit for the cell size
     assert {spacing for _, spacing in stand_ins} == {0.5}  # the rasters read at half a cell, not coarser
     assert set(files.table.columns) >= {"label", "file", "tiles", "points"}
@@ -174,15 +174,15 @@ def test_the_cache_has_no_doubled_folder(stand_ins, tmp_path):
 
 
 @pytest.mark.skipif(not os.environ.get("LIDAR_LIVE"), reason="set LIDAR_LIVE=1 to read 3DEP lidar")
-def test_live_canopy_over_boulder(tmp_path):
+def test_live_heights_over_boulder(tmp_path):
     import rasterio
     files = lidar.rasters([-105.295, 40.000, -105.290, 40.004], resolution=2.0, out=str(tmp_path), verbose=False)
     assert not any("Alameda" in k for k in files)  # Bay Area data that 3DEP's catalog places here
     with rasterio.open(next(iter(files.values()))) as d:
-        chm = d.read(lidar.PRODUCTS.index("canopy_height") + 1)
+        hag = d.read(lidar.PRODUCTS.index("height_above_ground") + 1)
         ground = d.read(lidar.PRODUCTS.index("ground") + 1)
     assert 1500 < np.nanmedian(ground) < 2500  # the Boulder foothills, in meters
-    assert np.nanmax(chm) > 5  # trees
+    assert np.nanmax(hag) > 5  # trees
 
 
 def test_lidar_rasters_go_on_the_map_like_any_cog(stand_ins, tmp_path):
@@ -190,8 +190,8 @@ def test_lidar_rasters_go_on_the_map_like_any_cog(stand_ins, tmp_path):
     from georest.view._map import mapper
     files = lidar.rasters(REGION, resolution=1.0, out=str(tmp_path), verbose=False)
     m = mapper()
-    m.addLayer(files["CO_B_2020"], {"bands": "canopy_height", "min": 0, "max": 20}, "Canopy height")
-    m.addTimeLapse(files, {"bands": "canopy_height", "min": 0, "max": 20}, "Canopy height by collection")
+    m.addLayer(files["CO_B_2020"], {"bands": "height_above_ground", "min": 0, "max": 20}, "Height above ground")
+    m.addTimeLapse(files, {"bands": "height_above_ground", "min": 0, "max": 20}, "Height above ground by collection")
     single, lapse = validate(m.document())["layers"]
     assert single["type"] == "cog" and lapse["type"] == "cog.timelapse"
     assert [f["label"] for f in lapse["source"]["frames"]] == ["CO_A_2013", "CO_B_2020"]

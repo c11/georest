@@ -6,16 +6,17 @@ out so a reader can fetch one area at one level of detail over HTTP. This
 module turns them into rasters, so lidar goes on a georest map and into the
 same analysis as any COG:
 
-==================  ==========================================================
-band                what it is
-==================  ==========================================================
-``surface``         the highest return in each cell (trees, roofs, ground)
-``ground``          the mean of ground returns (class 2); small gaps filled
-``canopy_height``   surface minus ground: vegetation and building height
-``intensity``       the mean return strength of first returns
-``density``         returns per square meter
-``ground_fraction`` the share of returns that are ground (openness)
-==================  ==========================================================
+=========================  ===================================================
+band                       what it is
+=========================  ===================================================
+``surface``                the highest return in each cell (trees, roofs, ground)
+``ground``                 the mean of ground returns (class 2); small gaps filled
+``height_above_ground``    surface minus ground: trees and buildings alike
+                           (most 3DEP collections classify neither)
+``intensity``              the mean return strength of first returns
+``density``                returns per square meter
+``ground_fraction``        the share of returns that are ground (openness)
+=========================  ===================================================
 
 ::
 
@@ -23,7 +24,7 @@ band                what it is
     from georest.view import Map
 
     files = lidar.rasters([-105.295, 40.000, -105.285, 40.008], resolution=1)
-    Map.addLayer(files, {"bands": "canopy_height", "min": 0, "max": 25})
+    Map.addLayer(files, {"bands": "height_above_ground", "min": 0, "max": 25})
 
 Only the area asked for is read, at a level of detail fit for the cell size
 (points about half a cell apart), so a coarse raster over a large area reads
@@ -53,8 +54,8 @@ import threading
 import time
 
 #: The bands :func:`rasters` writes, in order.
-PRODUCTS = ("surface", "ground", "canopy_height", "intensity", "density", "ground_fraction")
-UNITS = {"surface": "m", "ground": "m", "canopy_height": "m", "intensity": "", "density": "1/m2",
+PRODUCTS = ("surface", "ground", "height_above_ground", "intensity", "density", "ground_fraction")
+UNITS = {"surface": "m", "ground": "m", "height_above_ground": "m", "intensity": "", "density": "1/m2",
          "ground_fraction": "fraction"}
 #: Noise in the LAS 1.4 classes: low (7) and high (18) noise.
 NOISE_CLASSES = (7, 18)
@@ -62,7 +63,7 @@ GROUND_CLASSES = (2,)
 #: Where :func:`find` looks.
 CATALOG, COLLECTION = "planetary-computer", "3dep-lidar-copc"
 #: Bump to make every cached lidar raster stale.
-CACHE_VERSION = "v1"
+CACHE_VERSION = "v2"
 #: The largest raster, in cells; a bigger area or finer resolution is refused.
 MAX_CELLS = 25_000_000
 #: Ground gaps this many cells across or less are filled from around them.
@@ -126,8 +127,8 @@ def grid_points(points, transform, shape, noise_classes=NOISE_CLASSES, ground_cl
         ground[~valid & (ground == 0.0)] = np.nan  # beyond the fill distance
     surface = surface.reshape(h, w)
     with np.errstate(invalid="ignore"):
-        canopy = np.clip(surface - ground, 0.0, None)
-    out = {"surface": surface, "ground": ground, "canopy_height": canopy,
+        above = np.clip(surface - ground, 0.0, None)
+    out = {"surface": surface, "ground": ground, "height_above_ground": above,
            "intensity": intensity.reshape(h, w), "density": (count / abs(transform.a * transform.e)).reshape(h, w),
            "ground_fraction": ground_fraction.reshape(h, w)}
     return {k: out[k].astype("float32") for k in PRODUCTS}
@@ -317,7 +318,7 @@ def rasters(region, resolution=1.0, start=None, end=None, out=None, workers=4, v
 
     Returns:
         :class:`LidarFiles`: ``{collection: COG}``; ``Map.addLayer`` /
-        ``Map.addTimeLapse`` with ``{"bands": "canopy_height", ...}``.
+        ``Map.addTimeLapse`` with ``{"bands": "height_above_ground", ...}``.
     """
     import numpy as np
     import pandas as pd

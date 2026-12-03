@@ -426,7 +426,7 @@ Point Cloud (COPC) tiles over an area from Planetary Computer, each with its USG
 (`collection_label`). `lidar.rasters(region, resolution=1.0, ...)` reads only that area, at a level of
 detail fit for the cell size (points about half a cell apart), and writes one COG per collection
 (project and year) on a UTM grid, with bands `surface` (highest return), `ground` (ground returns,
-small gaps filled), `canopy_height`, `intensity` (first returns), `density` (returns per m²) and
+small gaps filled), `height_above_ground` (trees and buildings alike), `intensity` (first returns), `density` (returns per m²) and
 `ground_fraction`. Noise (classes 7 and 18) is left out, heights are meters, and a collection whose
 ground is more than 50 m from 3DEP's elevation is left out with a warning (the catalog places some
 data wrongly). The result, `{collection: COG}` with a `table`, goes to `Map.addLayer` and
