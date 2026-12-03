@@ -94,6 +94,11 @@ function addOne(api, layer, doc) {
     }
     return api.addTileTimeLapse(frames.map((f, i) => ({ label: String(f.label), url: urls[i] })), { ...viz, maxZoom, cog }, name, visible);
   }
+  if (t === "lidar.points") {
+    // each view's points from the view server (cog.base), drawn by deck.gl
+    const base = doc && doc.cog && doc.cog.base ? String(doc.cog.base).replace(/\/$/, "") : null;
+    return api.addLayer({ lidar: { base, id: src.id, bounds: src.bounds } }, { ...viz, layerType: "lidarPoints", canQuery: false }, name, visible);
+  }
   if (t.startsWith("esri.")) {
     return api.addEsriLayer(src.url, { ...viz, esriKind: t === "esri.timelapse" ? viz.esriKind : t, esri: { ...(src.options || {}), ...(viz.esri || {}) }, timelapse: t === "esri.timelapse" }, name, visible);
   }

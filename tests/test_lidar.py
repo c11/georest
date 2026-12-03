@@ -127,7 +127,7 @@ def test_rasters_are_one_cog_per_collection(stand_ins, tmp_path):
             chm[label] = d.read(lidar.PRODUCTS.index("canopy_height") + 1)
     assert np.nanmax(chm["CO_B_2020"]) == pytest.approx(np.nanmax(chm["CO_A_2013"]) + 5, abs=0.1)
     # points read at a level of detail fit for the cell size
-    assert {spacing for _, spacing in stand_ins} == {0.5}
+    assert {spacing for _, spacing in stand_ins} == {0.5}  # the rasters read at half a cell, not coarser
     assert set(files.table.columns) >= {"label", "file", "tiles", "points"}
 
 
@@ -195,3 +195,144 @@ def test_lidar_rasters_go_on_the_map_like_any_cog(stand_ins, tmp_path):
     single, lapse = validate(m.document())["layers"]
     assert single["type"] == "cog" and lapse["type"] == "cog.timelapse"
     assert [f["label"] for f in lapse["source"]["frames"]] == ["CO_A_2013", "CO_B_2020"]
+
+
+# ---------------------------------------------------------------- points for the map
+
+def _unpack(body):
+    """The /cog/lidar response: a JSON header, then lon, lat (float64), z
+    (float32), intensity (uint16) and class (uint8), aligned."""
+    import json
+    import struct
+    n_head = struct.unpack("<I", body[:4])[0]
+    head = json.loads(body[4:4 + n_head])
+    off = 4 + n_head
+    off += (-off) % 8
+    n = head["n"]
+    out = {}
+    for name, dtype in (("lon", "<f8"), ("lat", "<f8"), ("z", "<f4"), ("intensity", "<u2"), ("classification", "u1")):
+        a = np.frombuffer(body, dtype=dtype, count=n, offset=off)
+        out[name] = a
+        off += a.nbytes
+    return head, out
+
+
+@pytest.fixture
+def point_stand_ins(monkeypatch):
+    """One tile; every read returns the scene laid over the asked area in
+    degrees (x, y scaled into the bbox), noise included."""
+    import pandas as pd
+    asked = []
+
+    def tiles(region, start=None, end=None):
+        return pd.DataFrame([{"id": "t1", "collection_label": "CO_2013", "datetime": "2013-10-25",
+                              "href": "https://example.test/t1.copc.laz"}])
+
+    def read(href, bbox, crs, spacing):
+        asked.append(spacing)
+        pts = scene()
+        w, s, e, n = bbox
+        return {**pts, "x": w + pts["x"] / 20 * (e - w), "y": s + pts["y"] / 20 * (n - s)}
+
+    monkeypatch.setattr(lidar, "find", tiles)
+    monkeypatch.setattr(lidar, "_read_tile", read)
+    lidar._POINT_CACHE.clear()
+    return asked
+
+
+def test_the_points_route_sends_the_views_points_without_noise(point_stand_ins):
+    from georest.view import _cogroutes
+    src = lidar.LidarPoints(REGION)
+    sid = _cogroutes.register_lidar(src)
+    w, s, e, n = REGION
+    status, body, ctype, _ = _cogroutes.handle("GET", f"/cog/lidar/{sid}", f"bbox={w},{s},{e},{n}&max=100000")
+    assert status == 200 and ctype == "application/octet-stream"
+    head, pts = _unpack(body)
+    assert head["n"] == len(pts["lon"]) > 0
+    assert (pts["lon"] >= w).all() and (pts["lon"] <= e).all() and (pts["lat"] >= s).all() and (pts["lat"] <= n).all()
+    assert 7 not in set(pts["classification"]) and pts["z"].max() < 200  # the 500 m noise point is gone
+    # the color range is the view's 2nd to 98th percentile, so a stray return cannot stretch it
+    assert head["z"] == [pytest.approx(float(np.percentile(pts["z"], 2))),
+                         pytest.approx(float(np.percentile(pts["z"], 98)))]
+
+
+def test_one_stray_return_does_not_stretch_the_color_range(point_stand_ins, monkeypatch):
+    from georest.view import _cogroutes
+    real = lidar._read_tile
+
+    def with_a_bird(href, bbox, crs, spacing):
+        pts = real(href, bbox, crs, spacing)
+        pts["z"] = pts["z"].copy()
+        pts["z"][0] = 2500.0  # classed as unclassified, not noise
+        pts["classification"] = pts["classification"].copy()
+        pts["classification"][0] = 1
+        return pts
+    monkeypatch.setattr(lidar, "_read_tile", with_a_bird)
+    sid = _cogroutes.register_lidar(lidar.LidarPoints(REGION))
+    w, s, e, n = REGION
+    _, body, _, _ = _cogroutes.handle("GET", f"/cog/lidar/{sid}", f"bbox={w},{s},{e},{n}&max=100000")
+    head, pts = _unpack(body)
+    assert pts["z"].max() == 2500.0 and head["z"][1] < 120
+
+
+def test_a_point_budget_is_kept_and_sets_the_level_of_detail(point_stand_ins):
+    from georest.view import _cogroutes
+    sid = _cogroutes.register_lidar(lidar.LidarPoints(REGION))
+    w, s, e, n = REGION
+    _, body, _, _ = _cogroutes.handle("GET", f"/cog/lidar/{sid}", f"bbox={w},{s},{e},{n}&max=500")
+    head, pts = _unpack(body)
+    assert head["n"] == 500 and head["thinned"] is True
+    # points read about as far apart as the budget allows over the view's area
+    area = lidar._area_m2((w, s, e, n))
+    assert head["spacing"] == pytest.approx(max(lidar.MIN_SPACING, (area / 500) ** 0.5), rel=0.01)
+    # COPC's resolution keeps every level down to it, so the read asks for a coarser one
+    assert point_stand_ins[-1] == pytest.approx(head["spacing"] * lidar.POINT_READ_FACTOR, rel=0.01)
+
+
+def test_a_view_outside_the_area_gets_no_points(point_stand_ins):
+    from georest.view import _cogroutes
+    sid = _cogroutes.register_lidar(lidar.LidarPoints(REGION))
+    status, body, _, _ = _cogroutes.handle("GET", f"/cog/lidar/{sid}", "bbox=10,10,10.01,10.01&max=1000")
+    assert status == 200 and _unpack(body)[0]["n"] == 0
+
+
+def test_map_add_lidar_points_is_a_document_layer(point_stand_ins):
+    from georest.view._document import validate
+    from georest.view._map import mapper
+    m = mapper()
+    m.addLidarPoints(REGION, {"color": "classification", "pointSize": 3}, "Boulder lidar")
+    (layer,) = validate(m.document())["layers"]
+    assert layer["type"] == "lidar.points" and layer["name"] == "Boulder lidar"
+    assert isinstance(layer["source"]["id"], str) and len(layer["source"]["bounds"]) == 4
+    assert layer["viz"]["color"] == "classification" and layer["viz"]["pointSize"] == 3
+    assert layer["viz"]["collection"] == "CO_2013"
+
+
+def test_points_are_read_while_python_is_shutting_down(point_stand_ins, monkeypatch):
+    """A script's Map.view() serves from an exit hook, when Python refuses new
+    thread pools: the tiles are read one after another instead."""
+    import concurrent.futures
+
+    class Refused:
+        def __init__(self, *a, **k):
+            raise RuntimeError("cannot schedule new futures after interpreter shutdown")
+    monkeypatch.setattr(concurrent.futures, "ThreadPoolExecutor", Refused)
+    pts, head = lidar.LidarPoints(REGION).read(REGION, 1000)
+    assert head["n"] > 0
+
+
+def test_tile_readers_are_kept_open_and_renewed_when_old(monkeypatch):
+    opened = []
+
+    class Reader:
+        def __init__(self, url):
+            opened.append(url)
+
+    monkeypatch.setattr(lidar, "_open_copc", lambda href: Reader(href))
+    lidar._READERS.clear()
+    a = lidar._reader("https://x/a.copc.laz")
+    b = lidar._reader("https://x/a.copc.laz")
+    assert a[0] is b[0] and len(opened) == 1
+    monkeypatch.setattr(lidar, "READER_TTL_S", -1)  # older than a token lasts
+    lidar._reader("https://x/a.copc.laz")
+    assert len(opened) == 2

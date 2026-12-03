@@ -41,6 +41,7 @@ function layerTypeOf(layer) {
   if (layer.kind === "geojson") return "geoJSONVector";
   if (layer.kind === "tile") return "tileMapService";
   if (layer.kind === "dynamic") return "dynamicMapService";
+  if (layer.kind === "lidar") return "lidarPoints";
   if (String(layer.kind).startsWith("esri.")) return layer.kind;
   return layer.viz && layer.viz.layerType;
 }
@@ -571,7 +572,7 @@ export function createLayerEngine(gmap, store, deps = {}) {
       return changed();
     }
     if (r.tileType) sync();
-    else if (r.dataType) r.overlay && r.overlay.setMap(on ? gmap : null);
+    else if (r.dataType || r.layerType === "lidarPoints") r.overlay && r.overlay.setMap(on ? gmap : null);
     if (!on) setLoading(r, false);
     changed();
   }

@@ -31,6 +31,7 @@ SOURCES = {
     "cog": {"id": "abc", "bounds": [-106, 39, -104, 41], "maxZoom": 16},
     "cog.timelapse": {"frames": [{"label": "2019", "id": "a"}, {"label": "2020", "id": "b"}],
                       "bounds": [-106, 39, -104, 41], "maxZoom": 16},
+    "lidar.points": {"id": "Lj5c", "bounds": [-105.3, 40.0, -105.29, 40.01]},
 }
 
 
@@ -56,6 +57,7 @@ def test_every_layer_type_validates():
     ({"view": {"center": [1]}}, "view"),
     ({"layers": [{"id": "a", "type": "cog", "source": {"url": "/etc/passwd"}}]}, "id"),
     ({"layers": [{"id": "a", "type": "cog.timelapse", "source": {"frames": []}}]}, "frames"),
+    ({"layers": [{"id": "a", "type": "lidar.points", "source": {"url": "https://x/a.copc.laz"}}]}, "id"),
     ({"cog": {"base": 5}}, "cog"),
 ])
 def test_bad_documents_name_what_is_wrong(bad, field):

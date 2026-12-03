@@ -22,6 +22,7 @@ function isPinned(layer, canReorder) {
 
 function kindFor(item, viz) {
   const t = viz && viz.layerType;
+  if (t === "lidarPoints") return "lidar";
   if (t === "geoJSONVector") return "geojson";
   if (t === "dynamicMapService") return "dynamic";
   if (t === "tileMapService" || typeof item === "function") return "tile";

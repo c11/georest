@@ -15,7 +15,8 @@ page, compared and read without running anything.
      "cog": {"base": str | None} | None}
 
 A "cog" layer's source is {"id", "bounds", "maxZoom"} and a "cog.timelapse"
-one's {"frames": [{"label", "id"}], "bounds", "maxZoom"}: ids the view
+one's {"frames": [{"label", "id"}], "bounds", "maxZoom"}; a "lidar.points" one's
+{"id", "bounds"} (points read per view from /cog/lidar/<id>): ids the view
 server registered, never a path or URL. "cog.base" is where the server
 answers (None in an exported page, whose tiles are baked in).
 
@@ -37,7 +38,7 @@ LAYER_TYPES = (
     "ee.image", "ee.imageCollection", "ee.vectorImage", "ee.vector", "ee.timelapse",
     "ee.select", "ee.areaChart", "geojson", "xyz", "xyz.timelapse",
     "esri.feature", "esri.map", "esri.tile", "esri.image", "esri.timelapse",
-    "cog", "cog.timelapse",
+    "cog", "cog.timelapse", "lidar.points",
 )
 
 #: The map commands a document may ask for: the viewer's Map methods that
@@ -106,6 +107,8 @@ def validate(doc: dict) -> dict:
         src = layer["source"]
         if layer["type"] == "cog" and not (isinstance(src.get("id"), str) or isinstance(src.get("baked"), dict)):
             raise ValueError(f"layer {layer.get('id')!r}: a cog layer's source has an id")
+        if layer["type"] == "lidar.points" and not isinstance(src.get("id"), str):
+            raise ValueError("a lidar.points layer's source needs the id the view server registered")
         if layer["type"] == "cog.timelapse":
             frames = src.get("frames")
             if not isinstance(frames, list) or not frames or not all(

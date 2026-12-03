@@ -199,7 +199,7 @@ class TestNoThirdPartyImports(unittest.TestCase):
         if "cloud" in path.parts:
             return self.ALLOWED | self.CLOUD_EXTRA
         if path.name == "lidar.py" and path.parent.name == "georest":
-            return self.ALLOWED | self.COG_EXTRA | {"laspy", "concurrent", "tempfile"}
+            return self.ALLOWED | self.COG_EXTRA | {"laspy", "concurrent", "tempfile", "struct"}
         if "weather" in path.parts:
             return self.ALLOWED | self.HRRR_EXTRA
         return self.ALLOWED

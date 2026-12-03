@@ -70,6 +70,34 @@ def register(source, viz, label=None, wind_units=None) -> str:
     return sid
 
 
+#: id -> lidar.LidarPoints, for the /cog/lidar route
+LIDAR: dict = {}
+
+
+def register_lidar(points) -> str:
+    """Keep a :class:`georest.lidar.LidarPoints` for the map and return its id."""
+    sid = secrets.token_urlsafe(16)
+    with _LOCK:
+        LIDAR[sid] = points
+    return sid
+
+
+def lidar_points(sid, q):
+    from ..lidar import encode_points
+    src = LIDAR.get(sid)
+    if src is None:
+        raise NotFound()
+    try:
+        view = [float(v) for v in (q.get("bbox") or [""])[0].split(",")]
+    except ValueError:
+        raise BadRequest("bbox: west,south,east,north in degrees") from None
+    if len(view) != 4:
+        raise BadRequest("bbox: west,south,east,north in degrees")
+    max_points = int(float((q.get("max") or ["300000"])[0]))
+    pts, head = src.read(view, max_points)
+    return 200, encode_points(pts, head), "application/octet-stream", dict(CORS)
+
+
 def _entry(sid) -> Entry:
     e = REGISTRY.get(sid)
     if e is None:
@@ -208,6 +236,8 @@ def handle(method, path, query, body=None):
         q = urllib.parse.parse_qs(query)
         if method == "GET" and len(parts) == 5 and parts[4].endswith(".png"):
             return tile(parts[1], parts[2], parts[3], parts[4][:-4])
+        if method == "GET" and len(parts) == 3 and parts[:2] == ["cog", "lidar"]:
+            return lidar_points(parts[2], q)
         if method == "GET" and parts == ["cog", "point"]:
             return point(q)
         if method == "POST" and parts == ["cog", "stats"]:

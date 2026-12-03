@@ -49,6 +49,7 @@ import math
 import os
 import re
 import tempfile
+import threading
 import time
 
 #: The bands :func:`rasters` writes, in order.
@@ -185,6 +186,34 @@ def _wkt_of(header):
     return None
 
 
+#: Open tile readers are kept this long (seconds), then reopened: Planetary
+#: Computer's signed links last under an hour.
+READER_TTL_S = 1800
+_READERS: dict = {}
+_READERS_LOCK = threading.Lock()
+
+
+def _open_copc(href):
+    """A COPC reader for a tile, signed, decompressing only what is used."""
+    import laspy
+    from laspy import DecompressionSelection as D
+
+    from .cloud import stac
+    return laspy.CopcReader.open(stac.sign(href, COLLECTION),
+                                 decompression_selection=D.XY_RETURNS_CHANNEL | D.Z | D.CLASSIFICATION | D.INTENSITY)
+
+
+def _reader(href):
+    """(reader, lock) for a tile, kept open between reads: opening one costs
+    a couple of seconds of header and hierarchy requests."""
+    with _READERS_LOCK:
+        hit = _READERS.get(href)
+        if hit is None or time.time() - hit[2] > READER_TTL_S:
+            hit = (_open_copc(href), threading.Lock(), time.time())
+            _READERS[href] = hit
+    return hit[0], hit[1]
+
+
 def _read_tile(href, bbox, crs, spacing):
     """One COPC file's points over ``bbox`` (degrees), points about
     ``spacing`` meters apart at most, in ``crs``; z in meters. Empty when the
@@ -194,9 +223,9 @@ def _read_tile(href, bbox, crs, spacing):
     from rasterio.crs import CRS
     from rasterio.warp import transform, transform_bounds
 
-    from .cloud import stac
     empty = {k: np.zeros(0) for k in ("x", "y", "z", "classification", "intensity", "return_number")}
-    with laspy.CopcReader.open(stac.sign(href, COLLECTION)) as r:
+    r, lock = _reader(href)
+    with lock:
         h = r.header
         wkt = _wkt_of(h)
         src = CRS.from_wkt(wkt) if wkt else CRS.from_epsg(4326)
@@ -356,3 +385,117 @@ def rasters(region, resolution=1.0, start=None, end=None, out=None, workers=4, v
     if verbose:
         print(f"Done in {time.time() - t0:.1f} s.")
     return files
+
+
+# ---------------------------------------------------------------- points for the map
+
+#: The finest level of detail the map asks for, meters between points.
+MIN_SPACING = 0.25
+#: COPC's query resolution keeps every level down to it, so it returns about
+#: four times the points its spacing suggests; the map reads this much coarser.
+POINT_READ_FACTOR = 2.0
+#: The most points one view sends, whatever is asked.
+MAX_POINTS = 2_000_000
+_POINT_CACHE: dict = {}
+_POINT_CACHE_SIZE = 32
+
+
+def _map_tiles(fn, hrefs, workers):
+    """``fn`` over the tiles, several at once; one after another when Python
+    refuses new threads (a script's Map.view() serves from an exit hook)."""
+    hrefs = list(hrefs)
+    try:
+        with concurrent.futures.ThreadPoolExecutor(workers) as ex:
+            return list(ex.map(fn, hrefs))
+    except RuntimeError as e:
+        if "shutdown" not in str(e):
+            raise
+        return [fn(h) for h in hrefs]
+
+
+def _area_m2(bbox):
+    """The area of a degree box, in square meters (good enough to pick a
+    level of detail)."""
+    w, s, e, n = bbox
+    return abs(e - w) * 111_320 * math.cos(math.radians((s + n) / 2)) * abs(n - s) * 110_540
+
+
+class LidarPoints:
+    """One lidar collection's points over an area, for the map: the view
+    server reads the points of each view the map asks for (:meth:`read`),
+    at a level of detail that keeps to a point budget.
+
+    Args:
+        region: The area (``[west, south, east, north]`` or GeoJSON).
+        start, end: Only collections flown in this window.
+        collection: Which collection (a ``collection_label`` of
+            :func:`find`); default the newest.
+    """
+
+    def __init__(self, region, start=None, end=None, collection=None):
+        from .weather.hrrr import bounds_of
+        self.bbox = tuple(bounds_of(region))
+        tiles = find(self.bbox, start, end)
+        if not len(tiles):
+            raise ValueError(f"No 3DEP lidar over {tuple(round(v, 4) for v in self.bbox)}.")
+        labels = list(tiles.sort_values("datetime")["collection_label"].unique())
+        if collection is None:
+            collection = labels[-1]
+        elif collection not in labels:
+            raise ValueError(f"No collection {collection!r} here; there are {', '.join(labels)}.")
+        self.collection = collection
+        self.tiles = tiles[tiles["collection_label"] == collection].reset_index(drop=True)
+
+    def read(self, view, max_points=300_000, workers=4):
+        """The points within ``view`` (a degree box) and this area, at most
+        ``max_points`` (thinned evenly past it): ``(points, header)`` with
+        ``lon``, ``lat``, ``z`` (m), ``intensity`` and ``classification``
+        arrays, noise left out."""
+        import numpy as np
+        max_points = int(min(max(max_points, 1), MAX_POINTS))
+        w, s = max(view[0], self.bbox[0]), max(view[1], self.bbox[1])
+        e, n = min(view[2], self.bbox[2]), min(view[3], self.bbox[3])
+        empty = {"lon": np.zeros(0), "lat": np.zeros(0), "z": np.zeros(0, "float32"),
+                 "intensity": np.zeros(0, "uint16"), "classification": np.zeros(0, "uint8")}
+        if e <= w or n <= s:
+            return empty, {"n": 0, "spacing": None, "thinned": False}
+        box = (w, s, e, n)
+        spacing = max(MIN_SPACING, (_area_m2(box) / max_points) ** 0.5)
+        key = (tuple(round(v, 6) for v in box), max_points)
+        if key in _POINT_CACHE:
+            return _POINT_CACHE[key]
+        read_at = spacing * POINT_READ_FACTOR
+        parts = _map_tiles(lambda h: _read_tile(h, box, "EPSG:4326", read_at), self.tiles["href"], workers)
+        pts = {k: np.concatenate([p[k] for p in parts]) for k in parts[0]}
+        keep = (~np.isin(pts["classification"], NOISE_CLASSES) & (pts["x"] >= w) & (pts["x"] <= e)
+                & (pts["y"] >= s) & (pts["y"] <= n))
+        idx = np.nonzero(keep)[0]
+        thinned = len(idx) > max_points
+        if thinned:
+            idx = np.sort(np.random.default_rng(0).choice(idx, max_points, replace=False))
+        out = {"lon": pts["x"][idx].astype("float64"), "lat": pts["y"][idx].astype("float64"),
+               "z": pts["z"][idx].astype("float32"), "intensity": np.clip(pts["intensity"][idx], 0, 65535).astype("uint16"),
+               "classification": pts["classification"][idx].astype("uint8")}
+        head = {"n": int(len(idx)), "spacing": spacing, "thinned": bool(thinned)}
+        if len(idx):
+            # colors span the 2nd to 98th percentile: a stray return (a bird, a
+            # wire) would otherwise stretch the range and flatten everything else
+            head["z"] = [float(v) for v in np.percentile(out["z"], [2, 98])]
+            head["intensity"] = [float(v) for v in np.percentile(out["intensity"], [2, 98])]
+            head["classes"] = sorted(int(c) for c in np.unique(out["classification"]))
+        if len(_POINT_CACHE) >= _POINT_CACHE_SIZE:
+            _POINT_CACHE.pop(next(iter(_POINT_CACHE)))
+        _POINT_CACHE[key] = (out, head)
+        return out, head
+
+
+def encode_points(points, head):
+    """The map's binary form: a uint32 length, a JSON header, padding to 8
+    bytes, then lon and lat (float64), z (float32), intensity (uint16) and
+    classification (uint8)."""
+    import json
+    import struct
+    meta = json.dumps(head).encode()
+    out = struct.pack("<I", len(meta)) + meta
+    out += b"\0" * ((-len(out)) % 8)
+    return out + b"".join(points[k].tobytes() for k in ("lon", "lat", "z", "intensity", "classification"))

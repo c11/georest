@@ -848,6 +848,28 @@ class mapper:
             raise NotImplementedError(EE_ONLY.format("addWindTimeLapse") + " Here it takes COGs with u and v bands.")
         return cog_layer(self._doc, collection, viz, name=name, visible=visible, timelapse=True, wind=True)
 
+    def addLidarPoints(self, region, viz=None, name="Lidar points", visible=True, start=None, end=None,
+                       collection=None):
+        """USGS 3DEP lidar's points over ``region``, drawn in WebGL (deck.gl)
+        on the map: each view's points are read as the map moves, at a level
+        of detail that keeps to ``viz["maxPoints"]`` (default 300,000).
+
+        ``viz``: ``color`` (``"height"``, the default, ``"classification"``
+        or ``"intensity"``), ``palette``, ``min`` and ``max`` (for height
+        and intensity; default the view's range), ``pointSize`` (pixels,
+        default 2) and ``maxPoints``. ``collection`` picks one of
+        :func:`georest.lidar.find`'s collections (default the newest);
+        ``start``/``end`` limit them by date. For analysis, the same lidar
+        as rasters: :func:`georest.lidar.rasters`."""
+        from ..lidar import LidarPoints
+        from ._cogroutes import register_lidar
+        src = LidarPoints(region, start=start, end=end, collection=collection)
+        sid = register_lidar(src)
+        v = {"color": "height", "pointSize": 2, "maxPoints": 300_000, **dict(viz or {}),
+             "collection": src.collection}
+        return add_layer(self._doc, "lidar.points", {"id": sid, "bounds": list(src.bbox)}, viz=v, name=name,
+                         visible=visible)
+
     # ---- Earth Engine only ----
 
     def setQueryCRS(self, *a, **k):
