@@ -406,12 +406,9 @@ function ensureButton(ctx) {
   let bar = host.querySelector(".lidar-3d-toggle");
   if (!bar) {
     bar = document.createElement("div");
-    bar.className = "lidar-3d-toggle";
-    bar.style.cssText = "position:absolute;top:8px;left:50%;transform:translateX(-50%);z-index:51;display:flex;gap:10px;" +
-      "align-items:center;background:rgba(20,24,30,.88);color:#fff;padding:4px 6px;border-radius:6px;font:13px system-ui";
-    const seg = "border:0;padding:4px 12px;border-radius:4px;cursor:pointer;font:inherit";
-    bar.innerHTML = `<button type="button" data-d="2" style="${seg}">2D</button><button type="button" data-d="3" style="${seg}">3D</button>` +
-      '<label class="relief" style="display:none;cursor:pointer" title="Terrain from AWS Terrain Tiles; points at their true heights"><input type="checkbox" checked> Relief</label>';
+    bar.className = "lidar-3d-toggle"; // styled in css/delta.css, like the viewer's other controls
+    bar.innerHTML = '<button type="button" data-d="2">2D</button><button type="button" data-d="3">3D</button>' +
+      '<label class="relief" title="Terrain from AWS Terrain Tiles; points at their true heights"><input type="checkbox" checked> Relief</label>';
     // the toggle sits beside the 3D view, and nothing on it drags the view
     for (const type of ["pointerdown", "mousedown", "touchstart", "wheel", "contextmenu", "dblclick"]) {
       bar.addEventListener(type, (e) => e.stopPropagation());
@@ -419,11 +416,7 @@ function ensureButton(ctx) {
     let view3d = null;
     const relief = bar.querySelector(".relief input");
     const show = (three) => {
-      for (const b of bar.querySelectorAll("button")) {
-        const on = (b.dataset.d === "3") === three;
-        b.style.background = on ? "#2dd4bf" : "transparent";
-        b.style.color = on ? "#0b0f14" : "#fff";
-      }
+      for (const b of bar.querySelectorAll("button")) b.classList.toggle("on", (b.dataset.d === "3") === three);
       bar.querySelector(".relief").style.display = three ? "" : "none";
     };
     let opening = false;

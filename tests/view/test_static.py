@@ -94,3 +94,16 @@ def test_the_map_legend_rule_does_not_hide_plotlys_chart_legends():
         for part in sel.split(","):
             last = part.strip().split()[-1]
             assert last != ".legend", f"{part.strip()!r} hides Plotly's legend group too"
+
+
+def test_the_lidar_toggle_looks_like_the_rest_of_the_viewer():
+    """Its Relief checkbox is tinted like the viewer's other checkboxes, and
+    its active button takes the viewer's teal and fonts, not values of its own."""
+    import pathlib
+    import re
+    static = pathlib.Path(__file__).resolve().parents[2] / "src" / "georest" / "view" / "static"
+    css = (static / "css" / "delta.css").read_text(encoding="utf-8")
+    assert re.search(r"\.lidar-3d-toggle input\[type=checkbox\][^{]*\{[^}]*accent-color:\s*var\(--dz-teal\)", css)
+    assert re.search(r"\.lidar-3d-toggle button\.on\s*\{[^}]*var\(--dz-teal\)", css)
+    js = (static / "js" / "plugins" / "lidar.js").read_text(encoding="utf-8")
+    assert "#2dd4bf" not in js and "system-ui" not in js  # no colors or fonts of its own

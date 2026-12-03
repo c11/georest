@@ -152,6 +152,13 @@ table.kv tr + tr { border-top: 1px solid var(--dz-line); }
 .cset-h { font-family: var(--dz-font-cond); font-weight: 600; font-size: 12px; letter-spacing: 0.04em; color: var(--dz-mute); margin-bottom: 4px; }
 .cset-layer { display: flex; align-items: center; gap: 6px; padding: 2px 0; cursor: pointer; }
 .cset-layer input { accent-color: var(--dz-teal); }
+/* lidar's 2D / 3D toggle over the map (js/plugins/lidar.js), with Relief beside it in 3D */
+.lidar-3d-toggle { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); z-index: 51; display: flex; gap: 10px;
+  align-items: center; padding: 4px 6px; border-radius: 6px; background: rgba(20, 24, 30, 0.88); color: #fff; font: 13px var(--dz-font-body); }
+.lidar-3d-toggle button { border: 0; padding: 4px 12px; border-radius: 4px; cursor: pointer; font: inherit; background: transparent; color: inherit; }
+.lidar-3d-toggle button.on { background: var(--dz-teal); color: #0b0f14; }
+.lidar-3d-toggle label { display: flex; align-items: center; gap: 4px; cursor: pointer; }
+.lidar-3d-toggle input[type=checkbox] { accent-color: var(--dz-teal); margin: 0; }
 .cset-name { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--dz-ink); }
 .cset-periods { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
 /* transition period rows: drag handle, start year, "to", end year, remove */
