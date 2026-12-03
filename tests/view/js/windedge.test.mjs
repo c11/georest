@@ -31,18 +31,38 @@ function stateWithHalfAField() {
   };
 }
 
-test("a particle reaching the edge of the wind data carries on a little, then retires instead of piling up", () => {
+test("a particle disappears at the edge of the wind data: never past it, never parked along it", () => {
   const W = particles();
   const st = stateWithHalfAField();
   const p = { x: 30, y: 50, hx: 30, hy: 50, xs: [], ys: [], age: 0, maxAge: 1000, dead: false, retiring: false, retire: 0 };
   st.particles = [p];
-  const edge = 50; // the field's last whole cell ends here
   const xs = [];
-  for (let i = 0; i < 40 && !p.dead && !p.retiring; i++) {
+  let frames = 0;
+  while (!p.dead && frames < 40) {
     W._frame(st);
-    xs.push(p.x);
+    frames += 1;
+    if (!p.dead) xs.push(p.x);
   }
-  assert.ok(Math.max(...xs) > edge, `it stopped at the edge (${Math.max(...xs).toFixed(1)})`);
-  assert.ok(Math.max(...xs) < edge + 30, "and only a little past it");
-  assert.ok(p.retiring || p.dead, "then it fades out rather than sitting at the edge until it is old");
+  assert.ok(p.dead, `it was still going after ${frames} frames, at x ${p.x.toFixed(1)}`);
+  // every place it was drawn has wind: it never stepped off the data
+  for (const x of xs) assert.ok(W._fieldAt(st, x, 50), `drawn at x ${x.toFixed(1)}, where there is no wind`);
+  // it got right up to the edge (one 2 px step from it) before it went
+  assert.ok(!W._fieldAt(st, Math.max(...xs) + 2, 50), `it stopped short of the edge, at ${Math.max(...xs).toFixed(1)}`);
+  // and it leaves no trail behind in the frame it goes
+  assert.equal(p.xs.length, 0);
+});
+
+test("where the wind runs past the screen, a particle slides off the screen instead of vanishing at its border", () => {
+  const W = particles();
+  const st = stateWithHalfAField();
+  st.fieldOk.fill(1);
+  for (let i = 0; i < st.fieldOk.length; i++) st.field[i * 2] = 2;
+  const p = { x: 80, y: 50, hx: 80, hy: 50, xs: [], ys: [], age: 0, maxAge: 1000, dead: false, retiring: false, retire: 0 };
+  st.particles = [p];
+  let furthest = 0;
+  for (let i = 0; i < 60 && !p.dead; i++) {
+    W._frame(st);
+    if (!p.dead) furthest = Math.max(furthest, p.x);
+  }
+  assert.ok(furthest > st.w, `it vanished at x ${furthest.toFixed(1)}, inside the ${st.w} px screen`);
 });

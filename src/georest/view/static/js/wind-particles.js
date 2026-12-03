@@ -76,10 +76,6 @@
   // enough that nothing far outside keeps pulling tiles.
   var CULL_MARGIN = 64;
 
-  // Frames a particle keeps the last wind it had once it runs off the
-  // data, before it starts to fade: it slips a little past the edge.
-  var COAST_FRAMES = 6;
-
   // Grid spacing of the prebuilt field, in canvas pixels. Not a viz knob:
   // the forecast grids are 0.25 deg (GFS) and 0.1 deg (WeatherNext), and
   // at every map zoom an 8 px cell is already finer than the data, so
@@ -1565,7 +1561,6 @@
     p.retiring = false;
     p.retire = 0;
     p.last = null;
-    p.coast = 0;
     return p;
   }
 
@@ -1661,6 +1656,7 @@
     // cos(lat), the zoom normalisation, the speed clamp and the tile
     // lookup all happen once per grid cell when the view settles. What
     // is left per particle per frame is one grid read and two adds.
+    var onScreen = function (x, y) { return x >= 0 && x < st.w && y >= 0 && y < st.h; };
     for (var i = 0; i < ps.length; i++) {
       var p = ps[i];
       if (p.dead) { respawn(st, p, false); continue; }
@@ -1691,18 +1687,21 @@
       var d = fieldAt(st, p.x, p.y);
       if (d) {
         p.last = d;
-        p.coast = 0;
-      } else if (p.last) {
-        // Past the edge of the data (or into a gap): carry on with the
-        // last wind for a few frames, then fade while still moving.
-        // Stopping here parked every particle that reached the edge in a
-        // line along it until it was old.
-        d = p.last;
-        p.coast = (p.coast || 0) + 1;
-        if (p.coast > COAST_FRAMES && !p.retiring) {
-          p.retiring = true;
-          p.retire = p.xs.length;
+        if (!fieldAt(st, p.x + d[0], p.y + d[1]) && onScreen(p.x + d[0], p.y + d[1])) {
+          // The next step leaves the data (its edge, or a gap): the
+          // particle goes here, trail and all, and is reborn inside.
+          // Letting it stop parked every particle that reached the edge
+          // in a line along it; letting it carry on with the last wind
+          // sent streaks shooting off past the edge.
+          p.dead = true;
+          p.xs = []; p.ys = [];
+          continue;
         }
+      } else if (p.last && !onScreen(p.x, p.y)) {
+        // Off the screen, where the field is not built: the wind may well
+        // go on, so it slides off with its last wind until the cull
+        // margin takes it, rather than vanishing at the screen's border.
+        d = p.last;
       } else {
         // Born where there is no wind: age it out.
         p.age += 1;
