@@ -259,6 +259,12 @@ def colorize(data, plan: RenderPlan) -> np.ndarray:
         masked = masked | np.isnan(vals).any(axis=0)
     if plan.mask_below is not None:
         masked = masked | (vals[0] < plan.mask_below)
+    # NaN is no data whether or not a mask says so (reprojected edges, files
+    # that declare no nodata): transparent, and never cast to a byte
+    nan = ~np.isfinite(vals)
+    if nan.any():
+        masked = masked | nan.any(axis=0)
+        vals = np.where(nan, 0.0, vals)
     rows, cols = vals.shape[1:]
     out = np.zeros((4, rows, cols), np.uint8)
     if plan.mode == "palette":

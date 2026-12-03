@@ -222,3 +222,25 @@ def test_mask_below_is_a_number_and_not_for_classes():
     with pytest.raises(ValueError, match="maskBelow"):
         plan_for({"maskBelow": 1}, LC)
 
+
+
+# ---- NaN in the data: transparent, and no cast of NaN to a byte ----
+
+@pytest.mark.parametrize("viz, info", [
+    ({"min": 0, "max": 1}, "INFO1"),
+    ({"windParticles": True}, "UV"),
+    ({"bands": ["r", "g", "b"], "min": 0, "max": 255}, "RGB3"),
+])
+def test_nan_cells_are_transparent_and_cast_nothing(viz, info):
+    import warnings
+    infos = {"INFO1": INFO1, "UV": UV, "RGB3": SourceInfo(bands=("r", "g", "b"), dtype="float32", nodata=None,
+                                                         classes={}, bounds_4326=(0, 0, 1, 1), crs="EPSG:4326",
+                                                         resolution=1.0, kind="raster")}
+    plan = plan_for(viz, infos[info])
+    n = len(plan.bands)
+    data = np.full((n, 2, 2), 0.5, "float32")
+    data[:, 0, 0] = np.nan  # a NaN that no mask says is missing
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        rgba = colorize(np.ma.asarray(data), plan)
+    assert rgba[3, 0, 0] == 0 and rgba[3, 1, 1] == 255
