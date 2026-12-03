@@ -102,7 +102,7 @@ test("a view loads in two passes: a quick coarse preview, then the full budget",
 });
 
 // ---- the 3D view ----
-import { positions3d, viewState3d, drapeLayers, USGS_IMAGERY, BASEMAPS_3D, basemap3dFor, TERRARIUM, terrainDecoder, layers3d, terrariumMeters, tilePixel } from "../../../src/georest/view/static/js/plugins/lidar.js";
+import { positions3d, viewState3d, drapeLayers, USGS_IMAGERY, BASEMAPS_3D, basemap3dFor, TERRARIUM, terrainDecoder, layers3d, terrariumMeters, tilePixel, googleSpec, googleTileUrl } from "../../../src/georest/view/static/js/plugins/lidar.js";
 
 test("3D positions put each point at its height above the view's lowest point, exaggerated if asked", () => {
   const p = parsePoints(encode(HEAD, PTS));
@@ -222,4 +222,29 @@ test("the ground under the camera is read from one Terrarium pixel", () => {
   // the tile's west edge is pixel 0
   const west = tilePixel(-180, 0, 1);
   assert.deepEqual([west.x, west.px], [0, 0]);
+});
+
+test("Google's tiles in 3D: the same basemap, labels and styles as the 2D map", () => {
+  assert.deepEqual(googleSpec("satellite", false), { mapType: "satellite", language: "en-US", region: "US" });
+  assert.deepEqual(googleSpec("satellite", true).layerTypes, ["layerRoadmap"]);
+  assert.equal(googleSpec("map", true).mapType, "roadmap");
+  assert.ok(!googleSpec("map", true).styles);
+  assert.ok(googleSpec("map", false).styles.some((s) => s.elementType === "labels")); // labels off
+  const dark = googleSpec("darkterrain", true);
+  assert.equal(dark.mapType, "terrain");
+  assert.deepEqual(dark.layerTypes, ["layerRoadmap"]); // terrain needs it
+  assert.ok(dark.styles.length > googleSpec("terrain", true).styles.length - 1);
+  assert.equal(googleTileUrl("SESSION", "KEY"), "https://tile.googleapis.com/v1/2dtiles/{z}/{x}/{y}?session=SESSION&key=KEY");
+});
+
+test("a Google basemap in 3D replaces USGS's, and a new session draws new tiles", () => {
+  const dk = fakeDeck;
+  const g1 = { exaggeration: 1, relief: true, base: "imagery", baseUrl: "https://tile.googleapis.com/v1/2dtiles/{z}/{x}/{y}?session=A&key=K", baseMaxZoom: 20 };
+  const g2 = { ...g1, baseUrl: g1.baseUrl.replace("session=A", "session=B") };
+  const a = layers3d(dk, g1, [], new Map(), 0);
+  const b = layers3d(dk, g2, [], new Map(), 0);
+  assert.equal(a[0].props.texture, g1.baseUrl);
+  assert.notEqual(a[0].props.id, b[0].props.id);
+  const flat = layers3d(dk, { ...g1, relief: false }, [], new Map(), 0);
+  assert.equal(flat[0].props.maxZoom, 20);
 });

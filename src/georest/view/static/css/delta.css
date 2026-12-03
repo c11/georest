@@ -159,6 +159,7 @@ table.kv tr + tr { border-top: 1px solid var(--dz-line); }
 .lidar-3d-toggle button.on { background: var(--dz-teal); color: #0b0f14; }
 .lidar-3d-toggle label { display: flex; align-items: center; gap: 4px; cursor: pointer; }
 .lidar-3d-toggle input[type=checkbox] { accent-color: var(--dz-teal); margin: 0; }
+.lidar-3d-credit { position: absolute; right: 8px; bottom: 4px; z-index: 1; padding: 1px 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.7); color: #222; font: 10px var(--dz-font-body); pointer-events: none; }
 .cset-name { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--dz-ink); }
 .cset-periods { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
 /* transition period rows: drag handle, start year, "to", end year, remove */

@@ -4,6 +4,8 @@
 // deck.gl over the Google map. deck.gl is loaded the first time a lidar
 // layer is drawn, so maps without lidar never fetch it.
 
+import { mapStylesFor, TERRAIN_URL, terrariumMeters as terrariumOf } from "../engine/maps.js";
+
 //: deck.gl's standalone build (it carries GoogleMapsOverlay), pinned.
 export const DECK_URL = "https://cdn.jsdelivr.net/npm/deck.gl@9.1.14/dist.min.js";
 
@@ -150,8 +152,9 @@ export const BASEMAPS_3D = {
 export const USGS_IMAGERY = BASEMAPS_3D.imagery.url;
 export const USGS_IMAGERY_MAX_ZOOM = 16;
 
-//: AWS's open Terrain Tiles (Mapzen Terrarium encoding), worldwide, for relief.
-export const TERRARIUM = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png";
+//: AWS's open Terrain Tiles (Mapzen Terrarium encoding), worldwide, for relief:
+//: the same tiles the viewer's elevation readout uses (engine/maps.js).
+export const TERRARIUM = TERRAIN_URL;
 const TERRARIUM_MAX_ZOOM = 15;
 
 // Terrarium's meters, (R * 256 + G + B / 256) - 32768, exaggerated about
@@ -161,8 +164,78 @@ export function terrainDecoder(exaggeration = 1, base = 0) {
     offset: -32768 * exaggeration + base * (1 - exaggeration) };
 }
 
-// Terrarium's encoding, in meters.
-export const terrariumMeters = (r, g, b) => r * 256 + g + b / 256 - 32768;
+// Terrarium's encoding, in meters (engine/maps.js).
+export const terrariumMeters = terrariumOf;
+
+// ---- Google's basemap tiles in 3D (the Map Tiles API) ----
+
+const GOOGLE_TILES = "https://tile.googleapis.com/v1/2dtiles/{z}/{x}/{y}";
+const GOOGLE_MAX_ZOOM = 20;
+const NO_LABELS = [{ elementType: "labels", stylers: [{ visibility: "off" }] }];
+
+// The Map Tiles API session for the 2D map's basemap (engine/maps.js BASEMAPS
+// keys) and labels: the same map type, labels and styles.
+export function googleSpec(key, labelsOn) {
+  const spec = { mapType: "satellite", language: "en-US", region: "US" };
+  if (key === "map") {
+    spec.mapType = "roadmap";
+    if (!labelsOn) spec.styles = NO_LABELS;
+  } else if (key === "terrain" || key === "darkterrain") {
+    spec.mapType = "terrain";
+    spec.layerTypes = ["layerRoadmap"]; // the API's terrain needs it
+    spec.styles = mapStylesFor(key, labelsOn) || undefined;
+  } else if (labelsOn) {
+    spec.layerTypes = ["layerRoadmap"];
+  }
+  return spec;
+}
+
+export const googleTileUrl = (session, key) => `${GOOGLE_TILES}?session=${session}&key=${key}`;
+
+// The page's Google Maps key (the one the 2D map loads with).
+function googleKey() {
+  const src = [...document.scripts].map((x) => x.src).find((x) => x.includes("maps.googleapis.com/maps/api/js"));
+  return src ? new URL(src).searchParams.get("key") : null;
+}
+
+// A tile URL template for a session, kept until it expires; null when the
+// key cannot open one (the Map Tiles API not enabled), so USGS is used.
+const SESSIONS = new Map();
+async function googleTemplate(key2d, labelsOn) {
+  const key = googleKey();
+  if (!key) return null;
+  const spec = googleSpec(key2d, labelsOn);
+  const id = JSON.stringify(spec);
+  const hit = SESSIONS.get(id);
+  if (hit && hit.expiry > Date.now() / 1000 + 60) return hit;
+  try {
+    const res = await fetch(`https://tile.googleapis.com/v1/createSession?key=${key}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(spec),
+    });
+    if (!res.ok) return null;
+    const j = await res.json();
+    const out = { url: googleTileUrl(j.session, key), session: j.session, key, expiry: Number(j.expiry) };
+    SESSIONS.set(id, out);
+    return out;
+  } catch (e) {
+    return null;
+  }
+}
+
+// Google's attribution for what the 3D view shows (the terms require it).
+async function googleCopyright(g, bounds, zoom) {
+  const [w, s, e, n] = bounds;
+  const u = `https://tile.googleapis.com/tile/v1/viewport?session=${g.session}&key=${g.key}&zoom=${Math.round(zoom)}` +
+    `&north=${n}&south=${s}&east=${e}&west=${w}`;
+  try {
+    const j = await (await fetch(u)).json();
+    return j.copyright || "";
+  } catch (e) {
+    return "";
+  }
+}
 
 // The web-mercator tile holding (lon, lat) at zoom z, and the pixel in it.
 export function tilePixel(lon, lat, z) {
@@ -299,10 +372,11 @@ function tileLayer(deck, id, urlFor, opacity, maxZoom) {
 // basemap), the draped tile layers, the points. Kept apart from open3d so it
 // can be checked without a browser.
 export function layers3d(deck, state, drapes, active, ground) {
-  const baseUrl = BASEMAPS_3D[state.base].url;
+  const baseUrl = state.baseUrl || BASEMAPS_3D[state.base].url;
+  const baseMax = state.baseMaxZoom || USGS_IMAGERY_MAX_ZOOM;
   const floor = state.relief
     ? new deck.TerrainLayer({
-        id: "terrain-" + state.base + "-" + state.exaggeration,
+        id: "terrain-" + baseUrl + "-" + state.exaggeration, // a new basemap or session: new tiles
         minZoom: 0,
         maxZoom: TERRARIUM_MAX_ZOOM,
         elevationData: TERRARIUM,
@@ -310,7 +384,7 @@ export function layers3d(deck, state, drapes, active, ground) {
         elevationDecoder: terrainDecoder(state.exaggeration, ground),
         strategy: "no-overlap",
       })
-    : tileLayer(deck, "basemap-" + state.base, fill(baseUrl), 1, USGS_IMAGERY_MAX_ZOOM);
+    : tileLayer(deck, "basemap-" + baseUrl, fill(baseUrl), 1, baseMax);
   return [
     floor,
     ...drapes.map((d) => (state.relief ? drapeOnTerrain(deck, d, state, ground) : tileLayer(deck, "drape-" + d.id, d.urlFor, d.opacity, 22))),
@@ -348,6 +422,20 @@ async function open3d(ctx, opts) {
     return drapeLayers(st.layers || [], st.order || (st.layers || []).map((l) => l.id));
   };
   const state = { exaggeration: 1, relief: opts.relief, base: basemapOf(ctx) };
+  // Google's tiles for the 2D map's basemap and labels when the key opens a
+  // Map Tiles API session; USGS's otherwise
+  const credit = document.createElement("div");
+  credit.className = "lidar-3d-credit";
+  pane.appendChild(credit);
+  const key2d = () => (ctx.basemap && ctx.basemap.current ? ctx.basemap.current() : "satellite");
+  const labels2d = () => (ctx.basemap && ctx.basemap.labelsOn ? !!ctx.basemap.labelsOn() : true);
+  const useBase = async () => {
+    const g = await googleTemplate(key2d(), labels2d());
+    state.baseUrl = g ? g.url : null;
+    state.baseMaxZoom = g ? GOOGLE_MAX_ZOOM : null;
+    state.google = g;
+  };
+  await useBase();
   // the ground in view, which the camera looks at (on relief the terrain
   // stands at its true height, and a camera looking at sea level is under
   // it): the lowest of the points' 2nd percentiles, else the terrain's own
@@ -374,15 +462,35 @@ async function open3d(ctx, opts) {
     current = { ...current, position: [0, 0, groundZ()] };
     view.setProps({ layers: layers(), initialViewState: current });
   };
+  // Google's attribution for the area in view, as its terms require
+  let creditTimer = null;
+  const updateCredit = () => {
+    clearTimeout(creditTimer);
+    creditTimer = setTimeout(async () => {
+      if (!state.google) {
+        credit.textContent = "Imagery: USGS The National Map";
+        return;
+      }
+      const vp = view.getViewports()[0];
+      if (!vp) return;
+      const text = await googleCopyright(state.google, vp.getBounds(), current.zoom);
+      credit.textContent = "Map data: Google" + (text ? ", " + text : "");
+    }, 400);
+  };
+  view.setProps({ onViewStateChange: ({ viewState }) => {
+    current = viewState;
+    updateCredit();
+  } });
+  updateCredit();
   // the 2D basemap menu picks the 3D basemap too
-  const follow = () => {
-    const base = basemapOf(ctx);
-    if (base !== state.base) {
-      state.base = base;
-      redraw();
-    }
+  const follow = async () => {
+    state.base = basemapOf(ctx);
+    await useBase();
+    redraw();
+    updateCredit();
   };
   if (ctx.basemap && ctx.basemap.onBasemap) ctx.basemap.onBasemap(follow);
+  if (ctx.basemap && ctx.basemap.onLabels) ctx.basemap.onLabels(follow);
   // the layer list's controls (visibility, opacity, order) act on the 3D view too
   const unsubscribe = [ctx.store.on("change:layers", redraw), ctx.store.on("change:order", redraw)];
   return {
@@ -392,6 +500,7 @@ async function open3d(ctx, opts) {
     },
     close() {
       closed = true;
+      clearTimeout(creditTimer);
       unsubscribe.forEach((off) => off());
       view.finalize();
       pane.remove();
