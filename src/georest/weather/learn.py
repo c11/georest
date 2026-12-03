@@ -382,3 +382,73 @@ def trainDownscaler(region, start, end, variable="temperature_2m", method="rando
               f"(the last {n_test}) in {time.time() - t0:.0f} s:")
         print(d.skill.to_string(index=False))
     return d
+
+
+# ---------------------------------------------------------------- terrain for pretrained models: the lower 48
+
+#: The area the pretrained models' terrain covers: HRRR's lower 48 and a
+#: margin (3DEP has no elevation past the US, so cells there stay empty).
+CONUS_BBOX = (-126.0, 23.5, -65.5, 50.5)
+
+_TERRAIN: dict = {}
+
+
+class TerrainGrid:
+    """Elevation and its slope, aspect and curvature on HRRR's 3 km grid
+    over the lower 48 (:data:`CONUS_BBOX`): ``crs``, ``transform``,
+    ``shape`` and ``layers`` (name to array)."""
+
+    def __init__(self, crs, transform, shape, layers):
+        self.crs, self.transform, self.shape, self.layers = crs, transform, shape, layers
+
+
+def terrain_grid(out=None) -> TerrainGrid:
+    """The lower 48's terrain on HRRR's 3 km grid, from 3DEP (fetched once
+    and kept in ``out``; held for the session). Pretrained models are
+    trained and applied on it, so both see the same terrain."""
+    import numpy as np
+
+    from .downscale import _grid, curvature, slope_aspect
+    key = ("grid", str(out))
+    if key not in _TERRAIN:
+        store = hrrr.Store(hrrr.default_out() if out is None else out)
+        tr, w, h = _grid(CONUS_BBOX, hrrr.OUTPUT_CRS, hrrr.OUTPUT_RES)
+        z = _dem_grid(CONUS_BBOX, hrrr.OUTPUT_CRS, tr, (h, w), store)
+        slope, aspect = slope_aspect(z, tr.a)
+        _TERRAIN[key] = TerrainGrid(hrrr.OUTPUT_CRS, tr, (h, w), {
+            "elevation": z, "slope": slope, "aspect_sin": np.sin(aspect), "aspect_cos": np.cos(aspect),
+            "curvature": curvature(z, tr.a, CURVATURE_RADIUS)})
+    return _TERRAIN[key]
+
+
+def model_elevation(res_deg, out=None):
+    """The mean elevation of each cell of a ``res_deg`` latitude-longitude
+    model grid, interpolated (bilinear) back onto :func:`terrain_grid`: the
+    height a model's 2 m values belong to, the same way for every model."""
+    from rasterio.transform import from_origin
+
+    from .downscale import _onto
+    key = ("model", float(res_deg), str(out))
+    if key not in _TERRAIN:
+        t = terrain_grid(out)
+        w, s, e, n = CONUS_BBOX
+        mtr = from_origin(w, n, res_deg, res_deg)
+        mshape = (int(round((n - s) / res_deg)), int(round((e - w) / res_deg)))
+        coarse = _onto(t.layers["elevation"], t.transform, t.crs, mtr, "EPSG:4326", mshape, "average")
+        _TERRAIN[key] = _onto(coarse, mtr, "EPSG:4326", t.transform, t.crs, t.shape, "bilinear")
+    return _TERRAIN[key]
+
+
+def terrain_at(lons, lats, res_deg, out=None):
+    """Terrain at points for a model of ``res_deg`` degrees: ``elevation``,
+    ``model_elevation``, ``height_above_model``, ``slope``, ``aspect_sin``,
+    ``aspect_cos`` and ``curvature``, interpolated from :func:`terrain_grid`.
+    Points off it get NaN."""
+    import pandas as pd
+    from rasterio.warp import transform as warp
+    t = terrain_grid(out)
+    xs, ys = warp("EPSG:4326", t.crs, list(map(float, lons)), list(map(float, lats)))
+    df = pd.DataFrame({name: hrrr._bilinear_at(a, t.transform, xs, ys) for name, a in t.layers.items()})
+    df.insert(1, "model_elevation", hrrr._bilinear_at(model_elevation(res_deg, out), t.transform, xs, ys))
+    df.insert(2, "height_above_model", df["elevation"] - df["model_elevation"])
+    return df

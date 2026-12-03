@@ -227,3 +227,64 @@ def test_elevation_is_fetched_once_then_read_from_the_cache(monkeypatch, tmp_pat
     b = learn._dem_grid(REGION, hrrr.OUTPUT_CRS, tr, (ny, nx), store)
     assert len(calls) == 1
     assert np.nanmean(a) == pytest.approx(2000.0) and np.array_equal(a, b, equal_nan=True)
+
+
+# ---------------------------------------------------------------- terrain for pretrained models: one grid, the lower 48
+
+@pytest.fixture
+def conus_ridge(monkeypatch):
+    """3DEP stand-in over the whole grid: a 1500 m plain with a north-south
+    ridge 2000 m high along 105.5 W."""
+    from rasterio.warp import transform as warp
+
+    def dem_grid(bbox, crs, tr, shape, store):
+        h, w = shape
+        cols, rows_ = np.meshgrid(np.arange(w) + 0.5, np.arange(h) + 0.5)
+        xs, ys = tr * (cols.ravel(), rows_.ravel())
+        lon, _ = (np.asarray(a).reshape(h, w) for a in warp(crs, "EPSG:4326", xs, ys))
+        return 1500 + 2000 * np.exp(-((lon + 105.5) / 0.15) ** 2)
+    monkeypatch.setattr(learn, "_dem_grid", dem_grid)
+    learn._TERRAIN.clear()
+
+
+def test_the_terrain_grid_covers_the_lower_48_on_hrrrs_3km_grid(conus_ridge, tmp_path):
+    t = learn.terrain_grid(out=str(tmp_path))
+    assert t.transform.a == 3000 and t.crs == hrrr.OUTPUT_CRS
+    for name in ("elevation", "slope", "aspect_sin", "aspect_cos", "curvature"):
+        assert t.layers[name].shape == t.shape, name
+
+
+def test_height_above_the_model_is_measured_from_the_models_own_cell_mean(conus_ridge, tmp_path):
+    lons, lats = [-105.5, -100.0], [40.0, 40.0]  # the ridge crest, the plain
+    coarse = learn.terrain_at(lons, lats, 0.25, out=str(tmp_path))
+    fine = learn.terrain_at(lons, lats, 0.1, out=str(tmp_path))
+    assert coarse.loc[0, "height_above_model"] > fine.loc[0, "height_above_model"] > 100  # a finer model sees more ridge
+    assert abs(coarse.loc[1, "height_above_model"]) < 5 and abs(fine.loc[1, "height_above_model"]) < 5
+    assert coarse.loc[0, "elevation"] == pytest.approx(3500, rel=0.05)
+
+
+def test_points_off_the_grid_get_no_terrain(conus_ridge, tmp_path):
+    df = learn.terrain_at([-105.5, 10.0], [40.0, 10.0], 0.25, out=str(tmp_path))
+    assert np.isfinite(df.loc[0]).all() and df.loc[1, ["elevation", "height_above_model"]].isna().all()
+
+
+def test_model_elevation_averages_the_terrain_so_its_mean_is_kept(monkeypatch, tmp_path):
+    """Ridges one 0.25 degree cell apart, peaking on the cells' edges: a
+    cell's center sits in a trough 1000 m below the cell's mean, so only
+    averaging gets the mean right."""
+    from rasterio.warp import transform as warp
+
+    def ribs(bbox, crs, tr, shape, store):
+        h, w = shape
+        cols, rows_ = np.meshgrid(np.arange(w) + 0.5, np.arange(h) + 0.5)
+        xs, ys = tr * (cols.ravel(), rows_.ravel())
+        lon, _ = (np.asarray(a).reshape(h, w) for a in warp(crs, "EPSG:4326", xs, ys))
+        return 1500 + 1000 * np.cos(2 * np.pi * (lon - learn.CONUS_BBOX[0]) / 0.25)
+    monkeypatch.setattr(learn, "_dem_grid", ribs)
+    learn._TERRAIN.clear()
+    t = learn.terrain_grid(out=str(tmp_path))
+    m = learn.model_elevation(0.25, out=str(tmp_path))
+    ok = np.isfinite(m) & np.isfinite(t.layers["elevation"])
+    assert ok.mean() > 0.7  # the Lambert grid's corners reach past the latitude-longitude box
+    assert np.mean(m[ok]) == pytest.approx(np.mean(t.layers["elevation"][ok]), abs=50)
+    learn._TERRAIN.clear()
