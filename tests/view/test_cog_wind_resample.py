@@ -42,7 +42,7 @@ def _wind(path, viz=None):
     return layer
 
 
-@pytest.mark.parametrize("given, gdal", [(None, "nearest"), ("nearest", "nearest"), ("bilinear", "bilinear"),
+@pytest.mark.parametrize("given, gdal", [(None, "bilinear"), ("nearest", "nearest"), ("bilinear", "bilinear"),
                                          ("bicubic", "cubic"), ("cubic", "cubic")])
 def test_resample_reaches_the_wind_tiles(uv, given, gdal):
     layer = _wind(uv, {} if given is None else {"resample": given})
@@ -68,8 +68,8 @@ def test_nearest_keeps_the_cells_and_bilinear_blends_them(coarse_gradient):
     from rasterio.warp import transform as warp
     lon, lat = warp("EPSG:5070", "EPSG:4326", [-996_000], [1_896_000])
     t = morecantile.tms.get("WebMercatorQuad").tile(lon[0], lat[0], 13)
-    near = _u_channel(_wind(coarse_gradient)["source"]["id"], t.z, t.x, t.y)
-    blend = _u_channel(_wind(coarse_gradient, {"resample": "bilinear"})["source"]["id"], t.z, t.x, t.y)
+    near = _u_channel(_wind(coarse_gradient, {"resample": "nearest"})["source"]["id"], t.z, t.x, t.y)
+    blend = _u_channel(_wind(coarse_gradient)["source"]["id"], t.z, t.x, t.y)  # bilinear, the default for wind
     assert near.size and blend.size
     # nearest: one value per native cell the tile crosses; bilinear: a ramp between them
     assert len(np.unique(near)) <= 8

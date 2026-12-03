@@ -296,6 +296,9 @@ def _max_zoom(info) -> int:
     return int(min(24, max(0, z + 1)))
 
 
+#: How a wind layer draws between cells unless its viz gives ``resample``.
+WIND_RESAMPLE = "bilinear"
+
 #: The particles' default ceiling on u/v tile zoom (wind-particles.js MAX_TILE_ZOOM).
 WIND_TILE_ZOOM = 10
 
@@ -332,7 +335,8 @@ def cog_layer(doc, obj, viz=None, name=None, visible=True, opacity=None, *, time
         speed_viz, particle_viz = wind_vizzes(viz)
         layer_viz = merged_wind_viz(viz, speed_viz, particle_viz)
         reg_viz = {"windParticles": True, **({"bands": viz["bands"]} if viz.get("bands") else {}),
-                   **({"resample": viz["resample"]} if viz.get("resample") is not None else {})}
+                   # wind is a continuous field: bilinear unless the viz says otherwise
+                   "resample": viz["resample"] if viz.get("resample") is not None else WIND_RESAMPLE}
         units = particle_viz["windUnits"]
         # resample is applied on the server to the native cells, in the u/v
         # tiles both the particles and the speed colors read; the client
@@ -825,8 +829,8 @@ class mapper:
         names them otherwise): the speed field and moving particles, as
         geeViz's ``addWindLayer`` draws Earth Engine wind, with the same viz
         keys (``units``, ``min``, ``max``, ``palette``, ``particle*``).
-        ``resample`` (``"nearest"``, the default, ``"bilinear"``, or
-        ``"bicubic"`` / ``"cubic"``) is applied on the server to the file's
+        ``resample`` (``"bilinear"``, the default for wind, ``"nearest"``,
+        or ``"bicubic"`` / ``"cubic"``) is applied on the server to the file's
         own cells, in the u/v tiles that both the speed colors and the
         particles read, so the two always show the same field; under
         nearest the cells stay sharp. The tiles go as fine as the file's
