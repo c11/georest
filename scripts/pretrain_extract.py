@@ -94,13 +94,28 @@ def _frame(ee, pts, init, lead):
     for key, (cid, lead_prop, bands, offset) in MODELS.items():
         ic = ee.ImageCollection(cid).filterDate(init, init.advance(1, "hour")).filter(ee.Filter.eq(lead_prop, lead))
         sizes.append(ic.size())
-        img = ee.Image(ic.first()).select(bands, NAMES)
+        raw = ee.Image(ic.first())
+        if key == "gfs":
+            raw = _gfs_with_dewpoint(ee, raw)
+        img = raw.select(bands, NAMES)
         img = img.addBands(img.select(["t2m", "td2m"]).add(offset), overwrite=True).resample("bilinear")
         imgs.append(img.rename([f"{key}_{n}" for n in NAMES]))
     have = sizes[0].min(sizes[1]).min(sizes[2])
     sampled = ee.Image.cat(imgs).reduceRegions(pts, ee.Reducer.first(), 1000).map(
         lambda f: f.set({"init": init.millis(), "lead": lead}).setGeometry(None))
     return ee.FeatureCollection(ee.Algorithms.If(have.gt(0), sampled, ee.FeatureCollection([])))
+
+
+def _gfs_with_dewpoint(ee, img):
+    """GFS images before about February 2025 have no dewpoint band in Earth
+    Engine; there it is derived from temperature and relative humidity
+    (Magnus, within a few tenths of a degree). Elsewhere GFS's own is kept."""
+    t = img.select("temperature_2m_above_ground")
+    rh = img.select("relative_humidity_2m_above_ground").max(1)
+    gamma = rh.divide(100).log().add(t.multiply(17.625).divide(t.add(243.04)))
+    td = gamma.multiply(243.04).divide(ee.Image(17.625).subtract(gamma)).rename("dew_point_temperature_2m_above_ground")
+    has = img.bandNames().contains("dew_point_temperature_2m_above_ground")
+    return ee.Image(ee.Algorithms.If(has, img, img.addBands(td)))
 
 
 def _months():
