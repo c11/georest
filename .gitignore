@@ -133,3 +133,10 @@ dmypy.json
 
 # Backup archives produced during the geoREST restructure
 *.bak-*.tar.gz
+
+# What the example notebooks write (maps, COGs, images): examples/outputs.
+# georest_example_data is where sample_data downloads the example files
+# outside a development copy. Nothing in examples/ but notebooks, scripts
+# and examples/data is committed.
+/examples/outputs/
+georest_example_data/

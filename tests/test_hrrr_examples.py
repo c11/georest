@@ -28,6 +28,10 @@ def test_the_hrrr_examples_notebook_runs(tmp_path, monkeypatch):
     assert "max_hours is 72" in text  # the guard said why it refused
     if LIVE:
         assert "does not reach" in text
+        # the storm totals go to outputs/ (ignored by git), not beside the notebook
+        assert (tmp_path / "outputs" / "helene_rain_mm.tif").exists()
+        assert (tmp_path / "outputs" / "helene_gust_max_mph.tif").exists()
+    assert not list(tmp_path.glob("*.tif"))
 
 
 def test_the_notebook_has_no_numbered_sections_or_em_dashes():

@@ -24,8 +24,10 @@ def test_the_cloud_native_examples_notebook_runs(tmp_path, monkeypatch):
     client.execute()
     errors = [o for c in nb.cells if c.cell_type == "code" for o in c.get("outputs", []) if o.get("output_type") == "error"]
     assert not errors
-    # the saved page and its tiles were written where the notebook ran
-    assert (tmp_path / "cloud_native_map.html").exists() and any((tmp_path / "cloud_native_map_tiles").rglob("*.png"))
+    # the saved page and its tiles were written to outputs/ (ignored by git), not beside the notebook
+    out = tmp_path / "outputs"
+    assert (out / "cloud_native_map.html").exists() and any((out / "cloud_native_map_tiles").rglob("*.png"))
+    assert not (tmp_path / "cloud_native_map.html").exists()
     # the local plain GeoTIFF was converted, and said so
     text = "".join(o.get("text", "") for c in nb.cells if c.cell_type == "code" for o in c.get("outputs", []))
     assert "to a COG at" in text
