@@ -1,7 +1,6 @@
 """georest.weather.gfs: NOAA's GFS (0.25 degree, global) as one COG per hour,
 read from NOAA's public bucket by byte range like HRRR."""
 import datetime
-import math
 import os
 
 import numpy as np

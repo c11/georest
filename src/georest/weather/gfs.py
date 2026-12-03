@@ -220,9 +220,9 @@ def _prepare_hour(step, bands, bbox, store, name, idx_cache, status):
                 spec = VARIABLES[b]
                 arr[i] = arr[i] * spec.get("scale", 1.0) + spec.get("offset", 0.0)
             out = os.path.join(tmp, "hour.tif")
-            profile = dict(driver="COG", width=arr.shape[2], height=arr.shape[1], count=len(bands), dtype="float32",
-                           crs="EPSG:4326", transform=tr, nodata=float("nan"), compress="DEFLATE", zlevel=1,
-                           predictor=3)
+            profile = {"driver": "COG", "width": arr.shape[2], "height": arr.shape[1], "count": len(bands),
+                       "dtype": "float32", "crs": "EPSG:4326", "transform": tr, "nodata": float("nan"),
+                       "compress": "DEFLATE", "zlevel": 1, "predictor": 3}
             with rasterio.open(out, "w", **profile) as dst:
                 dst.write(np.asarray(arr, "float32"))
                 dst.descriptions = tuple(bands)

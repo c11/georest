@@ -615,10 +615,10 @@ def downscaleWind(region, start, end, method="micromet", resolution=100, out=Non
     if windninja:
         raise TypeError(f"{', '.join(sorted(windninja))} {'is a' if len(windninja) == 1 else 'are'} WindNinja "
                         f"setting(s); pass method='windninja' to use them.")
-    params = dict(curvature_radius=float(curvature_radius), slope_weight=float(slope_weight),
-                  curvature_weight=float(curvature_weight), normalize_percentile=float(normalize_percentile),
-                  z0=z0, z_ref=float(z_ref), shelter_weight=float(shelter_weight),
-                  shelter_distance=float(shelter_distance))
+    params = {"curvature_radius": float(curvature_radius), "slope_weight": float(slope_weight),
+              "curvature_weight": float(curvature_weight), "normalize_percentile": float(normalize_percentile),
+              "z0": z0, "z_ref": float(z_ref), "shelter_weight": float(shelter_weight),
+              "shelter_distance": float(shelter_distance)}
     return _downscale("wind", region, start, end, params, resolution=resolution, out=out, hourStep=hourStep,
                       max_hours=72 if max_hours is None else max_hours, workers=workers, verbose=verbose)
 
