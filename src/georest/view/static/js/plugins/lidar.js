@@ -241,6 +241,133 @@ async function tilePixels(url) {
   return c.getImageData(0, 0, bmp.width, bmp.height);
 }
 
+// ---- Query and Chart area ----
+
+//: the Query tool reads a column this many screen pixels across
+const QUERY_PIXELS = 20;
+
+// The radius of the column a click reads, in meters: QUERY_PIXELS across
+// at this zoom, 1 to 30 m.
+export function queryRadius(lat, zoom) {
+  const mpp = (156543.03392 * Math.cos((lat * Math.PI) / 180)) / 2 ** zoom;
+  return Math.round(Math.min(30, Math.max(1, (mpp * QUERY_PIXELS) / 2)) * 10) / 10;
+}
+
+const classColor = (label) => {
+  const hit = Object.values(ASPRS_CLASSES).find((c) => c.label === label);
+  return hit ? hit.color : OTHER_CLASS.color;
+};
+const classLabel = (c) => (ASPRS_CLASSES[c] || { label: "Class " + c }).label;
+const csvOf = (header, rows) => [header.join(","), ...rows.map((r) => r.map((v) => (/[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : v)).join(","))].join("\n");
+const pctl = (a, q) => {
+  if (!a.length) return 0;
+  const s = Array.from(a).sort((x, y) => x - y);
+  return s[Math.min(s.length - 1, Math.floor(q * (s.length - 1)))];
+};
+
+// The cards for a Query (a column around the click) or Chart area (the
+// points in a polygon) answer from the view server (georest.lidar's
+// column and within): the side view colored as the layer is, the counts by
+// height above ground per class, a heatmap of density (areas), and the
+// summary numbers. opts: point (Query) or label (Chart area).
+export function lidarResults(layer, q, opts = {}) {
+  const pts = q.points;
+  const n = pts.z.length;
+  const where = opts.label ? ` (${opts.label})` : "";
+  const area = q.area_m2 !== undefined;
+  const meta = area ? `${Math.round(q.area_m2).toLocaleString("en-US")} m\u00b2, ${q.n.toLocaleString("en-US")} points`
+    : `${q.radius_m} m around the spot, ${q.n.toLocaleString("en-US")} points`;
+  const base = { layerId: layer.id, actions: ["csv", "png", "expand"], data: { point: opts.point || null } };
+  // the side view, in the layer's colors (a layer's colors: by elevation)
+  const p = { n, z: Float32Array.from(pts.z), hag: Float32Array.from(pts.hag), intensity: Uint16Array.from(pts.intensity),
+    classification: Uint8Array.from(pts.classification),
+    head: { z: [pctl(pts.z, 0.02), pctl(pts.z, 0.98)], height_above_ground: [pctl(pts.hag, 0.02), pctl(pts.hag, 0.98)],
+      intensity: [pctl(pts.intensity, 0.02), pctl(pts.intensity, 0.98)] } };
+  const viz = layer.viz && typeof layer.viz.color === "object" ? { ...layer.viz, color: "height" } : layer.viz || {};
+  const rgba = pointColors(p, viz);
+  const colors = [];
+  for (let i = 0; i < n; i++) colors.push(`rgb(${rgba[4 * i]},${rgba[4 * i + 1]},${rgba[4 * i + 2]})`);
+  const names = pts.classification.map(classLabel);
+  const along = area ? `Distance ${q.axis === "north" ? "north" : "east"} along the area (m)` : "Distance east of the spot (m)";
+  const side = {
+    ...base,
+    id: layer.id + "-lidar-side",
+    title: `${layer.name}: side view${where}`,
+    meta,
+    kind: "figure",
+    data: {
+      ...base.data,
+      traces: [{ type: "scattergl", mode: "markers", x: pts.d, y: pts.z, text: names, marker: { color: colors, size: 3 },
+        hovertemplate: "%{text}<br>%{y:.1f} m<extra></extra>" }],
+      layout: { xaxis: { title: { text: along } }, yaxis: { title: { text: "Elevation (m)" } } },
+      csv: csvOf(["distance_m", "elevation_m", "height_above_ground_m", "class", "intensity"],
+        pts.d.map((d, i) => [d, pts.z[i], pts.hag[i], names[i], pts.intensity[i]])),
+    },
+  };
+  const classes = Object.keys(q.profile.by_class);
+  const prof = {
+    ...base,
+    id: layer.id + "-lidar-profile",
+    title: `${layer.name}: points by height above ground${where}`,
+    meta,
+    kind: "figure",
+    data: {
+      ...base.data,
+      traces: classes.map((c) => ({ type: "bar", orientation: "h", name: c, y: q.profile.height_m, x: q.profile.by_class[c],
+        marker: { color: classColor(c) }, hovertemplate: `${c}<br>%{y} m: %{x} points<extra></extra>` })),
+      layout: { barmode: "stack", showlegend: true, bargap: 0.05, margin: { l: 48, r: 12, t: 28, b: 40 },
+        legend: { orientation: "h", x: 0, y: 1.02, yanchor: "bottom" }, // above the plot, clear of the axis title
+        xaxis: { title: { text: "Points" } }, yaxis: { title: { text: "Height above ground (m)" } } },
+      csv: csvOf(["height_above_ground_m", ...classes], q.profile.height_m.map((h, i) => [h, ...classes.map((c) => q.profile.by_class[c][i])])),
+    },
+  };
+  const out = [side, prof];
+  if (q.heatmap) {
+    const hm = q.heatmap;
+    out.push({
+      ...base,
+      id: layer.id + "-lidar-heat",
+      title: `${layer.name}: point density${where}`,
+      meta,
+      kind: "figure",
+      data: {
+        ...base.data,
+        traces: [{ type: "heatmap", x: hm.d, y: hm.height_m, z: hm.count, colorscale: "Viridis", showscale: false,
+          hovertemplate: "%{x} m along, %{y} m up: %{z} points<extra></extra>" }],
+        layout: { xaxis: { title: { text: along } }, yaxis: { title: { text: "Height above ground (m)" } } },
+        csv: csvOf(["height_above_ground_m", ...hm.d.map((d) => `d_${d}`)], hm.height_m.map((h, i) => [h, ...hm.count[i]])),
+      },
+    });
+  }
+  const s = q.summary;
+  const m = (v) => (v === null || v === undefined ? "None" : `${Number(v).toFixed(1)} m`);
+  const rows = [
+    ["Points", s.points.toLocaleString("en-US")],
+    ["First returns", s.first_returns.toLocaleString("en-US")],
+    ["Tallest", m(s.max_height_m)],
+    ["Mean height (above 2 m)", m(s.mean_height_m)],
+    ["95th percentile height (above 2 m)", m(s.p95_height_m)],
+    ["Canopy cover", s.canopy_cover === null ? "None" : `${Math.round(s.canopy_cover * 100)}%`],
+    ["Ground elevation", m(s.ground_elevation_m)],
+    ...Object.entries(s.classes).map(([k, v]) => [k, `${v.toLocaleString("en-US")} points`]),
+  ];
+  out.push({ ...base, id: layer.id + "-lidar-summary", title: `${layer.name}: summary${where}`, meta, kind: "table",
+    actions: ["copy", "csv"], data: { ...base.data, rows } });
+  return out;
+}
+
+const serverOf = (layer) => {
+  const lidar = (layer.item && layer.item.lidar) || {};
+  return `${String(lidar.base || "").replace(/\/$/, "")}/cog/lidar/${encodeURIComponent(lidar.id)}`;
+};
+
+// Where a click in 3D queries (the ground, surface or point deck.gl picked
+// under it), when the Query tool is on; null otherwise.
+export function queryAt(info, tool) {
+  if (tool !== "query" || !info || !Array.isArray(info.coordinate)) return null;
+  return { lat: info.coordinate[1], lng: info.coordinate[0] };
+}
+
 // The budgets a view loads in: a quick coarse preview (a sixth of the
 // budget, from the files' top levels), then the full budget. Small budgets
 // load in one pass.
@@ -503,9 +630,10 @@ function labelsLayer(deck, state, ground) {
 }
 
 // Tiles drawn as flat images.
-function tileLayer(deck, id, urlFor, opacity, maxZoom, parameters) {
+function tileLayer(deck, id, urlFor, opacity, maxZoom, parameters, pickable) {
   return new deck.TileLayer({
     id,
+    pickable: !!pickable,
     tileSize: 256,
     minZoom: 0,
     maxZoom,
@@ -537,8 +665,9 @@ export function layers3d(deck, state, drapes, active, ground) {
         elevationDecoder: terrainDecoder(state.exaggeration, ground),
         meshMaxError: TERRAIN_MESH_ERROR_M, // deck.gl's default, 4 m, shows through draped lidar
         strategy: "no-overlap",
+        pickable: true, // a click with the Query tool queries the ground
       })
-    : tileLayer(deck, "basemap-" + baseUrl, fill(baseUrl), 1, baseMax);
+    : tileLayer(deck, "basemap-" + baseUrl, fill(baseUrl), 1, baseMax, undefined, true);
   // rasters and point layers stacked as the layer list has them (state.order,
   // top first; layers it does not name: rasters at the bottom, points on top)
   const pts = [...active.entries()].map(([id, a]) => [id, a, a.last()]).filter(([, , p]) => p && p.n);
@@ -565,6 +694,7 @@ export function layers3d(deck, state, drapes, active, ground) {
       pointSize: (it.a.viz && it.a.viz.pointSize) || 2,
       sizeUnits: "pixels",
       opacity: it.a.opacity ? it.a.opacity() : 1,
+      pickable: true,
     });
   });
   return [floor, ...drawn, labelsLayer(deck, state, ground)].filter(Boolean); // no labels, or a drape without a tile template
@@ -638,6 +768,7 @@ function surfaceLayer(deck, it, state, ground, baseUrl) {
     texture,
     elevationDecoder: { ...dec, offset: dec.offset + SURFACE_LIFT_M },
     meshMaxError: 0.5, // fine enough for roofs and crowns
+    pickable: true,
     strategy: "no-overlap",
     opacity: it.a.opacity ? it.a.opacity() : 1,
   });
@@ -702,6 +833,15 @@ async function open3d(ctx, opts) {
     controller: true,
     onViewStateChange: ({ viewState }) => {
       current = viewState;
+    },
+    // a click with the Query tool queries the spot, as a click on the 2D map does
+    onClick: (info) => {
+      // the spot the click hit, from the depth of what is drawn there (a
+      // click's own coordinate is where its ray meets sea level, kilometers off)
+      const hit = view.pickObject({ x: info.x, y: info.y, radius: 2, unproject3D: true });
+      const at = queryAt(hit, ctx.store.get().tool);
+      const g = globalThis.google && globalThis.google.maps;
+      if (at && g) g.event.trigger(gmap, "click", { latLng: new g.LatLng(at.lat, at.lng) });
     },
     layers: layers(),
   });
@@ -915,6 +1055,23 @@ export const lidarPlugin = {
   kinds: ["lidar"],
   needsEE: false,
   ownsViz: true,
+  // Query: the column of points around the click, about QUERY_PIXELS across
+  async query(target, layer, point, qctx) {
+    const f = qctx.fetch || fetch;
+    const radius = queryRadius(point.lat, qctx.zoom || 18);
+    const res = await f(`${serverOf(layer)}/column?lon=${point.lng}&lat=${point.lat}&radius=${radius}`);
+    if (!res.ok) throw new Error(await res.text());
+    return lidarResults(layer, await res.json(), { point });
+  },
+  // Chart area: the points inside the area
+  async chart(layer, area, cctx) {
+    const f = cctx.fetch || fetch;
+    const res = await f(`${serverOf(layer)}/area`, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ geometry: area.geojson }) });
+    if (!res.ok) throw new Error(await res.text());
+    const q = await res.json();
+    return { results: () => lidarResults(layer, q, { label: area.label }) };
+  },
   async draw(r, item, ctx) {
     const lidar = item && item.lidar;
     if (!lidar || !lidar.base) throw new Error("Lidar points are read from the view server; an exported page cannot draw them.");

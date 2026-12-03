@@ -398,3 +398,76 @@ test("every terrain layer starts knowing the ground's height, so the tiles under
     assert.ok(lo < 1650 && hi > 1650 && hi - lo < 5000, l.props.id);
   }
 });
+
+// what /cog/lidar/<id>/column answers (georest.lidar.LidarPoints.column)
+const COLUMN = {
+  n: 3, lon: -105.296, lat: 40.002, radius_m: 8,
+  points: { d: [-2, 0, 3], z: [1700, 1712, 1715], hag: [0, 12, 15], classification: [2, 5, 5], intensity: [10, 20, 30] },
+  profile: { height_m: [0.5, 12.5, 15.5], count: [1, 1, 1], by_class: { Ground: [1, 0, 0], "High vegetation": [0, 1, 1] } },
+  summary: { points: 3, first_returns: 2, max_height_m: 15, mean_height_m: 13.5, p95_height_m: 14.85, canopy_cover: 1, ground_elevation_m: 1700, classes: { Ground: 1, "High vegetation": 2 } },
+};
+
+test("a lidar query shows the column's side view, its profile by height, and a summary", async () => {
+  const { lidarResults } = await import("../../../src/georest/view/static/js/plugins/lidar.js");
+  const layer = { id: "l1", name: "Lidar", viz: { color: "height" } };
+  const [side, prof, table] = lidarResults(layer, COLUMN, { point: { lat: 40.002, lng: -105.296 } });
+  assert.equal(side.kind, "figure");
+  const t = side.data.traces[0];
+  assert.deepEqual(t.x, [-2, 0, 3]);
+  assert.deepEqual(t.y, [1700, 1712, 1715]);
+  assert.equal(t.marker.color.length, 3); // colored as the layer is
+  assert.match(side.data.layout.xaxis.title.text, /east/);
+  assert.match(side.data.csv, /^distance_m,elevation_m,height_above_ground_m,class,intensity\n-2,1700,0,Ground,10/);
+  // the profile: one bar trace per class, in the class's color, stacked
+  assert.deepEqual(prof.data.traces.map((x) => x.name), ["Ground", "High vegetation"]);
+  assert.equal(prof.data.traces[1].marker.color, ASPRS_CLASSES[5].color);
+  assert.equal(prof.data.layout.barmode, "stack");
+  assert.equal(table.kind, "table");
+  const rows = Object.fromEntries(table.data.rows);
+  assert.equal(rows["Canopy cover"], "100%");
+  assert.equal(rows["Tallest"], "15.0 m");
+  assert.match(table.meta, /8 m/); // the radius read
+});
+
+test("chart area adds a heatmap of point density by distance and height", async () => {
+  const { lidarResults } = await import("../../../src/georest/view/static/js/plugins/lidar.js");
+  const area = { ...COLUMN, area_m2: 20000, axis: "north", heatmap: { d: [5, 15], height_m: [0.5, 12.5], count: [[3, 1], [0, 2]] } };
+  const out = lidarResults({ id: "l1", name: "Lidar", viz: {} }, area, { label: "My area" });
+  const heat = out.find((r) => r.data && r.data.traces && r.data.traces[0].type === "heatmap");
+  assert.ok(heat);
+  assert.deepEqual(heat.data.traces[0].z, [[3, 1], [0, 2]]);
+  assert.match(out[0].data.layout.xaxis.title.text, /north/);
+  assert.ok(out.every((r) => r.title.includes("My area")));
+});
+
+test("the query reads a column about 20 pixels across, whatever the zoom", async () => {
+  const { queryRadius } = await import("../../../src/georest/view/static/js/plugins/lidar.js");
+  assert.ok(queryRadius(40, 18) > 2 && queryRadius(40, 18) < 6);
+  assert.equal(queryRadius(40, 10), 30); // at most 30 m
+  assert.equal(queryRadius(40, 22), 1); // at least 1 m
+});
+
+test("lidar layers answer Query and Chart area", () => {
+  const store = createStore();
+  const api = createMapApi(store, {});
+  const doc = { geoview: 1, cog: { base: "http://127.0.0.1:9" }, layers: [{ id: "l1", type: "lidar.points", name: "Lidar", visible: true, viz: {}, source: { id: "abc", bounds: [-105.3, 40, -105.2, 40.1] } }] };
+  applyDocument({ api }, doc, {});
+  const [layer] = store.get().layers;
+  assert.equal(layer.queryable, true);
+  assert.equal(layer.chartable, true);
+  assert.equal(typeof lidarPlugin.query, "function");
+  assert.equal(typeof lidarPlugin.chart, "function");
+});
+
+test("in 3D a click with the Query tool queries the ground, surface or point under it", async () => {
+  const { queryAt } = await import("../../../src/georest/view/static/js/plugins/lidar.js");
+  assert.deepEqual(queryAt({ coordinate: [-105.29, 40.0, 1900] }, "query"), { lat: 40.0, lng: -105.29 });
+  assert.equal(queryAt({ coordinate: [-105.29, 40.0] }, "chart"), null); // only the Query tool
+  assert.equal(queryAt({ coordinate: null }, "query"), null); // nothing under the click (the sky)
+  // what can be clicked: the terrain, the points
+  const p = parsePoints(encode(HEAD, PTS));
+  p.colors = pointColors(p, {});
+  const out = layers3d(fakeDeck, { exaggeration: 1, relief: true, base: "imagery" }, [], new Map([["l1", { viz: {}, last: () => p }]]), 1650);
+  assert.equal(out[0].props.pickable, true);
+  assert.equal(out.find((l) => l.kind === "PointCloudLayer").props.pickable, true);
+});

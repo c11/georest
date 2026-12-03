@@ -98,6 +98,26 @@ def lidar_points(sid, q):
     return 200, encode_points(pts, head), "application/octet-stream", dict(CORS)
 
 
+def lidar_query(sid, what, q, body):
+    """Query (``column``: the points around a spot) and Chart area
+    (``area``: the points in a polygon) on lidar points, as JSON."""
+    src = LIDAR.get(sid)
+    if src is None:
+        raise NotFound()
+    if what == "column":
+        try:
+            lon, lat = float(q["lon"][0]), float(q["lat"][0])
+            radius = float((q.get("radius") or ["5"])[0])
+        except (KeyError, ValueError):
+            raise BadRequest("lon, lat (degrees) and radius (meters)") from None
+        return _json(src.column(lon, lat, radius))
+    try:
+        geometry = json.loads(body or b"{}")["geometry"]
+    except (ValueError, KeyError):
+        raise BadRequest('a JSON body {"geometry": GeoJSON polygon}') from None
+    return _json(src.within(geometry))
+
+
 def lidar_surface(sid, z, x, y):
     """The lidar's surface model on one web map tile, as Terrarium heights
     (what a 3D view lays imagery on)."""
@@ -249,6 +269,8 @@ def handle(method, path, query, body=None):
             return tile(parts[1], parts[2], parts[3], parts[4][:-4])
         if method == "GET" and len(parts) == 3 and parts[:2] == ["cog", "lidar"]:
             return lidar_points(parts[2], q)
+        if len(parts) == 4 and parts[:2] == ["cog", "lidar"] and (method, parts[3]) in (("GET", "column"), ("POST", "area")):
+            return lidar_query(parts[2], parts[3], q, body)
         if method == "GET" and len(parts) == 7 and parts[:2] == ["cog", "lidar"] and parts[3] == "surface":
             return lidar_surface(parts[2], parts[4], parts[5], parts[6].removesuffix(".png"))
         if method == "GET" and parts == ["cog", "point"]:

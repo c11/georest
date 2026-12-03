@@ -482,3 +482,77 @@ def test_rasters_are_made_while_python_is_shutting_down(stand_ins, tmp_path, mon
     monkeypatch.setattr(concurrent.futures, "ThreadPoolExecutor", Refused)
     files = lidar.rasters(REGION, resolution=1.0, out=str(tmp_path), verbose=False)
     assert len(files) == 2
+
+
+# ---------------------------------------------------------------- query and chart area
+
+@pytest.fixture
+def fixed_scene(point_stand_ins, monkeypatch):
+    """The scene laid over REGION once (not over each asked box): a 10 m
+    tree at x 25-50%, y 50-75% of the region, ground at 100 m."""
+    def read(href, bbox, crs, spacing):
+        pts = scene()
+        w, s, e, n = REGION
+        x, y = w + pts["x"] / 20 * (e - w), s + pts["y"] / 20 * (n - s)
+        keep = (x >= bbox[0]) & (x <= bbox[2]) & (y >= bbox[1]) & (y <= bbox[3])
+        return {k: (v[keep] if hasattr(v, "__len__") else v) for k, v in {**pts, "x": x, "y": y}.items()}
+    monkeypatch.setattr(lidar, "_read_tile", read)
+    w, s, e, n = REGION
+    return (w + 0.375 * (e - w), s + 0.625 * (n - s))  # the tree's middle
+
+
+def test_a_column_is_every_point_within_a_radius_with_its_profile(fixed_scene):
+    lon, lat = fixed_scene
+    q = lidar.LidarPoints(REGION).column(lon, lat, radius=15)
+    p = q["points"]
+    assert q["n"] == len(p["z"]) > 0 and q["radius_m"] == 15
+    assert max(abs(d) for d in p["d"]) <= 15  # the side view's distance, east of the spot, in meters
+    tops = [h for h, z in zip(p["hag"], p["z"]) if z > 105]
+    assert tops and all(abs(h - 10) < 0.5 for h in tops)
+    s = q["summary"]
+    assert s["max_height_m"] == pytest.approx(10, abs=0.5)
+    assert s["canopy_cover"] == pytest.approx(1.0)  # every first return is a tree top
+    assert s["ground_elevation_m"] == pytest.approx(100, abs=0.5)
+    assert s["classes"] == {"Unclassified": len(tops), "Ground": q["n"] - len(tops)}
+    prof = q["profile"]  # counts by height above ground, per class
+    assert len(prof["height_m"]) == len(prof["count"]) and sum(prof["count"]) == q["n"]
+    assert set(prof["by_class"]) == {"Unclassified", "Ground"}
+
+
+def test_chart_area_profiles_the_points_inside_a_polygon(fixed_scene):
+    w, s, e, n = REGION
+    ring = [[w, s], [e, s], [e, n], [w, n], [w, s]]
+    q = lidar.LidarPoints(REGION).within({"type": "Polygon", "coordinates": [ring]})
+    sm = q["summary"]
+    assert sm["max_height_m"] == pytest.approx(10, abs=0.5)
+    assert sm["canopy_cover"] == pytest.approx(0.0625, abs=0.01)  # the tree covers a sixteenth of the area
+    assert q["area_m2"] == pytest.approx(lidar._area_m2(REGION), rel=0.01)
+    hm = q["heatmap"]  # point density by distance along the area and height above ground
+    assert len(hm["count"]) == len(hm["height_m"]) and len(hm["count"][0]) == len(hm["d"])
+    # half the region: only the tree's half is inside
+    half = [[w, s], [w + (e - w) / 2, s], [w + (e - w) / 2, n], [w, n], [w, s]]
+    q2 = lidar.LidarPoints(REGION).within({"type": "Polygon", "coordinates": [half]})
+    assert q2["summary"]["canopy_cover"] == pytest.approx(0.125, abs=0.02)
+
+
+def test_query_and_chart_area_routes(fixed_scene):
+    import json
+
+    from georest.view import _cogroutes
+    lon, lat = fixed_scene
+    sid = _cogroutes.register_lidar(lidar.LidarPoints(REGION))
+    status, body, ctype, _ = _cogroutes.handle("GET", f"/cog/lidar/{sid}/column", f"lon={lon}&lat={lat}&radius=15")
+    assert status == 200 and ctype.startswith("application/json")
+    assert json.loads(body)["summary"]["max_height_m"] == pytest.approx(10, abs=0.5)
+    w, s, e, n = REGION
+    poly = {"type": "Polygon", "coordinates": [[[w, s], [e, s], [e, n], [w, n], [w, s]]]}
+    status, body, _, _ = _cogroutes.handle("POST", f"/cog/lidar/{sid}/area", "", json.dumps({"geometry": poly}).encode())
+    assert status == 200 and json.loads(body)["summary"]["canopy_cover"] == pytest.approx(0.0625, abs=0.01)
+
+
+def test_chart_area_takes_an_uploaded_feature_collection(fixed_scene):
+    w, s, e, n = REGION
+    half = {"type": "Polygon", "coordinates": [[[w, s], [w + (e - w) / 2, s], [w + (e - w) / 2, n], [w, n], [w, s]]]}
+    fc = {"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {}, "geometry": half}]}
+    q = lidar.LidarPoints(REGION).within(fc)
+    assert q["summary"]["canopy_cover"] == pytest.approx(0.125, abs=0.02)

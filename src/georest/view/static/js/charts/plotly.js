@@ -193,3 +193,34 @@ export async function chartPng(el, filename, theme, r) {
   downloadUrl(url, filename + ".png");
   return url;
 }
+
+// ---- figures: a query or chart card that brings its own Plotly traces ----
+
+// A figure's layout with the viewer's theme: transparent ground, the theme's
+// font and ink, grid lines in its line color. The figure's own settings
+// (titles, barmode, ranges) are kept.
+export function figureLayout(layout, theme) {
+  layout = layout || {};
+  const axis = (a) => ({ gridcolor: theme.line, zerolinecolor: theme.line, linecolor: theme.line, automargin: true,
+    tickfont: { size: 10, color: theme.mute }, ...(a || {}),
+    title: { font: { size: 11, color: theme.mute }, ...((a && a.title) || {}) } });
+  return {
+    margin: { l: 48, r: 12, t: 8, b: 40 },
+    showlegend: false,
+    ...layout,
+    paper_bgcolor: "rgba(0,0,0,0)",
+    plot_bgcolor: "rgba(0,0,0,0)",
+    font: { family: theme.font, color: theme.ink, size: 11 },
+    xaxis: axis(layout.xaxis),
+    yaxis: axis(layout.yaxis),
+  };
+}
+
+// Draw a figure result (r.data.traces, r.data.layout) into el.
+export function renderFigure(el, r, theme, opts = {}) {
+  if (!window.Plotly) return null;
+  const layout = figureLayout(r.data.layout, theme);
+  if (opts.big) layout.height = 560;
+  window.Plotly.react(el, r.data.traces, layout, { displayModeBar: false, responsive: true });
+  return el;
+}

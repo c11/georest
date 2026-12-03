@@ -495,6 +495,60 @@ class LidarPoints:
         self.collection = collection
         self.tiles = tiles[tiles["collection_label"] == collection].reset_index(drop=True)
 
+    def column(self, lon, lat, radius=5.0):
+        """Every point within ``radius`` meters of (lon, lat), at full
+        density: the Query tool's answer. A dict with the side view's points
+        (``d``: meters east of the spot), the profile by height above
+        ground, and a summary (heights, canopy cover, ground, classes)."""
+        import numpy as np
+        radius = float(radius)
+        reach = radius + max(10.0, 2 * radius)  # ground around it, for heights above ground
+        dlat = reach / 110_540
+        dlon = reach / (111_320 * max(math.cos(math.radians(lat)), 1e-6))
+        pts = _points_in(self, (lon - dlon, lat - dlat, lon + dlon, lat + dlat), MIN_SPACING)
+        dx, dy = _meters(pts["x"], pts["y"], lon, lat)
+        inside = dx ** 2 + dy ** 2 <= radius ** 2
+        out = _profile({k: v[inside] for k, v in pts.items()}, np.asarray(dx)[inside])
+        return {**out, "lon": lon, "lat": lat, "radius_m": radius}
+
+    def within(self, geometry, max_points=500_000):
+        """The points inside a polygon (GeoJSON), thinned evenly to about
+        ``max_points``: Chart area's answer. As :meth:`column`, with the side
+        view along the polygon's longer side (``d`` from its west or south
+        edge), the area, and a heatmap of point counts by distance and height
+        above ground."""
+        import numpy as np
+        rings = _rings(geometry)
+        xs = [x for r in rings for x, _ in r]
+        ys = [y for r in rings for _, y in r]
+        box = (max(min(xs), self.bbox[0]), max(min(ys), self.bbox[1]), min(max(xs), self.bbox[2]), min(max(ys), self.bbox[3]))
+        lon0, lat0 = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
+        area = 0.0
+        for ring in rings:
+            mx, my = _meters([p[0] for p in ring], [p[1] for p in ring], lon0, lat0)
+            area += abs(float(np.dot(mx, np.roll(my, -1)) - np.dot(my, np.roll(mx, -1)))) / 2
+        if box[2] <= box[0] or box[3] <= box[1]:
+            pts = {k: np.zeros(0) for k in ("x", "y", "z", "hag", "classification", "intensity", "return_number")}
+        else:
+            spacing = max(MIN_SPACING, (area / max_points) ** 0.5)
+            pts = _points_in(self, box, spacing * POINT_READ_FACTOR)
+            inside = _inside(pts["x"], pts["y"], rings)
+            pts = {k: v[inside] for k, v in pts.items()}
+        wide, tall = _meters([min(xs), max(xs)], [min(ys), max(ys)], min(xs), min(ys))
+        ex, ny = _meters(pts["x"], pts["y"], min(xs), min(ys))
+        d = np.asarray(ex if wide[1] >= tall[1] else ny, "float64")
+        out = _profile(pts, d)
+        edges, step = _height_bins(pts["hag"])
+        span = float(max(wide[1], tall[1])) or 1.0
+        nd = 50
+        di = np.clip((d / span * nd).astype(int), 0, nd - 1)
+        hi = np.clip(((pts["hag"] - edges[0]) / step).astype(int), 0, len(edges) - 2)
+        grid = np.zeros((len(edges) - 1, nd), int)
+        np.add.at(grid, (hi, di), 1)
+        out["heatmap"] = {"d": [round(span * (i + 0.5) / nd, 2) for i in range(nd)],
+                          "height_m": [round(float(v), 2) for v in edges[:-1] + step / 2], "count": grid.tolist()}
+        return {**out, "area_m2": round(area, 1), "axis": "east" if wide[1] >= tall[1] else "north"}
+
     def read(self, view, max_points=300_000, workers=4):
         """The points within ``view`` (a degree box) and this area, at most
         ``max_points`` (thinned evenly past it): ``(points, header)`` with
@@ -546,6 +600,111 @@ class LidarPoints:
 
 
 _SURFACE_COGS: dict = {}
+# ---------------------------------------------------------------- query and chart area
+
+#: ASPRS class names, for query and chart summaries (the viewer's legend has the same)
+CLASS_NAMES = {0: "Never classified", 1: "Unclassified", 2: "Ground", 3: "Low vegetation", 4: "Medium vegetation",
+               5: "High vegetation", 6: "Building", 7: "Low noise", 9: "Water", 10: "Rail", 11: "Road surface",
+               13: "Wire guard", 14: "Wire conductor", 15: "Transmission tower", 17: "Bridge deck", 18: "High noise"}
+#: the most points a query or chart sends for its side view (the summaries use them all)
+CHART_POINTS = 20_000
+#: a first return this far above the ground counts as canopy (the usual 2 m)
+CANOPY_M = 2.0
+
+
+def _meters(lon, lat, lon0, lat0):
+    """East and north offsets from (lon0, lat0), in meters."""
+    import numpy as np
+    return ((np.asarray(lon) - lon0) * 111_320 * math.cos(math.radians(lat0)),
+            (np.asarray(lat) - lat0) * 110_540)
+
+
+def _rings(geometry):
+    """A GeoJSON Polygon's or MultiPolygon's rings (a Feature's geometry
+    too, and every polygon of a FeatureCollection, as an uploaded area is)."""
+    if isinstance(geometry, dict) and geometry.get("type") == "FeatureCollection":
+        return [r for f in geometry.get("features") or [] for r in _rings(f)]
+    g = geometry.get("geometry", geometry) if isinstance(geometry, dict) else geometry
+    if not isinstance(g, dict) or g.get("type") not in ("Polygon", "MultiPolygon"):
+        raise ValueError("geometry: a GeoJSON Polygon or MultiPolygon")
+    polys = [g["coordinates"]] if g["type"] == "Polygon" else g["coordinates"]
+    return [[(float(x), float(y)) for x, y, *_ in ring] for poly in polys for ring in poly]
+
+
+def _inside(x, y, rings):
+    """Which points fall inside the rings (even-odd, so holes are left out)."""
+    import numpy as np
+    x, y = np.asarray(x), np.asarray(y)
+    out = np.zeros(len(x), bool)
+    for ring in rings:
+        for (x1, y1), (x2, y2) in zip(ring, ring[1:] + ring[:1]):
+            crosses = (y1 > y) != (y2 > y)
+            with np.errstate(divide="ignore", invalid="ignore"):
+                at = x1 + (y - y1) * (x2 - x1) / (y2 - y1)
+            out ^= crosses & (x < at)
+    return out
+
+
+def _height_bins(hag):
+    """Height above ground bins: half a meter for low cover, a meter above 10 m."""
+    import numpy as np
+    step = 0.5 if (len(hag) and np.nanmax(hag) <= 10) else 1.0
+    lo = math.floor(np.nanmin(hag) / step) * step if len(hag) else 0.0
+    hi = math.floor(np.nanmax(hag) / step) * step + step if len(hag) else step
+    return np.arange(lo, hi + step / 2, step), step
+
+
+def _profile(pts, d):
+    """What query and chart area show for some points: the side view
+    (distance ``d`` along it, elevation, height above ground, class), counts
+    by height above ground (per class), and summary numbers."""
+    import numpy as np
+    hag, z, cls = pts["hag"], pts["z"], pts["classification"]
+    n = int(len(z))
+    names = np.array([CLASS_NAMES.get(int(c), f"Class {int(c)}") for c in cls]) if n else np.array([], str)
+    edges, step = _height_bins(hag)
+    which = np.clip(((hag - edges[0]) / step).astype(int), 0, len(edges) - 2) if n else np.zeros(0, int)
+    centers = edges[:-1] + step / 2
+    by_class = {str(c): np.bincount(which[names == c], minlength=len(centers)).tolist() for c in sorted(set(names))}
+    first = pts["return_number"] == 1
+    canopy = first & (hag > CANOPY_M)
+    high = hag[hag > CANOPY_M]
+    ground = z[cls == 2] if (cls == 2).any() else z[hag <= np.percentile(hag, 5)] if n else z
+    pick = np.sort(np.random.default_rng(0).choice(n, CHART_POINTS, replace=False)) if n > CHART_POINTS else slice(None)
+    r2 = lambda a: [round(float(v), 2) for v in a]  # noqa: E731
+    return {
+        "n": n,
+        "points": {"d": r2(d[pick]), "z": r2(z[pick]), "hag": r2(hag[pick]),
+                   "classification": [int(c) for c in cls[pick]], "intensity": [int(v) for v in pts["intensity"][pick]]},
+        "profile": {"height_m": r2(centers), "count": np.bincount(which, minlength=len(centers)).tolist(),
+                    "by_class": by_class},
+        "summary": {
+            "points": n,
+            "first_returns": int(first.sum()),
+            "max_height_m": round(float(hag.max()), 2) if n else None,
+            "mean_height_m": round(float(high.mean()), 2) if len(high) else None,
+            "p95_height_m": round(float(np.percentile(high, 95)), 2) if len(high) else None,
+            "canopy_cover": round(float(canopy.sum() / first.sum()), 4) if first.any() else None,
+            "ground_elevation_m": round(float(np.median(ground)), 2) if len(ground) else None,
+            "classes": {str(k): int(v) for k, v in zip(*np.unique(names, return_counts=True))} if n else {},
+        },
+    }
+
+
+def _points_in(src, box, spacing):
+    """``src``'s points in ``box`` (degrees), noise left out, each with its
+    height above ground (from every point read, ground cells a few spacings
+    across)."""
+    import numpy as np
+    parts = _map_tiles(lambda h: _read_tile(h, box, "EPSG:4326", spacing), src.tiles["href"], 4)
+    pts = {k: np.concatenate([p[k] for p in parts]) for k in parts[0]}
+    keep = ~np.isin(pts["classification"], NOISE_CLASSES)
+    pts = {k: np.asarray(v)[keep] for k, v in pts.items()}
+    pts["z"] = pts["z"].astype("float64")
+    pts["hag"], _ = _height_above_ground(pts["x"], pts["y"], pts["z"], pts["classification"], max(2.0, 3 * spacing))
+    return pts
+
+
 #: below any ground: where a surface tile has no lidar, the 3D view's own
 #: terrain shows instead
 BURIED_M = -1000.0

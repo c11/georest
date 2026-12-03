@@ -9,7 +9,7 @@ import { formatArea, smartToFixed } from "../util.js";
 import { breakLabels, resultCsv, resultText, isInfoWindowMode } from "../engine/query.js";
 import { chartCsv } from "../engine/areachart.js";
 import { chartTheme } from "../charts/theme.js";
-import { renderChart, chartPng } from "../charts/plotly.js";
+import { renderChart, chartPng, renderFigure } from "../charts/plotly.js";
 import { renderSankey, sankeyPng } from "../charts/sankey.js";
 
 const ACTIONS = {
@@ -254,6 +254,20 @@ function areaChartBody(r, settings) {
   return b;
 }
 
+// A figure card (a plug-in's own Plotly traces: lidar's side view, profile
+// and heatmap), drawn at the card's width.
+function figureBody(r) {
+  const b = el("div", "qa");
+  const chart = el("div", "achart");
+  const plotEl = el("div", "achart-plot");
+  chart.appendChild(plotEl);
+  b.appendChild(chart);
+  b._chart = plotEl;
+  b._plot = () => renderFigure(plotEl, r, chartTheme());
+  b._dispose = followWidth(chart, () => plotEl);
+  return b;
+}
+
 function tableBody(r) {
   const b = el("div", "qt");
   if (!r.data.rows.length) {
@@ -324,6 +338,8 @@ export function mountOutput(store, { mountEl, whereEl, busyEl, notify, query, me
     if (name === "copy") {
       const text = r.kind === "measure" ? r.data.text : resultText(r);
       if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(() => say("Copied " + r.title), () => say("Copy is not allowed here"));
+    } else if (name === "csv" && r.kind === "figure") {
+      download(safeName(r.title + nameEnd(r)) + ".csv", r.data.csv || "", "text/csv;charset=utf-8");
     } else if (name === "csv" && isAreaChart(r)) {
       download(chartFileName(r) + ".csv", chartCsv(r), "text/csv;charset=utf-8");
     } else if (name === "csv") {
@@ -344,6 +360,7 @@ export function mountOutput(store, { mountEl, whereEl, busyEl, notify, query, me
 
   function buildBody(r) {
     if (isAreaChart(r)) return areaChartBody(r, settings());
+    if (r.kind === "figure") return figureBody(r);
     if (r.kind === "measure") return measureBody(r);
     if (r.kind === "series") return seriesBody(r, settings());
     if (r.kind === "table") return tableBody(r);
@@ -414,6 +431,11 @@ export function mountOutput(store, { mountEl, whereEl, busyEl, notify, query, me
       body.replaceChildren(chart);
       modal.showModal();
       plot(chart, r, settings(), true);
+    } else if (r.kind === "figure") {
+      const chart = el("div", "achart big");
+      body.replaceChildren(chart);
+      modal.showModal();
+      renderFigure(chart, r, chartTheme(), { big: true });
     } else if (r.kind === "chart") {
       const chart = el("div", "achart big");
       body.replaceChildren(chart);
