@@ -165,7 +165,7 @@ class TestNoThirdPartyImports(unittest.TestCase):
     #: find_collections asks several catalogs at once (concurrent.futures);
     #: coverage samples footprints with numpy (pandas brings it).
     CLOUD_EXTRA = {"pandas", "concurrent", "numpy"}
-    #: hrrr and windninja: GRIB2 and COGs with the cog extra's rasterio;
+    #: weather (hrrr, windninja, downscale): GRIB2 and COGs with the cog extra's rasterio;
     #: google-cloud-storage only to write gs://, IPython only for the
     #: notebook status bar, both inside functions
     HRRR_EXTRA = COG_EXTRA | {"google", "IPython", "glob", "shutil", "subprocess", "tempfile"}
@@ -197,7 +197,7 @@ class TestNoThirdPartyImports(unittest.TestCase):
             return self.ALLOWED | self.COG_EXTRA
         if "cloud" in path.parts:
             return self.ALLOWED | self.CLOUD_EXTRA
-        if path.name in ("hrrr.py", "windninja.py") and path.parent.name == "georest":
+        if "weather" in path.parts:
             return self.ALLOWED | self.HRRR_EXTRA
         return self.ALLOWED
 

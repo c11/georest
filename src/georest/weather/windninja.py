@@ -6,7 +6,7 @@ bends it, speeding it over ridges and channeling it down canyons, at
 around 100 m. HRRR's 3 km grid cannot resolve that. :func:`getWindNinja`
 chains the two:
 
-1. :func:`georest.hrrr.getHRRR` writes each hour's HRRR wind,
+1. :func:`georest.weather.hrrr.getHRRR` writes each hour's HRRR wind,
 2. an elevation grid for the region comes from USGS 3DEP's public ArcGIS
    ImageServer (:data:`DEM_URL`), at about 30 m, reprojected onto a
    transverse Mercator grid centered on the region, so grid north is true
@@ -61,7 +61,7 @@ import tempfile
 import time
 
 from . import hrrr
-from .esri.services import exportImage
+from ..esri.services import exportImage
 
 #: Part of every file name. v2: elevation from 3DEP's ImageServer (v1, in
 #: geeViz, took it from Earth Engine).
@@ -307,7 +307,7 @@ def getWindNinja(region, start, end, resolution=100, vegetation="grass", height=
     Args:
         region: ``[west, south, east, north]`` in degrees, or a GeoJSON
             geometry or Feature (its bounds). Lower 48 US states only (HRRR).
-        start, end: The window, as for :func:`georest.hrrr.getHRRR`
+        start, end: The window, as for :func:`georest.weather.hrrr.getHRRR`
             (``[start, end)``, UTC unless the value has an offset).
         resolution: WindNinja's mesh resolution in meters (default 100).
         vegetation: ``"grass"``, ``"brush"`` or ``"trees"``: the surface
@@ -326,13 +326,13 @@ def getWindNinja(region, start, end, resolution=100, vegetation="grass", height=
         verbose: Print the plan and progress.
 
     Returns:
-        :class:`georest.hrrr.HRRRFiles` of ``u`` and ``v``, with ``getHRRR``'s
+        :class:`georest.weather.hrrr.HRRRFiles` of ``u`` and ``v``, with ``getHRRR``'s
         table plus ``resolution``, ``vegetation``, ``height`` and
         ``hrrr_file`` (the HRRR hour it started from).
 
     Example::
 
-        from georest.windninja import getWindNinja
+        from georest.weather.windninja import getWindNinja
         from georest.view import Map
 
         marshall = [-105.40, 39.88, -105.08, 40.06]

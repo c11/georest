@@ -758,7 +758,7 @@ def getHRRR(region, start, end, variables=None, out=None, hourStep=1, now=None, 
 
     Example::
 
-        from georest.hrrr import getHRRR
+        from georest.weather.hrrr import getHRRR
         from georest.view import Map
 
         marshall = [-105.40, 39.88, -105.08, 40.06]

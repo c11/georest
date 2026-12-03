@@ -1,4 +1,4 @@
-"""georest.windninja: HRRR winds downscaled over terrain by WindNinja.
+"""georest.weather.windninja: HRRR winds downscaled over terrain by WindNinja.
 
 Offline tests need no WindNinja and no network: HRRR, the 3DEP elevation and
 WindNinja's process are stood in for, so what is tested is the wiring between
@@ -15,8 +15,8 @@ import pytest
 
 pytest.importorskip("rasterio")
 
-from georest import hrrr  # noqa: E402
-from georest import windninja as wn  # noqa: E402
+from georest.weather import hrrr  # noqa: E402
+from georest.weather import windninja as wn  # noqa: E402
 
 MARSHALL = [-105.40, 39.88, -105.08, 40.06]
 LIVE = os.environ.get("HRRR_LIVE", "").lower() in ("1", "true", "yes", "on")

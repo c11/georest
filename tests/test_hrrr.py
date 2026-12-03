@@ -1,4 +1,4 @@
-"""georest.hrrr: which files serve each hour, the wind rotation, the output
+"""georest.weather.hrrr: which files serve each hour, the wind rotation, the output
 grid, where files go, and the guards.
 
 Offline: nothing here touches NOAA's bucket or Cloud Storage. The live run
@@ -15,7 +15,7 @@ import pytest
 
 pytest.importorskip("rasterio")
 
-from georest import hrrr  # noqa: E402
+from georest.weather import hrrr  # noqa: E402
 
 D = datetime.datetime
 LIVE = os.environ.get("HRRR_LIVE", "").lower() in ("1", "true", "yes", "on")
