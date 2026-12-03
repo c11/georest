@@ -20,7 +20,7 @@ import { isTimelapse, isChartOnly } from "../util.js";
 import { lazyEE } from "./ee.js";
 import { windQueryItem, WIND_UNIT_PROPS } from "./wind.js";
 
-const TILE_TYPES = ["geeImage", "geeImageCollection", "geeVectorImage", "tileMapService"];
+const TILE_TYPES = ["geeImage", "geeImageCollection", "geeVectorImage", "tileMapService", "lidarPoints"];
 const DATA_TYPES = ["geeVector", "geoJSONVector"];
 const VIZ_KEYS = ["bands", "min", "max", "gain", "bias", "gamma", "palette", "forceRgbOutput"];
 // the original's possibleVizKeys
@@ -574,7 +574,9 @@ export function createLayerEngine(gmap, store, deps = {}) {
       return changed();
     }
     if (r.tileType) sync();
-    else if (r.dataType || r.layerType === "lidarPoints") r.overlay && r.overlay.setMap(on ? gmap : null);
+    else if (r.dataType) r.overlay && r.overlay.setMap(on ? gmap : null);
+    // lidar points are tiles in the stack, read from the server only while shown
+    if (r.layerType === "lidarPoints" && r.overlay) r.overlay.setMap(on ? gmap : null);
     if (!on) setLoading(r, false);
     changed();
   }

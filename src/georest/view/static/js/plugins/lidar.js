@@ -4,9 +4,9 @@
 // deck.gl over the Google map. deck.gl is loaded the first time a lidar
 // layer is drawn, so maps without lidar never fetch it.
 
-import { mapStylesFor, TERRAIN_URL, terrariumMeters as terrariumOf } from "../engine/maps.js";
+import { LABELS_STYLE, mapStylesFor, SATELLITE_LABELS_STYLE, TERRAIN_URL, terrariumMeters as terrariumOf } from "../engine/maps.js";
 
-//: deck.gl's standalone build (it carries GoogleMapsOverlay), pinned.
+//: deck.gl's standalone build, for the 3D view, pinned.
 export const DECK_URL = "https://cdn.jsdelivr.net/npm/deck.gl@9.1.14/dist.min.js";
 
 //: ASPRS LAS point classes, as lidar viewers color them.
@@ -174,20 +174,30 @@ const GOOGLE_MAX_ZOOM = 20;
 const NO_LABELS = [{ elementType: "labels", stylers: [{ visibility: "off" }] }];
 
 // The Map Tiles API session for the 2D map's basemap (engine/maps.js BASEMAPS
-// keys) and labels: the same map type, labels and styles.
-export function googleSpec(key, labelsOn) {
+// keys), without labels: they are their own layer, above every other
+// (googleLabelsSpec), as the 2D map's labels overlay is.
+export function googleSpec(key) {
   const spec = { mapType: "satellite", language: "en-US", region: "US" };
   if (key === "map") {
     spec.mapType = "roadmap";
-    if (!labelsOn) spec.styles = NO_LABELS;
+    spec.styles = NO_LABELS;
   } else if (key === "terrain" || key === "darkterrain") {
     spec.mapType = "terrain";
     spec.layerTypes = ["layerRoadmap"]; // the API's terrain needs it
-    spec.styles = mapStylesFor(key, labelsOn) || undefined;
-  } else if (labelsOn) {
-    spec.layerTypes = ["layerRoadmap"];
+    spec.styles = mapStylesFor(key, false);
   }
   return spec;
+}
+
+// The labels alone, on transparent tiles: light text on imagery and the dark
+// terrain, dark text elsewhere (engine/maps.js's labels overlay styles).
+// The Map Tiles API takes whole-number weights only, so the overlay's
+// hairline strokes (weight 0.01) become no geometry at all.
+export function googleLabelsSpec(key) {
+  const light = key === "satellite" || key === "darkterrain";
+  const styles = (light ? SATELLITE_LABELS_STYLE : LABELS_STYLE).filter((r) => !String(r.elementType).startsWith("geometry"));
+  return { mapType: "roadmap", language: "en-US", region: "US", layerTypes: ["layerRoadmap"], overlay: true,
+    styles: [{ elementType: "geometry", stylers: [{ visibility: "off" }] }, ...styles] };
 }
 
 export const googleTileUrl = (session, key) => `${GOOGLE_TILES}?session=${session}&key=${key}`;
@@ -201,10 +211,9 @@ function googleKey() {
 // A tile URL template for a session, kept until it expires; null when the
 // key cannot open one (the Map Tiles API not enabled), so USGS is used.
 const SESSIONS = new Map();
-async function googleTemplate(key2d, labelsOn) {
+async function googleTemplate(spec) {
   const key = googleKey();
   if (!key) return null;
-  const spec = googleSpec(key2d, labelsOn);
   const id = JSON.stringify(spec);
   const hit = SESSIONS.get(id);
   if (hit && hit.expiry > Date.now() / 1000 + 60) return hit;
@@ -352,14 +361,35 @@ function drapeOnTerrain(deck, d, state, ground) {
   });
 }
 
+// The labels, above every layer, the points included (drawn without the depth
+// test), on the relief or flat; none when labels are off or not Google's.
+function labelsLayer(deck, state, ground) {
+  const url = state.labelsUrl;
+  if (!url) return null;
+  const top = { depthCompare: "always", depthWriteEnabled: false };
+  if (!state.relief) return tileLayer(deck, "labels-" + url, fill(url), 1, GOOGLE_MAX_ZOOM, top);
+  const dec = terrainDecoder(state.exaggeration, ground);
+  return new deck.TerrainLayer({
+    id: "labels-" + url + "-" + state.exaggeration,
+    minZoom: 0,
+    maxZoom: TERRARIUM_MAX_ZOOM,
+    elevationData: TERRARIUM,
+    texture: url,
+    elevationDecoder: { ...dec, offset: dec.offset + 2 },
+    strategy: "no-overlap",
+    parameters: top,
+  });
+}
+
 // Tiles drawn as flat images.
-function tileLayer(deck, id, urlFor, opacity, maxZoom) {
+function tileLayer(deck, id, urlFor, opacity, maxZoom, parameters) {
   return new deck.TileLayer({
     id,
     tileSize: 256,
     minZoom: 0,
     maxZoom,
     opacity,
+    ...(parameters ? { parameters } : {}),
     getTileData: ({ index, signal }) => tileImage(urlFor({ x: index.x, y: index.y }, index.z), signal),
     renderSubLayers: (props) => {
       const b = props.tile.boundingBox;
@@ -398,7 +428,8 @@ export function layers3d(deck, state, drapes, active, ground) {
         sizeUnits: "pixels",
         opacity: a.opacity ? a.opacity() : 1,
       })),
-  ];
+    labelsLayer(deck, state, ground),
+  ].filter(Boolean); // no labels, or a drape without a tile template
 }
 
 // The basemap menu's state (engine/maps.js), when the viewer passes it.
@@ -409,7 +440,7 @@ const basemapOf = (ctx) => {
 
 // Opens the 3D view over the map; resolves to its controls (close, setRelief).
 async function open3d(ctx, opts) {
-  const deck = globalThis.deck;
+  const deck = await loadDeck(); // only the 3D view uses deck.gl; 2D paints map tiles
   const gmap = ctx.gmap;
   const host = gmap.getDiv();
   const pane = document.createElement("div");
@@ -430,9 +461,11 @@ async function open3d(ctx, opts) {
   const key2d = () => (ctx.basemap && ctx.basemap.current ? ctx.basemap.current() : "satellite");
   const labels2d = () => (ctx.basemap && ctx.basemap.labelsOn ? !!ctx.basemap.labelsOn() : true);
   const useBase = async () => {
-    const g = await googleTemplate(key2d(), labels2d());
+    const g = await googleTemplate(googleSpec(key2d()));
+    const l = g && labels2d() ? await googleTemplate(googleLabelsSpec(key2d())) : null;
     state.baseUrl = g ? g.url : null;
     state.baseMaxZoom = g ? GOOGLE_MAX_ZOOM : null;
+    state.labelsUrl = l ? l.url : null;
     state.google = g;
   };
   await useBase();
@@ -554,7 +587,7 @@ function ensureButton(ctx) {
 
 let deckPromise = null;
 function loadDeck() {
-  if (globalThis.deck && globalThis.deck.GoogleMapsOverlay) return Promise.resolve(globalThis.deck);
+  if (globalThis.deck && globalThis.deck.Deck) return Promise.resolve(globalThis.deck);
   if (!deckPromise) {
     deckPromise = new Promise((resolve, reject) => {
       const s = document.createElement("script");
@@ -570,6 +603,98 @@ function loadDeck() {
   return deckPromise;
 }
 
+// ---- 2D: points painted into map tiles ----
+// Drawn as a map type in the layer stack, not a deck.gl overlay (which sits
+// above every map type), so the points take their place in the layer order
+// and the labels overlay covers them like any other layer.
+
+// Each point's Web Mercator position, 0 to 1 across the world (x east, y south).
+export function mercator(p) {
+  const m = new Float64Array(2 * p.n);
+  for (let i = 0; i < p.n; i++) {
+    const lat = Math.max(-85.0511, Math.min(85.0511, p.positions[2 * i + 1]));
+    const s = Math.sin((lat * Math.PI) / 180);
+    m[2 * i] = (p.positions[2 * i] + 180) / 360;
+    m[2 * i + 1] = 0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI);
+  }
+  return m;
+}
+
+// Paints the points that fall on one tile into its pixels (RGBA as uint32,
+// size x size), each a square `side` pixels across, in its own color. Returns
+// how many points have their center on the tile.
+export function paintTile(px, size, m, colors, n, coord, zoom, side) {
+  const scale = 2 ** zoom;
+  const x0 = (((coord.x % scale) + scale) % scale) * size;
+  const y0 = coord.y * size;
+  const k = scale * size;
+  const lo = Math.floor((side - 1) / 2);
+  let drawn = 0;
+  for (let i = 0; i < n; i++) {
+    const fx = m[2 * i] * k - x0;
+    const fy = m[2 * i + 1] * k - y0;
+    if (fx < -side || fy < -side || fx >= size + side || fy >= size + side) continue;
+    const cx = Math.floor(fx);
+    const cy = Math.floor(fy);
+    if (cx >= 0 && cy >= 0 && cx < size && cy < size) drawn++;
+    const c = ((colors[4 * i + 3] << 24) | (colors[4 * i + 2] << 16) | (colors[4 * i + 1] << 8) | colors[4 * i]) >>> 0;
+    const ya = Math.max(0, cy - lo);
+    const yb = Math.min(size, cy - lo + side);
+    const xa = Math.max(0, cx - lo);
+    const xb = Math.min(size, cx - lo + side);
+    for (let y = ya; y < yb; y++) for (let x = xa; x < xb; x++) px[y * size + x] = c;
+  }
+  return drawn;
+}
+
+// A Google map type whose tiles are canvases the points are painted on,
+// repainted when new points arrive.
+function pointsMapType(g, side) {
+  const live = new Set();
+  const dpr = Math.min(2, globalThis.devicePixelRatio || 1);
+  const size = Math.round(256 * dpr);
+  const px = Math.max(1, Math.round(side * dpr));
+  let data = null;
+  let opacity = 1;
+  const paint = (cv) => {
+    const c = cv.getContext("2d");
+    c.clearRect(0, 0, size, size);
+    if (!data || !data.n) return;
+    const img = c.createImageData(size, size);
+    paintTile(new Uint32Array(img.data.buffer), size, data.m, data.colors, data.n, cv._coord, cv._zoom, px);
+    c.putImageData(img, 0, 0);
+  };
+  return {
+    tileSize: new g.Size(256, 256),
+    maxZoom: 24,
+    minZoom: 0,
+    name: "Lidar points",
+    getTile(coord, zoom, doc) {
+      const cv = doc.createElement("canvas");
+      cv.width = cv.height = size;
+      cv.style.width = cv.style.height = "256px";
+      cv.style.opacity = String(opacity);
+      cv._coord = { x: coord.x, y: coord.y };
+      cv._zoom = zoom;
+      live.add(cv);
+      paint(cv);
+      return cv;
+    },
+    releaseTile(cv) {
+      live.delete(cv);
+    },
+    setPoints(p) {
+      data = p && p.n ? { n: p.n, m: mercator(p), colors: p.colors } : null;
+      live.forEach(paint);
+    },
+    setOpacity(a) {
+      opacity = a;
+      live.forEach((cv) => (cv.style.opacity = String(a)));
+    },
+    getOpacity: () => opacity,
+  };
+}
+
 export const lidarPlugin = {
   kinds: ["lidar"],
   needsEE: false,
@@ -579,28 +704,12 @@ export const lidarPlugin = {
     if (!lidar || !lidar.base) throw new Error("Lidar points are read from the view server; an exported page cannot draw them.");
     const viz = r.viz || {};
     const gmap = ctx.gmap;
-    const deck = await loadDeck();
-    const overlay = new deck.GoogleMapsOverlay({ layers: [] });
+    const tiles = pointsMapType(ctx.g, 2 * (viz.pointSize || 2)); // as wide as deck.gl's radius-2 dots were
     let on = !!r.visible;
     let opacity = r.opacity === undefined || r.opacity === null ? 1 : r.opacity;
     let last = null;
     let ctl = null;
-    const render = () => {
-      if (!last || !last.n) return overlay.setProps({ layers: [] });
-      overlay.setProps({
-        layers: [
-          new deck.ScatterplotLayer({
-            id: "lidar-" + r.id,
-            data: { length: last.n, attributes: { getPosition: { value: last.positions, size: 2 }, getFillColor: { value: last.colors, size: 4, normalized: true } } },
-            radiusUnits: "pixels",
-            getRadius: viz.pointSize || 2,
-            stroked: false,
-            filled: true,
-            opacity,
-          }),
-        ],
-      });
-    };
+    const render = () => tiles.setPoints(last);
     const refresh = async () => {
       if (!on || !r.listener) return;
       const b = gmap.getBounds();
@@ -636,26 +745,24 @@ export const lidarPlugin = {
     r.listener = gmap.addListener("idle", refresh);
     ACTIVE.set(r.id, { name: r.name, viz, last: () => (on ? last : null), opacity: () => opacity });
     ensureButton(ctx);
-    r.overlay = {
-      setMap(m) {
-        on = !!m;
-        if (!m && !ctx.recs.has(r.id)) ACTIVE.delete(r.id); // removed
-        overlay.setMap(m);
-        ensureButton(ctx);
-        if (on) refresh();
-        else if (ctl) ctl.abort();
-      },
-      setOpacity(a) {
-        opacity = a;
-        render();
-      },
-      getOpacity: () => opacity,
+    // the map type is the layer's slot in the stack (engine/layers.js sync);
+    // setMap turns reading points on and off with the layer's visibility
+    tiles.setMap = (m) => {
+      on = !!m;
+      if (!m && !ctx.recs.has(r.id)) ACTIVE.delete(r.id); // removed
+      ensureButton(ctx);
+      if (on) refresh();
+      else if (ctl) ctl.abort();
     };
-    if (on) {
-      overlay.setMap(gmap);
-      await refresh();
-    } else {
-      ctx.setLoading(r, false);
-    }
+    const setTileOpacity = tiles.setOpacity;
+    tiles.setOpacity = (a) => {
+      opacity = a;
+      setTileOpacity(a);
+    };
+    tiles.setOpacity(opacity);
+    r.overlay = tiles;
+    ctx.sync();
+    if (on) await refresh();
+    else ctx.setLoading(r, false);
   },
 };

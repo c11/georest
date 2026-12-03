@@ -102,7 +102,7 @@ test("a view loads in two passes: a quick coarse preview, then the full budget",
 });
 
 // ---- the 3D view ----
-import { positions3d, viewState3d, drapeLayers, USGS_IMAGERY, BASEMAPS_3D, basemap3dFor, TERRARIUM, terrainDecoder, layers3d, terrariumMeters, tilePixel, googleSpec, googleTileUrl } from "../../../src/georest/view/static/js/plugins/lidar.js";
+import { positions3d, viewState3d, drapeLayers, USGS_IMAGERY, BASEMAPS_3D, basemap3dFor, TERRARIUM, terrainDecoder, layers3d, terrariumMeters, tilePixel, googleSpec, googleTileUrl, googleLabelsSpec, paintTile, mercator } from "../../../src/georest/view/static/js/plugins/lidar.js";
 
 test("3D positions put each point at its height above the view's lowest point, exaggerated if asked", () => {
   const p = parsePoints(encode(HEAD, PTS));
@@ -224,17 +224,61 @@ test("the ground under the camera is read from one Terrarium pixel", () => {
   assert.deepEqual([west.x, west.px], [0, 0]);
 });
 
-test("Google's tiles in 3D: the same basemap, labels and styles as the 2D map", () => {
-  assert.deepEqual(googleSpec("satellite", false), { mapType: "satellite", language: "en-US", region: "US" });
-  assert.deepEqual(googleSpec("satellite", true).layerTypes, ["layerRoadmap"]);
-  assert.equal(googleSpec("map", true).mapType, "roadmap");
-  assert.ok(!googleSpec("map", true).styles);
-  assert.ok(googleSpec("map", false).styles.some((s) => s.elementType === "labels")); // labels off
-  const dark = googleSpec("darkterrain", true);
+test("Google's tiles in 3D: the 2D map's basemap, its labels drawn apart, above every layer", () => {
+  // the basemap never carries labels: they are their own layer, on top
+  assert.deepEqual(googleSpec("satellite"), { mapType: "satellite", language: "en-US", region: "US" });
+  assert.equal(googleSpec("map").mapType, "roadmap");
+  assert.ok(googleSpec("map").styles.some((s) => s.elementType === "labels"));
+  const dark = googleSpec("darkterrain");
   assert.equal(dark.mapType, "terrain");
   assert.deepEqual(dark.layerTypes, ["layerRoadmap"]); // terrain needs it
-  assert.ok(dark.styles.length > googleSpec("terrain", true).styles.length - 1);
+  assert.ok(dark.styles.some((s) => s.elementType === "labels"));
+  // labels: a transparent roadmap overlay, styled as the 2D labels overlay is
+  const sat = googleLabelsSpec("satellite");
+  assert.equal(sat.overlay, true);
+  assert.deepEqual(sat.layerTypes, ["layerRoadmap"]);
+  assert.ok(sat.styles.some((s) => s.elementType === "labels.text.fill")); // light text on imagery
+  assert.ok(!googleLabelsSpec("map").styles.some((s) => s.elementType === "labels.text.fill"));
+  // the Map Tiles API takes whole-number weights only (0.01 is refused with a 400):
+  // the 2D overlay's hairline strokes are left out instead
+  for (const k of ["satellite", "map", "terrain", "darkterrain"]) {
+    for (const rule of googleLabelsSpec(k).styles) {
+      for (const st of rule.stylers) if ("weight" in st) assert.ok(Number.isInteger(st.weight), JSON.stringify(rule));
+    }
+  }
+  assert.ok(googleLabelsSpec("map").styles.some((r) => r.elementType === "geometry" && r.stylers[0].visibility === "off"));
   assert.equal(googleTileUrl("SESSION", "KEY"), "https://tile.googleapis.com/v1/2dtiles/{z}/{x}/{y}?session=SESSION&key=KEY");
+});
+
+test("in 3D the labels are the top layer, over the drapes, and absent when labels are off", () => {
+  const drapes = [{ id: "h", urlFor: (c, z) => `t/${z}/${c.x}/${c.y}`, opacity: 1 }];
+  const base = { exaggeration: 1, relief: true, base: "imagery", baseUrl: "B/{z}/{x}/{y}", baseMaxZoom: 20 };
+  const on = layers3d(fakeDeck, { ...base, labelsUrl: "L/{z}/{x}/{y}" }, drapes, new Map(), 0).filter(Boolean);
+  const top = on[on.length - 1];
+  assert.equal(top.props.texture, "L/{z}/{x}/{y}");
+  assert.ok(top.props.elevationDecoder.offset > on[1].props.elevationDecoder.offset); // above the drape
+  const flat = layers3d(fakeDeck, { ...base, relief: false, labelsUrl: "L/{z}/{x}/{y}" }, drapes, new Map(), 0).filter(Boolean);
+  assert.equal(flat[flat.length - 1].props.id.startsWith("labels"), true);
+  const off = layers3d(fakeDeck, base, drapes, new Map(), 0).filter(Boolean);
+  assert.ok(!off.some((l) => String(l.props.id).startsWith("labels")));
+});
+
+test("in 2D points are painted into map tiles, so they stack with the layers and labels cover them", () => {
+  // Boulder at zoom 12 is in tile (850, 1550); a point there lands on its pixel, in its color
+  const p = { n: 2, positions: new Float64Array([-105.29, 40.004, 0, 0]), colors: new Uint8Array([255, 0, 0, 255, 0, 255, 0, 255]) };
+  const m = mercator(p);
+  const px = new Uint32Array(256 * 256);
+  const drawn = paintTile(px, 256, m, p.colors, p.n, { x: 850, y: 1550 }, 12, 1);
+  assert.equal(drawn, 1); // only the Boulder point is in this tile
+  const x = Math.floor(((-105.29 + 180) / 360) * 4096 * 256 - 850 * 256);
+  const i = px.findIndex((v) => v !== 0);
+  assert.equal(i % 256, x);
+  const bytes = new Uint8Array(px.buffer, i * 4, 4);
+  assert.deepEqual([...bytes], [255, 0, 0, 255]);
+  // a point 3 px across covers 9 pixels; tiles wrap around the date line
+  const big = new Uint32Array(256 * 256);
+  paintTile(big, 256, m, p.colors, p.n, { x: 850 + 4096, y: 1550 }, 12, 3);
+  assert.equal(big.filter((v) => v !== 0).length, 9);
 });
 
 test("a Google basemap in 3D replaces USGS's, and a new session draws new tiles", () => {
