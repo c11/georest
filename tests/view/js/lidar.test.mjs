@@ -86,6 +86,19 @@ test("the legend is a ramp for height and intensity, the classes present for cla
   assert.deepEqual(cls.items.map((i) => i.label), ["Ground", "High vegetation"]);
 });
 
+test("before any points are read (a hidden layer) the legend comes from the viz, so its toggle shows from the start", () => {
+  const h = lidarLegend({ color: "height" }, "Lidar", null);
+  assert.equal(h.type, "ramp");
+  assert.equal(h.palette.length, 5);
+  assert.deepEqual(h.labels, ["Low", "High"]); // the view's range is not known yet
+  const hag = lidarLegend({ color: "height_above_ground", max: 25 }, "Lidar", null);
+  assert.deepEqual(hag.labels, ["0 m", "25 m"]);
+  const fixed = lidarLegend({ color: "intensity", min: 10, max: 900 }, "Lidar", null);
+  assert.deepEqual(fixed.labels, ["10", "900"]);
+  const cls = lidarLegend({ color: "classification" }, "Lidar", null);
+  assert.deepEqual(cls.items.map((i) => i.label), ["Unclassified", "Ground", "Low vegetation", "Medium vegetation", "High vegetation", "Building", "Water"]);
+});
+
 test("each view is asked for by its bounds and the point budget", () => {
   const url = pointsUrl({ base: "http://127.0.0.1:9/", id: "abc" }, [-105.3, 40, -105.2, 40.1], 300000);
   assert.equal(url, "http://127.0.0.1:9/cog/lidar/abc?bbox=-105.3,40,-105.2,40.1&max=300000");

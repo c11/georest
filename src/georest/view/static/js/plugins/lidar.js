@@ -29,6 +29,8 @@ export const ASPRS_CLASSES = {
   18: { label: "High noise", color: "#FF00FF" },
 };
 const OTHER_CLASS = { label: "Other", color: "#808080" };
+// the classes most collections use, for a legend before any points are read
+const COMMON_CLASSES = [1, 2, 3, 4, 5, 6, 9];
 const HEIGHT_PALETTE = ["440154", "3B528B", "21918C", "5EC962", "FDE725"];
 const INTENSITY_PALETTE = ["000000", "FFFFFF"];
 const HAG_PALETTE = ["F7F4E9", "C7E9A0", "6BBF59", "238B45", "00441B"];
@@ -130,14 +132,23 @@ export function lidarLegend(viz, name, head) {
   const how = viz.color || "height";
   if (typeof how === "object") return null; // another layer's colors: that layer's legend
   if (how === "classification") {
-    const classes = (head && head.classes) || [];
+    // the classes in the view; before any are read, the usual ones
+    const classes = (head && head.classes) || COMMON_CLASSES;
     return { type: "classes", title: name, items: classes.map((c) => ({ label: (ASPRS_CLASSES[c] || OTHER_CLASS).label, color: (ASPRS_CLASSES[c] || OTHER_CLASS).color })) };
   }
   const a = attributeOf(viz);
   const intensity = a.key === "intensity";
-  const [lo, hi] = rangeOf(viz, head, a.range, a.floor);
   const fmt = (v) => (intensity ? String(Math.round(v)) : `${Math.round(v)} m`);
   const palette = (viz.palette || a.palette).map((c) => "#" + String(c).replace(/^#/, ""));
+  if (!head || !head[a.range]) {
+    // no view read yet (a hidden layer): the ends the viz fixes, else Low and High
+    const has = (v) => v !== undefined && v !== null;
+    const lo = has(viz.min) ? viz.min : a.floor;
+    const hi = has(viz.max) ? viz.max : undefined;
+    return { type: "ramp", title: name, min: has(lo) ? lo : null, max: has(hi) ? hi : null, palette,
+      labels: [has(lo) ? fmt(lo) : "Low", has(hi) ? fmt(hi) : "High"] };
+  }
+  const [lo, hi] = rangeOf(viz, head, a.range, a.floor);
   return { type: "ramp", title: name, min: lo, max: hi, palette, labels: [fmt(lo), fmt(hi)] };
 }
 
@@ -947,6 +958,10 @@ export const lidarPlugin = {
         ctx.fail(r, e);
       }
     };
+    // the legend from the start, so a hidden layer shows its toggle; the
+    // view's own range replaces it once points are read
+    const first = lidarLegend(viz, r.name, null);
+    if (first) ctx.setLegend(r, first);
     r.listener = gmap.addListener("idle", refresh);
     ACTIVE.set(r.id, { name: r.name, viz, lidar, last: () => (on ? last : null), opacity: () => opacity });
     ensureButton(ctx);
