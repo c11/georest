@@ -435,6 +435,8 @@ export function createLayerEngine(gmap, store, deps = {}) {
   const ctx = {
     g,
     gmap,
+    // the basemap menu's state (engine/maps.js), when the viewer passes it
+    basemap: deps.basemap || null,
     ee: eeApi,
     store,
     recs,

@@ -102,7 +102,7 @@ test("a view loads in two passes: a quick coarse preview, then the full budget",
 });
 
 // ---- the 3D view ----
-import { positions3d, viewState3d, drapeLayers, USGS_IMAGERY } from "../../../src/georest/view/static/js/plugins/lidar.js";
+import { positions3d, viewState3d, drapeLayers, USGS_IMAGERY, BASEMAPS_3D, basemap3dFor, TERRARIUM, terrainDecoder, layers3d } from "../../../src/georest/view/static/js/plugins/lidar.js";
 
 test("3D positions put each point at its height above the view's lowest point, exaggerated if asked", () => {
   const p = parsePoints(encode(HEAD, PTS));
@@ -134,4 +134,69 @@ test("the visible tile layers are draped under the points, bottom first, with th
   assert.equal(d[0].opacity, 0.7);
   assert.equal(d[0].urlFor({ x: 3, y: 4 }, 12), "t/12/3/4.png");
   assert.match(USGS_IMAGERY, /basemap\.nationalmap\.gov.*USGSImageryOnly.*\{z\}\/\{y\}\/\{x\}/);
+});
+
+test("on relief, points sit at their true heights, exaggerated about the ground in view", () => {
+  const p = parsePoints(encode(HEAD, PTS));
+  assert.deepEqual(Array.from(positions3d(p, 1, true, 1650)).filter((_, i) => i % 3 === 2), [1700, 1720]);
+  // the ground stays put; heights above it double
+  assert.deepEqual(Array.from(positions3d(p, 2, true, 1650)).filter((_, i) => i % 3 === 2), [1750, 1790]);
+});
+
+test("the terrain is AWS's open Terrarium tiles, decoded to meters and exaggerated alike", () => {
+  assert.match(TERRARIUM, /elevation-tiles-prod\/terrarium\/\{z\}\/\{x\}\/\{y\}\.png/);
+  const d = terrainDecoder(1);
+  // Terrarium: (R * 256 + G + B / 256) - 32768 meters
+  assert.equal(130 * d.rScaler + 0 * d.gScaler + 0 * d.bScaler + d.offset, 130 * 256 - 32768);
+  // exaggerated about the ground: an elevation of 1700 m over ground at 1650 becomes 1750 at 2x
+  const d2 = terrainDecoder(2, 1650);
+  const elev = (e) => {
+    const v = e + 32768;
+    const r = Math.floor(v / 256), g = Math.floor(v - r * 256), b = (v - r * 256 - g) * 256;
+    return r * d2.rScaler + g * d2.gScaler + b * d2.bScaler + d2.offset;
+  };
+  assert.ok(Math.abs(elev(1700) - 1750) < 1e-6 && Math.abs(elev(1650) - 1650) < 1e-6);
+});
+
+test("the 3D basemap follows the 2D basemap menu, among USGS's public basemaps", () => {
+  assert.equal(basemap3dFor("satellite", false), "imagery");
+  assert.equal(basemap3dFor("satellite", true), "imagery"); // USGS's imagery-with-labels tiles answer 404
+  assert.equal(basemap3dFor("map", true), "topo");
+  assert.equal(basemap3dFor("terrain", false), "relief");
+  assert.equal(basemap3dFor("darkterrain", true), "relief");
+  assert.equal(basemap3dFor("something-else", false), "imagery");
+  assert.deepEqual(Object.keys(BASEMAPS_3D).sort(), ["imagery", "relief", "topo"]);
+  for (const key of ["imagery", "topo", "relief"]) {
+    assert.match(BASEMAPS_3D[key].url, /basemap\.nationalmap\.gov.*\{z\}\/\{y\}\/\{x\}/);
+  }
+});
+
+test("on relief the camera looks at the ground's height, or it would sit under the terrain", () => {
+  const map = { getCenter: () => ({ lat: () => 40, lng: () => -105 }), getZoom: () => 17 };
+  assert.deepEqual(viewState3d(map).position, [0, 0, 0]);
+  assert.deepEqual(viewState3d(map, 1700).position, [0, 0, 1700]);
+});
+
+// deck.gl stand-ins that keep what they were made with
+const fakeDeck = Object.fromEntries(["TerrainLayer", "TileLayer", "BitmapLayer", "PointCloudLayer", "_TerrainExtension"].map((name) => [
+  name, class { constructor(props) { this.kind = name; this.props = props; } },
+]));
+
+test("the 3D layers: terrain textured with the basemap, drapes on it, then the points at their heights", () => {
+  const p = parsePoints(encode(HEAD, PTS));
+  p.colors = pointColors(p, {});
+  const active = new Map([["l1", { viz: { pointSize: 3 }, last: () => p }]]);
+  const drapes = [{ id: "a", urlFor: (c, z) => `t/${z}/${c.x}/${c.y}`, opacity: 0.5 }];
+  const relief = layers3d(fakeDeck, { exaggeration: 2, relief: true, base: "topo" }, drapes, active, 1650);
+  assert.deepEqual(relief.map((l) => l.kind), ["TerrainLayer", "TileLayer", "PointCloudLayer"]);
+  assert.equal(relief[0].props.texture, BASEMAPS_3D.topo.url);
+  assert.equal(relief[0].props.elevationDecoder.offset, terrainDecoder(2, 1650).offset);
+  assert.equal(relief[1].props.extensions.length, 1); // draped on the terrain
+  const z = relief[2].props.data.attributes.getPosition.value;
+  assert.deepEqual([z[2], z[5]], [1750, 1790]);
+  assert.equal(relief[2].props.pointSize, 3);
+  const flat = layers3d(fakeDeck, { exaggeration: 1, relief: false, base: "imagery" }, drapes, active, 1650);
+  assert.deepEqual(flat.map((l) => l.kind), ["TileLayer", "TileLayer", "PointCloudLayer"]);
+  assert.equal(flat[1].props.extensions.length, 0);
+  assert.equal(flat[2].props.data.attributes.getPosition.value[2], 0); // the lowest point, on the flat basemap
 });

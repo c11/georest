@@ -138,31 +138,67 @@ export function pointsUrl(lidar, view, maxPoints) {
 
 // ---- the 3D view ----
 
-//: USGS's public imagery basemap (public domain), for the 3D view: Google's
-//: tiles can only be shown on Google's own map.
-export const USGS_IMAGERY = "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}";
-//: Its deepest tiles; deck.gl stretches them past it.
+//: USGS's public basemaps (public domain), for the 3D view: Google's tiles
+//: can only be shown on Google's own map. Their deepest tiles are zoom 16;
+//: deck.gl stretches them past it.
+const NATIONALMAP = "https://basemap.nationalmap.gov/arcgis/rest/services/";
+export const BASEMAPS_3D = {
+  imagery: { label: "Imagery", url: NATIONALMAP + "USGSImageryOnly/MapServer/tile/{z}/{y}/{x}" },
+  topo: { label: "Topo", url: NATIONALMAP + "USGSTopo/MapServer/tile/{z}/{y}/{x}" },
+  relief: { label: "Shaded relief", url: NATIONALMAP + "USGSShadedReliefOnly/MapServer/tile/{z}/{y}/{x}" },
+};
+export const USGS_IMAGERY = BASEMAPS_3D.imagery.url;
 export const USGS_IMAGERY_MAX_ZOOM = 16;
 
-// [lon, lat, height] per point: height above the view's lowest point, times
-// exaggeration, so the points sit on the flat basemap with their relief.
-export function positions3d(p, exaggeration = 1) {
-  let lo = Infinity;
-  for (let i = 0; i < p.n; i++) if (p.z[i] < lo) lo = p.z[i];
+//: AWS's open Terrain Tiles (Mapzen Terrarium encoding), worldwide, for relief.
+export const TERRARIUM = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png";
+const TERRARIUM_MAX_ZOOM = 15;
+
+// Terrarium's meters, (R * 256 + G + B / 256) - 32768, exaggerated about
+// base (the ground in view): base + (elevation - base) * exaggeration.
+export function terrainDecoder(exaggeration = 1, base = 0) {
+  return { rScaler: 256 * exaggeration, gScaler: exaggeration, bScaler: exaggeration / 256,
+    offset: -32768 * exaggeration + base * (1 - exaggeration) };
+}
+
+// The 3D basemap for the 2D basemap menu's choice (engine/maps.js BASEMAPS
+// keys). USGS has no dark relief, so dark terrain shows the same shaded
+// relief as terrain; its imagery with labels (USGSImageryTopo) answers 404
+// for tiles, so satellite is imagery whatever the labels toggle says.
+export function basemap3dFor(key) {
+  if (key === "terrain" || key === "darkterrain") return "relief";
+  if (key === "map") return "topo";
+  return "imagery";
+}
+
+// [lon, lat, height] per point. On relief, the point's own height (meters
+// above sea level, as the terrain is), exaggerated about base (the ground
+// in view) as the terrain is; flat, the height above the view's lowest point
+// times exaggeration, so the relief stands on the flat basemap.
+export function positions3d(p, exaggeration = 1, absolute = false, base = 0) {
+  let lo = base;
+  if (!absolute) {
+    lo = Infinity;
+    for (let i = 0; i < p.n; i++) if (p.z[i] < lo) lo = p.z[i];
+  }
+  const add = absolute ? base : 0;
   const out = new Float64Array(3 * p.n);
   for (let i = 0; i < p.n; i++) {
     out[3 * i] = p.positions[2 * i];
     out[3 * i + 1] = p.positions[2 * i + 1];
-    out[3 * i + 2] = (p.z[i] - lo) * exaggeration;
+    out[3 * i + 2] = add + (p.z[i] - lo) * exaggeration;
   }
   return out;
 }
 
 // The 3D view's camera, where the 2D map is: deck.gl's 512 px tiles put its
-// zoom one below Google's.
-export function viewState3d(map) {
+// zoom one below Google's. groundZ (meters) lifts what the camera looks at
+// to the ground: on relief the terrain stands at its true height, and a
+// camera looking at sea level would sit under it.
+export function viewState3d(map, groundZ = 0) {
   const c = map.getCenter();
-  return { longitude: c.lng(), latitude: c.lat(), zoom: map.getZoom() - 1, pitch: 55, bearing: 0, maxPitch: 85 };
+  return { longitude: c.lng(), latitude: c.lat(), zoom: map.getZoom() - 1, pitch: 55, bearing: 0, maxPitch: 85,
+    position: [0, 0, groundZ] };
 }
 
 // The visible tile layers (COGs, tile services) to drape under the points,
@@ -185,7 +221,10 @@ async function tileImage(url, signal) {
   return createImageBitmap(await res.blob());
 }
 
-function tileLayer(deck, id, urlFor, opacity, maxZoom = 22) {
+const fill = (tmpl) => (c, z) => tmpl.replace("{z}", z).replace("{y}", c.y).replace("{x}", c.x);
+
+// Tiles drawn as images: flat, or draped on the terrain (onTerrain).
+function tileLayer(deck, id, urlFor, opacity, maxZoom, onTerrain) {
   return new deck.TileLayer({
     id,
     tileSize: 256,
@@ -197,76 +236,149 @@ function tileLayer(deck, id, urlFor, opacity, maxZoom = 22) {
       const b = props.tile.boundingBox;
       return new deck.BitmapLayer(props, { data: null, image: props.data, bounds: [b[0][0], b[0][1], b[1][0], b[1][1]] });
     },
+    extensions: onTerrain ? [new deck._TerrainExtension()] : [],
   });
 }
 
-function open3d(ctx) {
+// The 3D view's layers, from bottom to top: the ground (terrain, or a flat
+// basemap), the draped tile layers, the points. Kept apart from open3d so it
+// can be checked without a browser.
+export function layers3d(deck, state, drapes, active, ground) {
+  const baseUrl = BASEMAPS_3D[state.base].url;
+  const floor = state.relief
+    ? new deck.TerrainLayer({
+        id: "terrain-" + state.base + "-" + state.exaggeration,
+        minZoom: 0,
+        maxZoom: TERRARIUM_MAX_ZOOM,
+        elevationData: TERRARIUM,
+        texture: baseUrl,
+        elevationDecoder: terrainDecoder(state.exaggeration, ground),
+        strategy: "no-overlap",
+        operation: "terrain+draw",
+      })
+    : tileLayer(deck, "basemap-" + state.base, fill(baseUrl), 1, USGS_IMAGERY_MAX_ZOOM, false);
+  return [
+    floor,
+    ...drapes.map((d) => tileLayer(deck, "drape-" + d.id + (state.relief ? "-t" : ""), d.urlFor, d.opacity, 22, state.relief)),
+    ...[...active.entries()]
+      .map(([id, a]) => [id, a, a.last()])
+      .filter(([, , p]) => p && p.n)
+      .map(([id, a, p]) => new deck.PointCloudLayer({
+        id: "points-" + id,
+        data: { length: p.n, attributes: { getPosition: { value: positions3d(p, state.exaggeration, state.relief, ground), size: 3 }, getColor: { value: p.colors, size: 4, normalized: true } } },
+        pointSize: (a.viz && a.viz.pointSize) || 2,
+        sizeUnits: "pixels",
+      })),
+  ];
+}
+
+// The basemap menu's state (engine/maps.js), when the viewer passes it.
+const basemapOf = (ctx) => {
+  const b = ctx.basemap;
+  return basemap3dFor(b && b.current ? b.current() : "satellite");
+};
+
+// Opens the 3D view over the map; returns its close function.
+function open3d(ctx, opts) {
   const deck = globalThis.deck;
   const gmap = ctx.gmap;
   const host = gmap.getDiv();
   const pane = document.createElement("div");
   pane.className = "lidar-3d";
   pane.style.cssText = "position:absolute;inset:0;z-index:50;background:#0b0f14";
-  const bar = document.createElement("div");
-  bar.style.cssText = "position:absolute;top:8px;left:50%;transform:translateX(-50%);z-index:2;display:flex;gap:8px;align-items:center;" +
-    "background:rgba(20,24,30,.85);color:#fff;padding:6px 10px;border-radius:6px;font:13px system-ui";
-  bar.innerHTML = '<span>3D: drag to pan, right-drag or Ctrl-drag to tilt and turn</span>' +
-    '<label>Height x <input type="range" min="1" max="5" step="0.5" value="1" style="width:90px;vertical-align:middle"></label>' +
-    '<span class="ex">1</span><button type="button" style="margin-left:6px">Back to the map</button>';
-  pane.appendChild(bar);
   host.appendChild(pane);
   const st = ctx.store.get();
   const order = st.order || (st.layers || []).map((l) => l.id);
   const drapes = drapeLayers(st.layers || [], order);
-  let exaggeration = 1;
-  const layers = () => [
-    tileLayer(deck, "basemap", (c, z) => USGS_IMAGERY.replace("{z}", z).replace("{y}", c.y).replace("{x}", c.x), 1,
-      USGS_IMAGERY_MAX_ZOOM),
-    ...drapes.map((d) => tileLayer(deck, "drape-" + d.id, d.urlFor, d.opacity)),
-    ...[...ACTIVE.entries()]
-      .map(([id, a]) => [id, a, a.last()])
-      .filter(([, , p]) => p && p.n)
-      .map(([id, a, p]) => new deck.PointCloudLayer({
-        id: "points-" + id,
-        data: { length: p.n, attributes: { getPosition: { value: positions3d(p, exaggeration), size: 3 }, getColor: { value: p.colors, size: 4, normalized: true } } },
-        pointSize: (a.viz && a.viz.pointSize) || 2,
-        sizeUnits: "pixels",
-      })),
-  ];
+  const state = { exaggeration: 1, relief: opts.relief, base: basemapOf(ctx) };
+  // the ground in view: the lowest of the points' 2nd percentiles, else 0;
+  // the camera looks at it
+  const lows = [...ACTIVE.values()].map((a) => a.last()).filter((p) => p && p.n && p.head.z).map((p) => p.head.z[0]);
+  const ground = lows.length ? Math.min(...lows) : 0;
+  const layers = () => layers3d(deck, state, drapes, ACTIVE, ground);
+  const groundZ = () => (state.relief ? ground : 0);
+  let current = viewState3d(gmap, groundZ());
   const view = new deck.Deck({
     parent: pane,
     views: new deck.MapView({ repeat: false }),
-    initialViewState: viewState3d(gmap),
+    initialViewState: current,
     controller: true,
+    onViewStateChange: ({ viewState }) => {
+      current = viewState;
+    },
     layers: layers(),
   });
-  const slider = bar.querySelector("input");
-  slider.addEventListener("input", () => {
-    exaggeration = Number(slider.value);
-    bar.querySelector(".ex").textContent = String(exaggeration);
-    view.setProps({ layers: layers() });
-  });
-  bar.querySelector("button").addEventListener("click", () => {
-    view.finalize();
-    pane.remove();
-  });
+  let closed = false;
+  const redraw = () => {
+    if (closed) return;
+    current = { ...current, position: [0, 0, groundZ()] };
+    view.setProps({ layers: layers(), initialViewState: current });
+  };
+  // the 2D basemap menu picks the 3D basemap too
+  const follow = () => {
+    const base = basemapOf(ctx);
+    if (base !== state.base) {
+      state.base = base;
+      redraw();
+    }
+  };
+  if (ctx.basemap && ctx.basemap.onBasemap) ctx.basemap.onBasemap(follow);
+  return {
+    setRelief(on) {
+      state.relief = on;
+      redraw();
+    },
+    close() {
+      closed = true;
+      view.finalize();
+      pane.remove();
+    },
+  };
 }
 
-// The "3D" button on the map, shown while a lidar layer is drawn.
+// The 2D / 3D toggle on the map, shown while a lidar layer is drawn, with
+// Relief beside it in 3D.
 function ensureButton(ctx) {
   const host = ctx.gmap.getDiv();
-  let b = host.querySelector(".lidar-3d-button");
-  if (!b) {
-    b = document.createElement("button");
-    b.type = "button";
-    b.className = "lidar-3d-button";
-    b.textContent = "View lidar in 3D";
-    b.style.cssText = "position:absolute;top:8px;left:50%;transform:translateX(-50%);z-index:5;padding:6px 12px;border:0;border-radius:6px;" +
-      "background:rgba(20,24,30,.85);color:#fff;font:13px system-ui;cursor:pointer";
-    b.addEventListener("click", () => open3d(ctx));
-    host.appendChild(b);
+  let bar = host.querySelector(".lidar-3d-toggle");
+  if (!bar) {
+    bar = document.createElement("div");
+    bar.className = "lidar-3d-toggle";
+    bar.style.cssText = "position:absolute;top:8px;left:50%;transform:translateX(-50%);z-index:51;display:flex;gap:10px;" +
+      "align-items:center;background:rgba(20,24,30,.88);color:#fff;padding:4px 6px;border-radius:6px;font:13px system-ui";
+    const seg = "border:0;padding:4px 12px;border-radius:4px;cursor:pointer;font:inherit";
+    bar.innerHTML = `<button type="button" data-d="2" style="${seg}">2D</button><button type="button" data-d="3" style="${seg}">3D</button>` +
+      '<label class="relief" style="display:none;cursor:pointer" title="Terrain from AWS Terrain Tiles; points at their true heights"><input type="checkbox" checked> Relief</label>';
+    // the toggle sits beside the 3D view, and nothing on it drags the view
+    for (const type of ["pointerdown", "mousedown", "touchstart", "wheel", "contextmenu", "dblclick"]) {
+      bar.addEventListener(type, (e) => e.stopPropagation());
+    }
+    let view3d = null;
+    const relief = bar.querySelector(".relief input");
+    const show = (three) => {
+      for (const b of bar.querySelectorAll("button")) {
+        const on = (b.dataset.d === "3") === three;
+        b.style.background = on ? "#2dd4bf" : "transparent";
+        b.style.color = on ? "#0b0f14" : "#fff";
+      }
+      bar.querySelector(".relief").style.display = three ? "" : "none";
+    };
+    bar.querySelector('[data-d="3"]').addEventListener("click", () => {
+      if (view3d) return;
+      view3d = open3d(ctx, { relief: relief.checked });
+      show(true);
+    });
+    bar.querySelector('[data-d="2"]').addEventListener("click", () => {
+      if (!view3d) return;
+      view3d.close();
+      view3d = null;
+      show(false);
+    });
+    relief.addEventListener("change", () => view3d && view3d.setRelief(relief.checked));
+    show(false);
+    host.appendChild(bar);
   }
-  b.style.display = ACTIVE.size ? "" : "none";
+  bar.style.display = ACTIVE.size ? "flex" : "none";
 }
 
 let deckPromise = null;
