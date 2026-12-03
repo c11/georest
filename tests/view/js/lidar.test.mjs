@@ -100,3 +100,38 @@ test("a view loads in two passes: a quick coarse preview, then the full budget",
   assert.deepEqual(passes(60000), [10000, 60000]);
   assert.deepEqual(passes(20000), [20000]); // small budgets need no preview
 });
+
+// ---- the 3D view ----
+import { positions3d, viewState3d, drapeLayers, USGS_IMAGERY } from "../../../src/georest/view/static/js/plugins/lidar.js";
+
+test("3D positions put each point at its height above the view's lowest point, exaggerated if asked", () => {
+  const p = parsePoints(encode(HEAD, PTS));
+  const xyz = positions3d(p, 1);
+  assert.equal(xyz.length, 6);
+  assert.deepEqual([xyz[0], xyz[1], xyz[2]], [-105.2901234567, 40.0012345678, 0]);
+  assert.equal(xyz[5], 20);
+  assert.equal(positions3d(p, 3)[5], 60);
+});
+
+test("the 3D view opens where the 2D map is, tilted (deck.gl zoom is one less than Google's)", () => {
+  const map = { getCenter: () => ({ lat: () => 40.004, lng: () => -105.29 }), getZoom: () => 17 };
+  const v = viewState3d(map);
+  assert.deepEqual([v.longitude, v.latitude, v.zoom], [-105.29, 40.004, 16]);
+  assert.ok(v.pitch >= 45 && v.pitch <= 60);
+  assert.equal(v.bearing, 0);
+});
+
+test("the visible tile layers are draped under the points, bottom first, with their opacity", () => {
+  const url = (c, z) => `t/${z}/${c.x}/${c.y}.png`;
+  const layers = [
+    { id: "a", name: "Height above ground", kind: "tile", visible: true, opacity: 0.7, item: url },
+    { id: "b", name: "Off", kind: "tile", visible: false, opacity: 1, item: url },
+    { id: "c", name: "Points", kind: "lidar", visible: true, opacity: 1, item: { lidar: {} } },
+    { id: "d", name: "EE", kind: "ee", visible: true, opacity: 1, item: {} },
+  ];
+  const d = drapeLayers(layers, ["c", "a", "b", "d"]); // order: top first
+  assert.deepEqual(d.map((x) => x.id), ["a"]);
+  assert.equal(d[0].opacity, 0.7);
+  assert.equal(d[0].urlFor({ x: 3, y: 4 }, 12), "t/12/3/4.png");
+  assert.match(USGS_IMAGERY, /basemap\.nationalmap\.gov.*USGSImageryOnly.*\{z\}\/\{y\}\/\{x\}/);
+});

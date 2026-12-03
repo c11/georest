@@ -136,6 +136,139 @@ export function pointsUrl(lidar, view, maxPoints) {
   return `${base}/cog/lidar/${encodeURIComponent(lidar.id)}?bbox=${view.join(",")}&max=${maxPoints}`;
 }
 
+// ---- the 3D view ----
+
+//: USGS's public imagery basemap (public domain), for the 3D view: Google's
+//: tiles can only be shown on Google's own map.
+export const USGS_IMAGERY = "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}";
+//: Its deepest tiles; deck.gl stretches them past it.
+export const USGS_IMAGERY_MAX_ZOOM = 16;
+
+// [lon, lat, height] per point: height above the view's lowest point, times
+// exaggeration, so the points sit on the flat basemap with their relief.
+export function positions3d(p, exaggeration = 1) {
+  let lo = Infinity;
+  for (let i = 0; i < p.n; i++) if (p.z[i] < lo) lo = p.z[i];
+  const out = new Float64Array(3 * p.n);
+  for (let i = 0; i < p.n; i++) {
+    out[3 * i] = p.positions[2 * i];
+    out[3 * i + 1] = p.positions[2 * i + 1];
+    out[3 * i + 2] = (p.z[i] - lo) * exaggeration;
+  }
+  return out;
+}
+
+// The 3D view's camera, where the 2D map is: deck.gl's 512 px tiles put its
+// zoom one below Google's.
+export function viewState3d(map) {
+  const c = map.getCenter();
+  return { longitude: c.lng(), latitude: c.lat(), zoom: map.getZoom() - 1, pitch: 55, bearing: 0, maxPitch: 85 };
+}
+
+// The visible tile layers (COGs, tile services) to drape under the points,
+// bottom first. orderTopFirst: layer ids, top of the list first.
+export function drapeLayers(layers, orderTopFirst) {
+  const byId = new Map(layers.map((l) => [l.id, l]));
+  const ids = (orderTopFirst && orderTopFirst.length ? orderTopFirst : layers.map((l) => l.id)).slice().reverse();
+  return ids
+    .map((id) => byId.get(id))
+    .filter((l) => l && l.visible && l.kind === "tile" && typeof l.item === "function")
+    .map((l) => ({ id: l.id, name: l.name, urlFor: l.item, opacity: l.opacity === undefined || l.opacity === null ? 1 : l.opacity }));
+}
+
+// lidar layers drawn now: rec id -> {name, viz, last()}
+const ACTIVE = new Map();
+
+async function tileImage(url, signal) {
+  const res = await fetch(url, { signal });
+  if (!res.ok) return null;
+  return createImageBitmap(await res.blob());
+}
+
+function tileLayer(deck, id, urlFor, opacity, maxZoom = 22) {
+  return new deck.TileLayer({
+    id,
+    tileSize: 256,
+    minZoom: 0,
+    maxZoom,
+    opacity,
+    getTileData: ({ index, signal }) => tileImage(urlFor({ x: index.x, y: index.y }, index.z), signal),
+    renderSubLayers: (props) => {
+      const b = props.tile.boundingBox;
+      return new deck.BitmapLayer(props, { data: null, image: props.data, bounds: [b[0][0], b[0][1], b[1][0], b[1][1]] });
+    },
+  });
+}
+
+function open3d(ctx) {
+  const deck = globalThis.deck;
+  const gmap = ctx.gmap;
+  const host = gmap.getDiv();
+  const pane = document.createElement("div");
+  pane.className = "lidar-3d";
+  pane.style.cssText = "position:absolute;inset:0;z-index:50;background:#0b0f14";
+  const bar = document.createElement("div");
+  bar.style.cssText = "position:absolute;top:8px;left:50%;transform:translateX(-50%);z-index:2;display:flex;gap:8px;align-items:center;" +
+    "background:rgba(20,24,30,.85);color:#fff;padding:6px 10px;border-radius:6px;font:13px system-ui";
+  bar.innerHTML = '<span>3D: drag to pan, right-drag or Ctrl-drag to tilt and turn</span>' +
+    '<label>Height x <input type="range" min="1" max="5" step="0.5" value="1" style="width:90px;vertical-align:middle"></label>' +
+    '<span class="ex">1</span><button type="button" style="margin-left:6px">Back to the map</button>';
+  pane.appendChild(bar);
+  host.appendChild(pane);
+  const st = ctx.store.get();
+  const order = st.order || (st.layers || []).map((l) => l.id);
+  const drapes = drapeLayers(st.layers || [], order);
+  let exaggeration = 1;
+  const layers = () => [
+    tileLayer(deck, "basemap", (c, z) => USGS_IMAGERY.replace("{z}", z).replace("{y}", c.y).replace("{x}", c.x), 1,
+      USGS_IMAGERY_MAX_ZOOM),
+    ...drapes.map((d) => tileLayer(deck, "drape-" + d.id, d.urlFor, d.opacity)),
+    ...[...ACTIVE.entries()]
+      .map(([id, a]) => [id, a, a.last()])
+      .filter(([, , p]) => p && p.n)
+      .map(([id, a, p]) => new deck.PointCloudLayer({
+        id: "points-" + id,
+        data: { length: p.n, attributes: { getPosition: { value: positions3d(p, exaggeration), size: 3 }, getColor: { value: p.colors, size: 4, normalized: true } } },
+        pointSize: (a.viz && a.viz.pointSize) || 2,
+        sizeUnits: "pixels",
+      })),
+  ];
+  const view = new deck.Deck({
+    parent: pane,
+    views: new deck.MapView({ repeat: false }),
+    initialViewState: viewState3d(gmap),
+    controller: true,
+    layers: layers(),
+  });
+  const slider = bar.querySelector("input");
+  slider.addEventListener("input", () => {
+    exaggeration = Number(slider.value);
+    bar.querySelector(".ex").textContent = String(exaggeration);
+    view.setProps({ layers: layers() });
+  });
+  bar.querySelector("button").addEventListener("click", () => {
+    view.finalize();
+    pane.remove();
+  });
+}
+
+// The "3D" button on the map, shown while a lidar layer is drawn.
+function ensureButton(ctx) {
+  const host = ctx.gmap.getDiv();
+  let b = host.querySelector(".lidar-3d-button");
+  if (!b) {
+    b = document.createElement("button");
+    b.type = "button";
+    b.className = "lidar-3d-button";
+    b.textContent = "View lidar in 3D";
+    b.style.cssText = "position:absolute;top:8px;left:50%;transform:translateX(-50%);z-index:5;padding:6px 12px;border:0;border-radius:6px;" +
+      "background:rgba(20,24,30,.85);color:#fff;font:13px system-ui;cursor:pointer";
+    b.addEventListener("click", () => open3d(ctx));
+    host.appendChild(b);
+  }
+  b.style.display = ACTIVE.size ? "" : "none";
+}
+
 let deckPromise = null;
 function loadDeck() {
   if (globalThis.deck && globalThis.deck.GoogleMapsOverlay) return Promise.resolve(globalThis.deck);
@@ -218,10 +351,14 @@ export const lidarPlugin = {
       }
     };
     r.listener = gmap.addListener("idle", refresh);
+    ACTIVE.set(r.id, { name: r.name, viz, last: () => (on ? last : null) });
+    ensureButton(ctx);
     r.overlay = {
       setMap(m) {
         on = !!m;
+        if (!m && !ctx.recs.has(r.id)) ACTIVE.delete(r.id); // removed
         overlay.setMap(m);
+        ensureButton(ctx);
         if (on) refresh();
         else if (ctl) ctl.abort();
       },
