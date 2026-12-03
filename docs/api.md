@@ -357,7 +357,7 @@ fetches and simplifies itself so no shape passes through the model (not both; a 
 none, or 20 or more, features is refused). It returns `count`, `rows`, `truncated`, `matched`
 and `catalog`, clamps `max_items` to 500, and fails as `{"error": ..., "hint": ...}`.
 
-## georest.weather: hrrr, windninja and downscale
+## georest.weather: hrrr, gfs, windninja and downscale
 
 Weather as COGs (WindNinja, for `getWindNinja`, is a separate program installed on its own).
 
@@ -371,6 +371,12 @@ each hour is resampled onto HRRR's Lambert grid on WGS84 at 3 km. Files go to `o
 region, so asking again reads them. It returns `HRRRFiles`: `{valid time: file}` (what
 `Map.addTimeLapse`, `Map.addWindTimeLapse`, `point_values` and `zonal_stats` take), with `table`
 (each hour's `valid_time`, `run_time`, `lead_hours`, `source`, `file`), `units` and `bands`.
+
+`georest.weather.gfs.getGFS(region, start, end, variables=None, out=None, hourStep=1, ...)` does the
+same for NOAA's GFS (0.25 degree, global, from 2021-01-01): analyses at 00/06/12/18, the run's
+forecast hours between and ahead (hourly to 5 days, 3-hourly to 16), kept on GFS's own grid in
+-180 to 180 longitudes. Winds are earth-relative already; `surface_height` is the model's terrain.
+No precipitation (GFS has none at analysis time).
 
 `georest.weather.windninja.getWindNinja(region, start, end, resolution=100, vegetation="grass", height=10,
 out=None, ...)` runs WindNinja (installed separately; `WINDNINJA_CLI` names it) once per hour from

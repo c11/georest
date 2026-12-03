@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import importlib
 
-__all__ = ["hrrr", "windninja", "downscale"]
+__all__ = ["hrrr", "gfs", "windninja", "downscale"]
 
 
 def __getattr__(name):
