@@ -85,6 +85,18 @@ Z0_REF = 0.03
 #: landforms rather than gullies (geeViz's default, 4 x its 500 m scale).
 DEFAULT_CURVATURE_RADIUS = 2000.0
 
+#: How far upwind the shelter index looks, meters. Winstral et al. use about
+#: 100 m for drifting snow and a few hundred meters for wind.
+DEFAULT_SHELTER_DISTANCE = 300.0
+
+#: Roughness length (m) for each class of Esri's 10 m land cover
+#: (io-lulc-annual-v02, read from Planetary Computer): typical values
+#: (Wieringa 1993; Stull 1988). Clouds and unknown classes take Z0_REF.
+LANDCOVER_Z0 = {1: 0.0002, 2: 0.8, 4: 0.1, 5: 0.05, 7: 0.7, 8: 0.005, 9: 0.001, 11: 0.03}
+LANDCOVER_NAMES = {1: "water", 2: "trees", 4: "flooded vegetation", 5: "crops", 7: "built area", 8: "bare ground",
+                   9: "snow and ice", 10: "clouds", 11: "rangeland"}
+LANDCOVER_COLLECTION = ("planetary-computer", "io-lulc-annual-v02")
+
 #: The largest output grid, in cells; a bigger region or a finer resolution
 #: is refused before anything is fetched (memory: a few float arrays of it).
 MAX_CELLS = 25_000_000
@@ -155,7 +167,8 @@ def _normalized(a, percentile):
 
 
 def micromet_wind(u, v, z, res, *, curvature_radius=DEFAULT_CURVATURE_RADIUS, slope_weight=0.5,
-                  curvature_weight=0.5, normalize_percentile=98, z0=None, z_ref=10.0):
+                  curvature_weight=0.5, normalize_percentile=98, z0=None, z_ref=10.0, shelter_weight=0.0,
+                  shelter_distance=DEFAULT_SHELTER_DISTANCE):
     """MicroMet's terrain adjustment of a wind field (u east, v north, any
     speed unit) over elevation ``z`` (meters, rows north to south, ``res``
     meters a cell). Returns the adjusted ``(u, v)``.
@@ -167,6 +180,11 @@ def micromet_wind(u, v, z, res, *, curvature_radius=DEFAULT_CURVATURE_RADIUS, sl
     terrain by ``-0.5 omega_s sin(2 (aspect - direction))``, at most 0.25
     rad. ``z0`` (meters, a number or a grid like ``z``) adds a log wind
     profile: rougher ground than open grass slows the wind.
+
+    ``shelter_weight`` (default 0, off) adds Winstral's shelter index
+    (:func:`shelter_index`, within ``shelter_distance`` meters upwind),
+    normalized like the other terms: cells behind higher ground upwind slow,
+    exposed ones speed up. With it on, ``W`` is clamped to [0.5, 1.5].
     """
     import numpy as np
     u, v = np.asarray(u, "float64"), np.asarray(v, "float64")
@@ -176,12 +194,137 @@ def micromet_wind(u, v, z, res, *, curvature_radius=DEFAULT_CURVATURE_RADIUS, sl
     omega_s = _normalized(alpha * np.cos(beta - theta), normalize_percentile)
     omega_c = _normalized(curvature(z, res, curvature_radius), normalize_percentile)
     w = 1 + slope_weight * omega_s + curvature_weight * omega_c
+    if shelter_weight:
+        sx = shelter_index(z, res, theta, dmax=shelter_distance)
+        w = np.clip(w - shelter_weight * _normalized(sx, normalize_percentile), 0.5, 1.5)
     speed = speed * w
     if z0 is not None:
         z0 = np.maximum(np.asarray(z0, "float64"), 1e-4)
         speed = speed * np.log(z_ref / z0) / math.log(z_ref / Z0_REF)
     theta = theta - 0.5 * omega_s * np.sin(2 * (beta - theta))
     return -np.sin(theta) * speed, -np.cos(theta) * speed
+
+
+def _shifted(a, drow, dcol):
+    """``a`` moved by whole cells (rows down, columns right), NaN where it
+    had no value."""
+    import numpy as np
+    out = np.full(a.shape, np.nan)
+    h, w = a.shape
+    r0, r1 = max(drow, 0), min(h + drow, h)
+    c0, c1 = max(dcol, 0), min(w + dcol, w)
+    if r1 > r0 and c1 > c0:
+        out[r0:r1, c0:c1] = a[r0 - drow:r1 - drow, c0 - dcol:c1 - dcol]
+    return out
+
+
+def shelter_index(z, res, direction_from, dmax=DEFAULT_SHELTER_DISTANCE, sectors=36):
+    """Winstral's shelter index (Winstral, Elder and Davis 2002): the
+    steepest angle, in radians, from each cell up to the ground within
+    ``dmax`` meters upwind. Positive behind higher ground, negative where the
+    ground falls away upwind (an exposed crest).
+
+    ``direction_from`` is where the wind comes from, in radians clockwise
+    from north: one value, or a grid like ``z`` (each cell uses the nearest
+    of ``sectors`` directions).
+    """
+    import numpy as np
+    z = np.asarray(z, "float64")
+    steps = max(1, int(math.ceil(dmax / res)))
+    d = np.broadcast_to(np.mod(np.asarray(direction_from, "float64"), 2 * math.pi), z.shape)
+    sector = np.rint(d / (2 * math.pi / sectors)).astype(int) % sectors
+    out = np.full(z.shape, np.nan)
+    for k in np.unique(sector):
+        ang = k * 2 * math.pi / sectors
+        best = np.full(z.shape, -np.inf)
+        for i in range(1, steps + 1):
+            # the upwind point: toward where the wind comes from (east = sin, north = cos; rows run south)
+            dcol, drow = int(round(math.sin(ang) * i)), int(round(-math.cos(ang) * i))
+            if dcol == 0 and drow == 0:
+                continue
+            dist = math.hypot(dcol, drow) * res
+            if dist > dmax + 1e-9:
+                break
+            up = _shifted(z, -drow, -dcol)  # the value dcol across and drow down from each cell
+            with np.errstate(invalid="ignore"):
+                best = np.fmax(best, np.arctan((up - z) / dist))
+        out = np.where(sector == k, best, out)
+    out[~np.isfinite(out)] = np.nan
+    return out
+
+
+def landcover_z0(classes):
+    """Roughness lengths (m) for a grid of Esri land cover classes
+    (:data:`LANDCOVER_Z0`)."""
+    import numpy as np
+    classes = np.asarray(classes)
+    out = np.full(classes.shape, Z0_REF, "float64")
+    for k, z0 in LANDCOVER_Z0.items():
+        out[classes == k] = z0
+    return out
+
+
+def _landcover_classes(bbox, crs, tr, shape, year=None):
+    """Esri's 10 m land cover on the output grid (nearest), read from
+    Planetary Computer with georest.cloud."""
+    import numpy as np
+    from rasterio.transform import array_bounds
+
+    from ..cloud import open as cloud_open
+    from ..cloud import stac
+    when = f"{year}-01-01/{year}-12-31" if year else None
+    df = stac.search(*LANDCOVER_COLLECTION, bbox=list(bbox), datetime=when, max_items=50)
+    if not len(df):
+        raise ValueError(f"No land cover from {LANDCOVER_COLLECTION[1]} over {bbox}"
+                         f"{' in ' + str(year) if year else ''}.")
+    collection = list(cloud_open.to_collection(df, asset="data", by="year"))
+    _label, src = collection[-1] if year is None else collection[0]  # the newest year, or the one asked for
+    h, w = shape
+    a = src.read_part(array_bounds(h, w, tr), crs, w, h, resampling="nearest")
+    return np.ma.filled(np.ma.asarray(a)[0], 0)
+
+
+def solar_position(when, lon, lat):
+    """The sun's zenith and azimuth (radians; azimuth clockwise from north)
+    at ``when`` (a naive UTC datetime) over ``lon``, ``lat`` (degrees,
+    numbers or grids). NOAA's general solar position formulas: within a
+    fraction of a degree, plenty for terrain lighting."""
+    import numpy as np
+    lon, lat = np.asarray(lon, "float64"), np.asarray(lat, "float64")
+    doy = when.timetuple().tm_yday
+    hour = when.hour + when.minute / 60 + when.second / 3600
+    g = 2 * math.pi / 365 * (doy - 1 + (hour - 12) / 24)
+    eqtime = 229.18 * (0.000075 + 0.001868 * math.cos(g) - 0.032077 * math.sin(g) - 0.014615 * math.cos(2 * g)
+                       - 0.040849 * math.sin(2 * g))
+    decl = (0.006918 - 0.399912 * math.cos(g) + 0.070257 * math.sin(g) - 0.006758 * math.cos(2 * g)
+            + 0.000907 * math.sin(2 * g) - 0.002697 * math.cos(3 * g) + 0.00148 * math.sin(3 * g))
+    true_minutes = hour * 60 + eqtime + 4 * lon
+    ha = np.radians(true_minutes / 4 - 180)
+    phi = np.radians(lat)
+    cos_z = np.sin(phi) * math.sin(decl) + np.cos(phi) * math.cos(decl) * np.cos(ha)
+    zen = np.arccos(np.clip(cos_z, -1, 1))
+    az = np.arctan2(np.sin(ha), np.cos(ha) * np.sin(phi) - np.tan(decl) * np.cos(phi))
+    return zen, np.mod(az + math.pi, 2 * math.pi)
+
+
+def illumination(slope, aspect, zenith, azimuth):
+    """The cosine of the sun's angle to the ground (0 when it is behind the
+    slope or below the horizon): direct sunlight on a slope relative to
+    sunlight straight down. Cast shadows from other terrain are not traced."""
+    import numpy as np
+    cos_i = (np.cos(slope) * np.cos(zenith)
+             + np.sin(slope) * np.sin(zenith) * np.cos(azimuth - aspect))
+    return np.where(np.cos(zenith) > 0, np.clip(cos_i, 0, None), 0.0)
+
+
+def solar_warming(t, slope, aspect, zenith, azimuth, weight):
+    """``t + weight * (illumination on the slope - on flat ground)``: sunny
+    slopes warmer and shaded ones cooler by day, nothing at night.
+    ``weight`` is C per unit of that difference; it has no standard value
+    (fit it, as the learned downscaler can)."""
+    import numpy as np
+    flat = illumination(0.0, 0.0, zenith, azimuth)
+    return np.asarray(t, "float64") + weight * (illumination(slope, aspect, zenith, azimuth) - flat)
 
 
 def lapse(field, dz, rate):
@@ -263,8 +406,10 @@ def _z0(z0, tr, crs, shape):
 
 # ---------------------------------------------------------------- one hour, and the hours
 
-def _downscale_hour(kind, hour, dem_path, grid, params, store, tmp, status):
-    """Downscale one hour and keep it in ``store`` as a COG."""
+def _downscale_hour(kind, hour, dem_path, grid, params, store, tmp, status, aux=None):
+    """Downscale one hour and keep it in ``store`` as a COG. ``aux`` holds
+    what every hour shares: land cover roughness, the cells' longitudes and
+    latitudes."""
     import numpy as np
     import rasterio
     tr, crs, shape = grid
@@ -274,13 +419,22 @@ def _downscale_hour(kind, hour, dem_path, grid, params, store, tmp, status):
         src = hour["hrrr_store"].fetch(hour["hrrr_name"], os.path.join(tmp, f"hrrr_{tag}.tif"))
         reads, bands = _KINDS[kind]
         fine, z, dz = _layers(src, ["u", "v"] if kind == "wind" else reads, dem_path, tr, crs, shape)
+        aux = aux or {}
         if kind == "wind":
             p = {k: v for k, v in params.items() if k != "z0"}
-            out = micromet_wind(fine["u"], fine["v"], z, tr.a, z0=_z0(params.get("z0"), tr, crs, shape), **p)
+            z0 = aux["z0"] if params.get("z0") == "landcover" else _z0(params.get("z0"), tr, crs, shape)
+            out = micromet_wind(fine["u"], fine["v"], z, tr.a, z0=z0, **p)
         elif kind == "precipitation":
             out = [orographic(fine[reads[0]], dz, params["chi"], params["max_ratio"])]
         else:
-            out = [lapse(fine[reads[0]], dz, params["lapse_rate"])]
+            t = lapse(fine[reads[0]], dz, params["lapse_rate"])
+            if params.get("solar_weight"):
+                slope, aspect = slope_aspect(z, tr.a)
+                lon, lat = aux["lonlat"]
+                zen, az = solar_position(hour["valid_time"].to_pydatetime() if hasattr(hour["valid_time"],
+                                         "to_pydatetime") else hour["valid_time"], lon, lat)
+                t = solar_warming(t, slope, aspect, zen, az, params["solar_weight"])
+            out = [t]
         stack = np.stack(out).astype("float32")
         stack[:, ~np.isfinite(z)] = np.nan
     finally:
@@ -306,6 +460,24 @@ def file_name(kind, hrrr_name, bbox, resolution, params):
     settings = _wn._sig(resolution, sorted((k, repr(v)) for k, v in params.items()), _wn.DEM_URL,
                         _wn.DEM_RESOLUTION)
     return f"downscale/{CACHE_VERSION}/{kind}/{hrrr_tag}_{region}_{settings}.tif"
+
+
+def _shared(kind, params, bbox, crs, tr, shape, verbose):
+    """What every hour of one request shares, computed once."""
+    import numpy as np
+    from rasterio.warp import transform as warp_transform
+    aux = {}
+    if kind == "wind" and params.get("z0") == "landcover":
+        if verbose:
+            print(f"  roughness  Esri 10 m land cover ({LANDCOVER_COLLECTION[1]}, Planetary Computer)", flush=True)
+        aux["z0"] = landcover_z0(_landcover_classes(bbox, crs, tr, shape))
+    if params.get("solar_weight"):
+        h, w = shape
+        cols, rows = np.meshgrid(np.arange(w) + 0.5, np.arange(h) + 0.5)
+        xs, ys = tr * (cols.ravel(), rows.ravel())
+        lon, lat = warp_transform(crs, "EPSG:4326", xs, ys)
+        aux["lonlat"] = (np.asarray(lon).reshape(shape), np.asarray(lat).reshape(shape))
+    return aux
 
 
 def _downscale(kind, region, start, end, params, *, resolution, out, hourStep, max_hours, workers, verbose):
@@ -346,12 +518,13 @@ def _downscale(kind, region, start, end, params, *, resolution, out, hourStep, m
             # wide enough to average whole HRRR cells at the region's edge
             q = 0.05
             dem_path = _wn._dem([bbox[0] - q, bbox[1] - q, bbox[2] + q, bbox[3] + q], crs, store, tmp)
+            aux = _shared(kind, params, bbox, crs, tr, (height, width), verbose)
             bar = hrrr._status_bar(len(todo), "Downscale") if verbose else None
             status = hrrr._Status(bar, STAGES, lambda st: f"{st.bar.n} of {st.bar.total} done")
 
             def work(h):
                 started = time.time()
-                _downscale_hour(kind, h, dem_path, (tr, crs, (height, width)), params, store, tmp, status)
+                _downscale_hour(kind, h, dem_path, (tr, crs, (height, width)), params, store, tmp, status, aux)
                 status.done(f"{h['valid_time']:%m-%d %H}Z, {time.time() - started:.1f} s")
 
             try:
@@ -386,7 +559,8 @@ def _downscale(kind, region, start, end, params, *, resolution, out, hourStep, m
 
 def downscaleWind(region, start, end, method="micromet", resolution=100, out=None, hourStep=1, max_hours=None,
                   workers=None, verbose=True, *, curvature_radius=DEFAULT_CURVATURE_RADIUS, slope_weight=0.5,
-                  curvature_weight=0.5, normalize_percentile=98, z0=None, z_ref=10.0, **windninja):
+                  curvature_weight=0.5, normalize_percentile=98, z0=None, z_ref=10.0, shelter_weight=0.0,
+                  shelter_distance=DEFAULT_SHELTER_DISTANCE, **windninja):
     """HRRR's wind sharpened with the terrain: one COG of ``u`` and ``v``
     (m/s) per hour.
 
@@ -399,8 +573,11 @@ def downscaleWind(region, start, end, method="micromet", resolution=100, out=Non
     MicroMet settings (see :func:`micromet_wind`): ``curvature_radius``
     (meters), ``slope_weight`` and ``curvature_weight`` (summing to 1 keeps
     speed within half to one and a half times HRRR's),
-    ``normalize_percentile``, ``z0`` (roughness length in meters: a number
-    or a raster path) and ``z_ref`` (the wind's height, 10 m).
+    ``normalize_percentile``, ``z0`` (roughness length in meters: a number,
+    a raster path, or ``"landcover"`` for :data:`LANDCOVER_Z0` on Esri's 10 m
+    land cover from Planetary Computer) and ``z_ref`` (the wind's height,
+    10 m). ``shelter_weight`` (default 0, off) and ``shelter_distance``
+    (meters) add Winstral's shelter index: slower behind ridges upwind.
 
     Args:
         region: ``[west, south, east, north]`` in degrees, or a GeoJSON
@@ -440,13 +617,14 @@ def downscaleWind(region, start, end, method="micromet", resolution=100, out=Non
                         f"setting(s); pass method='windninja' to use them.")
     params = dict(curvature_radius=float(curvature_radius), slope_weight=float(slope_weight),
                   curvature_weight=float(curvature_weight), normalize_percentile=float(normalize_percentile),
-                  z0=z0, z_ref=float(z_ref))
+                  z0=z0, z_ref=float(z_ref), shelter_weight=float(shelter_weight),
+                  shelter_distance=float(shelter_distance))
     return _downscale("wind", region, start, end, params, resolution=resolution, out=out, hourStep=hourStep,
                       max_hours=72 if max_hours is None else max_hours, workers=workers, verbose=verbose)
 
 
 def downscaleTemperature(region, start, end, resolution=100, lapse_rate=None, out=None, hourStep=1, max_hours=72,
-                         workers=None, verbose=True):
+                         workers=None, verbose=True, *, solar_weight=0.0):
     """HRRR's 2 m temperature (C) at each cell's own height: ``T + lapse_rate
     * (z - z_cell)``, where ``z_cell`` is the mean height of HRRR's cell.
 
@@ -454,6 +632,11 @@ def downscaleTemperature(region, start, end, resolution=100, lapse_rate=None, ou
     :data:`DEFAULT_LAPSE_RATE`). A constant rate cannot express a valley
     inversion: on a clear winter night it warms the valley the cold air has
     pooled in.
+
+    ``solar_weight`` (C, default 0, off) adds :func:`solar_warming`: by day,
+    slopes facing the sun warmer and those facing away cooler, in
+    proportion to the difference in direct sunlight. It has no standard
+    value; 1 to 3 C is the size of midday slope differences on clear days.
 
     Args:
         region: ``[west, south, east, north]`` in degrees, or a GeoJSON
@@ -471,7 +654,8 @@ def downscaleTemperature(region, start, end, resolution=100, lapse_rate=None, ou
         :class:`georest.weather.hrrr.HRRRFiles` of ``temperature_2m``.
     """
     rate = DEFAULT_LAPSE_RATE if lapse_rate is None else float(lapse_rate)
-    return _downscale("temperature", region, start, end, {"lapse_rate": rate}, resolution=resolution, out=out,
+    params = {"lapse_rate": rate, "solar_weight": float(solar_weight)}
+    return _downscale("temperature", region, start, end, params, resolution=resolution, out=out,
                       hourStep=hourStep, max_hours=max_hours, workers=workers, verbose=verbose)
 
 

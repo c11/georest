@@ -276,3 +276,92 @@ def test_too_many_hours_says_how_to_ask_for_them(stand_ins, tmp_path):
     with pytest.raises(ValueError, match="max_hours=48"):
         ds.downscaleTemperature(REGION, "2021-12-01", "2021-12-03", out=str(tmp_path), max_hours=24,
                                 verbose=False)
+
+
+# ---------------------------------------------------------------- terrain only: shelter, roughness, sun
+
+def test_shelter_is_positive_behind_a_ridge_and_negative_on_an_exposed_crest():
+    z = ridge()
+    mid = z.shape[0] // 2
+    west = 270.0  # from the west: the upwind side is west of each cell
+    sx = ds.shelter_index(z, RES, np.full(z.shape, math.radians(west)), dmax=600)
+    assert sx[mid, mid + 6] > 0.05  # in the lee, the ridge rises upwind
+    assert sx[mid, mid] < 0  # the crest: the ground falls away upwind
+    assert np.allclose(ds.shelter_index(np.full((30, 30), 1500.0), RES, 0.0, dmax=600)[5:-5, 5:-5], 0)
+
+
+def test_shelter_slows_the_lee_and_keeps_speed_within_half_to_one_and_a_half():
+    z = ridge()
+    u, v = np.full(z.shape, 10.0), np.zeros(z.shape)
+    mid = z.shape[0] // 2
+    plain_u, _ = ds.micromet_wind(u, v, z, RES)
+    shel_u, shel_v = ds.micromet_wind(u, v, z, RES, shelter_weight=1.0, shelter_distance=600)
+    assert shel_u[mid, mid + 6] < plain_u[mid, mid + 6]
+    speed = np.hypot(shel_u, shel_v)
+    assert np.nanmax(speed) <= 15 + 1e-6 and np.nanmin(speed) >= 5 - 1e-6
+
+
+def test_land_cover_becomes_roughness_lengths():
+    classes = np.array([[1, 2, 5], [7, 8, 11]], "uint8")
+    z0 = ds.landcover_z0(classes)
+    assert z0[0, 0] < z0[1, 1] < z0[0, 2] < z0[1, 0] <= z0[0, 1]  # water < bare < crops < built <= trees
+    assert np.isclose(ds.landcover_z0(np.array([[10]], "uint8"))[0, 0], ds.Z0_REF)  # clouds: the reference
+
+
+def test_downscaled_wind_can_take_roughness_from_land_cover(stand_ins, tmp_path, monkeypatch):
+    seen = {}
+
+    def trees(bbox, crs, tr, shape, year=None):
+        seen["shape"] = shape
+        return np.full(shape, 2, "uint8")  # forest everywhere
+    monkeypatch.setattr(ds, "_landcover_classes", trees)
+    plain = ds.downscaleWind(REGION, "2021-12-30T18:00", "2021-12-30T19:00", out=str(tmp_path), verbose=False)
+    rough = ds.downscaleWind(REGION, "2021-12-30T18:00", "2021-12-30T19:00", out=str(tmp_path), z0="landcover",
+                             verbose=False)
+    a, b = _read(next(iter(plain.values())))[0], _read(next(iter(rough.values())))[0]
+    assert seen["shape"] == a.shape[1:]
+    assert np.nanmean(np.hypot(b[0], b[1])) < 0.8 * np.nanmean(np.hypot(a[0], a[1]))  # a forest slows it
+
+
+def test_the_sun_is_overhead_at_the_solstice_on_the_tropic_at_noon():
+    zen, az = ds.solar_position(datetime_utc(2024, 6, 20, 12), 0.0, 23.44)
+    assert math.degrees(float(zen)) < 1.5
+    zen, az = ds.solar_position(datetime_utc(2024, 6, 20, 6), 0.0, 40.0)  # morning: in the east
+    assert 45 < math.degrees(float(az)) < 90
+    zen, _ = ds.solar_position(datetime_utc(2024, 12, 21, 0), 0.0, 40.0)  # midnight: down
+    assert math.degrees(float(zen)) > 90
+
+
+def datetime_utc(*a):
+    import datetime
+    return datetime.datetime(*a)
+
+
+def test_south_slopes_get_more_sun_than_flat_ground_at_a_northern_noon():
+    zen, az = ds.solar_position(datetime_utc(2024, 12, 21, 12), 0.0, 40.0)
+    south = ds.illumination(math.radians(30), math.radians(180), zen, az)
+    north = ds.illumination(math.radians(30), 0.0, zen, az)
+    flat = ds.illumination(0.0, 0.0, zen, az)
+    assert south > flat > north >= 0
+    night_zen, night_az = ds.solar_position(datetime_utc(2024, 12, 21, 0), 0.0, 40.0)
+    assert ds.illumination(math.radians(30), math.radians(180), night_zen, night_az) == 0
+
+
+def test_solar_warming_warms_sunny_slopes_by_day_only(stand_ins, tmp_path):
+    # 9:00 MST: the sun in the southeast lights the north-south ridge's east face (at noon it is due
+    # south and lights both faces alike)
+    day = ds.downscaleTemperature(REGION, "2021-12-30T16:00", "2021-12-30T17:00", out=str(tmp_path),
+                                  solar_weight=3.0, verbose=False)
+    flat_day = ds.downscaleTemperature(REGION, "2021-12-30T16:00", "2021-12-30T17:00", out=str(tmp_path),
+                                       verbose=False)
+    night = ds.downscaleTemperature(REGION, "2021-12-30T07:00", "2021-12-30T08:00", out=str(tmp_path),
+                                    solar_weight=3.0, verbose=False)
+    flat_night = ds.downscaleTemperature(REGION, "2021-12-30T07:00", "2021-12-30T08:00", out=str(tmp_path),
+                                         verbose=False)
+    d = _read(next(iter(day.values())))[0][0] - _read(next(iter(flat_day.values())))[0][0]
+    n = _read(next(iter(night.values())))[0][0] - _read(next(iter(flat_night.values())))[0][0]
+    assert np.nanmax(np.abs(d)) > 0.2  # the ridge's sides differ by day
+    mid = d.shape[0] // 2
+    east_face, west_face = d[mid, d.shape[1] // 2 + 10], d[mid, d.shape[1] // 2 - 10]
+    assert east_face > 0 > west_face
+    assert np.nanmax(np.abs(n)) < 1e-6  # nothing at night

@@ -392,14 +392,18 @@ height (not sea level):
 - `downscaleWind(region, start, end, method="micromet", ...)`: speed by the slope in the wind's
   direction and by curvature (within half to one and a half times HRRR's), direction turned up to
   14 degrees along the terrain; `curvature_radius`, `slope_weight`, `curvature_weight`,
-  `normalize_percentile`, `z0` (roughness) and `z_ref`. `method="windninja"` runs `getWindNinja`
+  `normalize_percentile`, `z0` (roughness: meters, a raster, or `"landcover"` for Esri's 10 m land
+  cover from Planetary Computer through a log wind profile) and `z_ref`; `shelter_weight` adds
+  Winstral's shelter index (slower behind ridges upwind). `method="windninja"` runs `getWindNinja`
   with its settings instead.
-- `downscaleTemperature(region, start, end, lapse_rate=-0.0065, ...)` and
-  `downscaleDewpoint(..., lapse_rate=-0.0020)`: a lapse rate on height above the cell's mean.
+- `downscaleTemperature(region, start, end, lapse_rate=-0.0065, solar_weight=0, ...)` and
+  `downscaleDewpoint(..., lapse_rate=-0.0020)`: a lapse rate on height above the cell's mean;
+  `solar_weight` (C) warms slopes facing the sun by day (`solar_position`, `illumination`).
 - `downscalePrecipitation(region, start, end, chi=3e-4, max_ratio=5, ...)`: orographic enhancement,
   clamped so it never goes negative.
 
-The array forms (`micromet_wind`, `lapse`, `orographic`, `slope_aspect`, `curvature`) work on any
+The array forms (`micromet_wind`, `lapse`, `orographic`, `slope_aspect`, `curvature`,
+`shelter_index`, `landcover_z0`, `solar_position`, `illumination`, `solar_warming`) work on any
 numpy grids.
 
 geeViz's `getHRRR` and `getWindNinja` call these with `out=gs://...` and return Earth Engine
