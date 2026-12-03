@@ -154,7 +154,7 @@ class TestNoThirdPartyImports(unittest.TestCase):
     #: sources: the interface every output is written against; numpy and
     #: pandas only, so it never needs a raster or service library.
     SOURCES_EXTRA = {"numpy", "pandas", "abc", "concurrent"}
-    #: cog: the georest[cog] extra (rasterio, rio-tiler, rio-cogeo)
+    #: cog: rasterio, rio-tiler, rio-cogeo (in georest's dependencies)
     COG_EXTRA = SOURCES_EXTRA | {"rasterio", "rio_tiler", "rio_cogeo", "warnings"}
     VIEW_EXTRA = {"socket", "socketserver", "ipaddress", "mimetypes", "shutil", "string", "copy", "calendar", "atexit",
                   "IPython",
@@ -165,7 +165,7 @@ class TestNoThirdPartyImports(unittest.TestCase):
     #: find_collections asks several catalogs at once (concurrent.futures);
     #: coverage samples footprints with numpy (pandas brings it).
     CLOUD_EXTRA = {"pandas", "concurrent", "numpy"}
-    #: weather (hrrr, windninja, downscale): GRIB2 and COGs with the cog extra's rasterio;
+    #: weather (hrrr, windninja, downscale): GRIB2 and COGs with rasterio;
     #: google-cloud-storage only to write gs://, IPython only for the
     #: notebook status bar, both inside functions
     HRRR_EXTRA = COG_EXTRA | {"google", "IPython", "glob", "shutil", "subprocess", "tempfile"}
@@ -254,16 +254,31 @@ class TestNoThirdPartyImports(unittest.TestCase):
         from georest import view
         self.assertTrue(pathlib.Path(view.STATIC_DIR).is_dir())
 
-    def test_declared_runtime_dependencies_are_only_pandas(self):
-        import importlib.metadata as md
+    #: What ``pip install georest`` brings: pandas for tables; numpy, rasterio
+    #: (GDAL), rio-tiler and rio-cogeo for rasters, COGs and weather;
+    #: google-cloud-storage to write gs://; scikit-learn for learned
+    #: downscaling. WindNinja is a separate program, found on the machine.
+    RUNTIME = {"pandas", "numpy", "rasterio", "rio-tiler", "rio-cogeo", "google-cloud-storage", "scikit-learn"}
+
+    def _pyproject(self):
+        import tomllib
+        root = pathlib.Path(georest.__file__).resolve().parents[2]
+        path = root / "pyproject.toml"
+        if not path.exists():
+            self.skipTest("not a source checkout")
+        return tomllib.loads(path.read_text(encoding="utf-8"))
+
+    def test_declared_runtime_dependencies(self):
         import re as _re
-        try:
-            reqs = md.requires("georest") or []
-        except md.PackageNotFoundError:
-            self.skipTest("georest is not installed as a distribution")
-        runtime = [r for r in reqs if "extra ==" not in r]
-        names = sorted(_re.split(r"[<>=!~;\s\[]", r, maxsplit=1)[0].lower() for r in runtime)
-        self.assertEqual(names, ["pandas"], f"unexpected runtime dependencies: {runtime}")
+        deps = self._pyproject()["project"]["dependencies"]
+        names = {_re.split(r"[<>=!~;\s\[]", r, maxsplit=1)[0].lower() for r in deps}
+        self.assertEqual(names, self.RUNTIME)
+
+    def test_the_old_extras_still_install_and_add_nothing(self):
+        # georest[cog] and georest[hrrr] (geeViz asks for the latter) keep working
+        extras = self._pyproject()["project"]["optional-dependencies"]
+        self.assertEqual(extras.get("cog"), [])
+        self.assertEqual(extras.get("hrrr"), [])
 
 
 class TestThemeHelpersMoved(unittest.TestCase):
@@ -313,7 +328,7 @@ if __name__ == "__main__":
 class TestSourcesStayLight(unittest.TestCase):
     def test_importing_sources_loads_no_raster_library(self):
         """georest.sources is the interface every output uses; importing it
-        must not pull in rasterio or rio-tiler, which only georest[cog] has."""
+        must not pull in rasterio or rio-tiler, which an import of the view must not pay for."""
         import subprocess
         import sys
         code = ("import sys, georest.sources; "

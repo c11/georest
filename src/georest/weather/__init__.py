@@ -13,7 +13,7 @@ downscale
     wind (MicroMet's slope and curvature, or WindNinja), temperature and
     dewpoint (lapse rates) and precipitation (orographic enhancement).
 
-Each needs the ``hrrr`` extra (``pip install "georest[hrrr]"``).
+WindNinja itself is a separate program (see :mod:`georest.weather.windninja`).
 
 Copyright 2026 Ryan Rock and Ian Housman
 

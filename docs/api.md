@@ -359,7 +359,7 @@ and `catalog`, clamps `max_items` to 500, and fails as `{"error": ..., "hint": .
 
 ## georest.weather: hrrr, windninja and downscale
 
-Weather as COGs, with the `hrrr` extra (`pip install "georest[hrrr]"`).
+Weather as COGs (WindNinja, for `getWindNinja`, is a separate program installed on its own).
 
 `georest.weather.hrrr.getHRRR(region, start, end, variables=None, out=None, hourStep=1, now=None,
 max_hours=72, workers=8, verbose=True)` writes one COG per hour of NOAA's HRRR for a region

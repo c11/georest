@@ -1,8 +1,7 @@
 """Opening what georest.cloud.stac finds, as georest sources: a scene's file,
 several of its files as bands, or a set of scenes as a time series with one
 mosaic per date. These sources go on a georest map and into the analysis
-helpers like any COG. Needs the ``cog`` extra (``pip install "georest[cog]"``);
-discovery itself does not.
+helpers like any COG.
 
 Copyright 2026 Ryan Rock and Ian Housman
 

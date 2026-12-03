@@ -7,7 +7,7 @@ is served with a warning when it is small, and refused when it is large
 (``REMOTE_NON_COG_MAX_BYTES``), because reading it would mean downloading
 most of it. ``to_cog`` is the fix the messages name.
 
-Needs the ``cog`` extra: ``pip install georest[cog]``.
+rasterio, rio-tiler and rio-cogeo come with georest.
 
 Copyright 2026 Ryan Rock and Ian Housman
 
@@ -22,7 +22,8 @@ try:
     import rio_cogeo  # noqa: F401
     import rio_tiler  # noqa: F401
 except ImportError as e:  # pragma: no cover - depends on the install
-    raise ImportError("COG support needs the cog extra: pip install georest[cog]") from e
+    raise ImportError("COG support needs rasterio, rio-tiler and rio-cogeo, which georest installs; "
+                      "reinstall it: pip install --force-reinstall georest") from e
 
 #: A remote file that is not a COG is served (with a warning) up to this
 #: size, and refused above it. Raise it to accept the cost.

@@ -9,7 +9,7 @@ DataFrames. The Esri clients use only the standard library. Earth Engine is opti
 summarizing LCMS over your own polygon.
 
 ```bash
-pip install georest
+pip install georest             # includes rasters, COG maps and weather (rasterio, numpy, scikit-learn)
 pip install "georest[ee]"      # adds Earth Engine for usfs.lcms_ee
 pip install "georest[mcp]"     # adds georest-mcp, the MCP server for LLM agents
 ```
@@ -104,8 +104,7 @@ shows every kind of input.
 ### Cloud-native data: find it, map it, summarize it
 
 `georest.cloud.stac` finds data in STAC catalogs (Earth Search, Planetary Computer, USGS LandsatLook,
-NASA CMR, any STAC API or static catalog, and Portolan catalogs), and with `pip install "georest[cog]"`
-what it finds goes on the map and into analysis like any layer. Any Cloud Optimized GeoTIFF is a map
+NASA CMR, any STAC API or static catalog, and Portolan catalogs), and what it finds goes on the map and into analysis like any layer. Any Cloud Optimized GeoTIFF is a map
 layer wherever it lives: a local file, `https://`, `s3://`, `gs://` or a GDAL `/vsi` path. The local
 view server draws its tiles, and Query and Chart area read the file's real values (a value series over a
 time lapse, class areas, the mean, class transitions as a Sankey). The same reads give tables without a
@@ -134,7 +133,7 @@ shows all of it.
 
 ### Weather: HRRR and WindNinja
 
-With `pip install "georest[hrrr]"`, NOAA's 3 km HRRR model becomes one COG per hour for any area of the lower 48:
+NOAA's 3 km HRRR model becomes one COG per hour for any area of the lower 48:
 only the fields and area asked for are downloaded, winds are rotated to true north, and files are cached by name.
 WindNinja (a separate program) bends HRRR's wind over the terrain at 100 m.
 

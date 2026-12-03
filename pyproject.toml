@@ -66,6 +66,12 @@ classifiers = [
 # dependency: it is the optional "ee" extra below.
 dependencies = [
     "pandas>=1.5",
+    "numpy>=1.24",
+    "rasterio>=1.3",                  # GDAL: GeoTIFFs and COGs, and the GRIB driver that reads HRRR and GFS
+    "rio-tiler>=7.0",                 # map tiles, points and statistics from any COG, local or remote
+    "rio-cogeo>=5.0",                 # checking files are COGs, and converting them
+    "google-cloud-storage>=2.0",      # weather files written to gs:// (geeViz's Earth Engine reads them there)
+    "scikit-learn>=1.3",              # learned downscaling (random forest)
 ]
 
 [project.optional-dependencies]
@@ -79,19 +85,10 @@ dev = [
 ee = [
     "earthengine-api>=1.0",           # usfs.lcms_ee: LCMS over any geometry
 ]
-cog = [
-    "numpy>=1.24",
-    "rasterio>=1.3",
-    "rio-tiler>=7.0",                 # tiles, points and statistics from any COG, local or remote
-    "rio-cogeo>=5.0",                 # checking files are COGs, and converting them
-]
-hrrr = [
-    "numpy>=1.24",
-    "rasterio>=1.3",                  # GDAL's GRIB driver (in rasterio's wheels) reads HRRR
-    "rio-tiler>=7.0",
-    "rio-cogeo>=5.0",
-    "google-cloud-storage>=2.0",      # only to write files to gs://
-]
+# These were extras; everything they added is in dependencies now. Kept so
+# "georest[cog]" and "georest[hrrr]" (geeViz asks for it) still install.
+cog = []
+hrrr = []
 mcp = [
     "mcp>=1.2,<2",                    # georest-mcp: the data clients as agent tools (FastMCP, 1.x API)
 ]
