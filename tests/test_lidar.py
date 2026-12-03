@@ -362,6 +362,7 @@ def test_tile_readers_are_kept_open_and_renewed_when_old(monkeypatch):
             opened.append(url)
 
     monkeypatch.setattr(lidar, "_open_copc", lambda href: Reader(href))
+    monkeypatch.setattr(lidar, "_token_left", lambda: float("inf"))
     lidar._READERS.clear()
     a = lidar._reader("https://x/a.copc.laz")
     b = lidar._reader("https://x/a.copc.laz")
@@ -369,6 +370,46 @@ def test_tile_readers_are_kept_open_and_renewed_when_old(monkeypatch):
     monkeypatch.setattr(lidar, "READER_TTL_S", -1)  # older than a token lasts
     lidar._reader("https://x/a.copc.laz")
     assert len(opened) == 2
+
+
+def test_a_reader_is_renewed_before_its_signed_link_expires(monkeypatch):
+    """Signing tokens are reused until near their expiry, so a reader opened
+    late in a token's life must not outlive it (a map left open an hour
+    answered 403)."""
+    opened = []
+
+    class Reader:
+        def __init__(self, url):
+            opened.append(url)
+
+    monkeypatch.setattr(lidar, "_open_copc", lambda href: Reader(href))
+    lidar._READERS.clear()
+    monkeypatch.setattr(lidar, "_token_left", lambda: 60.0)  # about to expire
+    lidar._reader("https://x/a.copc.laz")
+    lidar._reader("https://x/a.copc.laz")
+    assert len(opened) == 2
+    monkeypatch.setattr(lidar, "_token_left", lambda: 3000.0)
+    lidar._reader("https://x/a.copc.laz")
+    lidar._reader("https://x/a.copc.laz")
+    assert len(opened) == 3
+
+
+def test_a_read_refused_for_its_signature_reopens_and_retries(monkeypatch):
+    calls = []
+
+    def once(href, bbox, crs, spacing):
+        calls.append(href)
+        if len(calls) == 1:
+            raise OSError("HTTP 403: Server failed to authenticate the request")
+        return {"x": np.zeros(1)}
+    monkeypatch.setattr(lidar, "_read_tile_once", once)
+    lidar._READERS["https://x/a.copc.laz"] = (object(), None, 0.0, 1e18)
+    assert len(lidar._read_tile("https://x/a.copc.laz", (0, 0, 1, 1), "EPSG:4326", 1.0)["x"]) == 1
+    assert len(calls) == 2 and "https://x/a.copc.laz" not in lidar._READERS  # the stale reader was dropped
+    # other errors are not retried
+    monkeypatch.setattr(lidar, "_read_tile_once", lambda *a: (_ for _ in ()).throw(ValueError("bad file")))
+    with pytest.raises(ValueError):
+        lidar._read_tile("https://x/a.copc.laz", (0, 0, 1, 1), "EPSG:4326", 1.0)
 
 
 # ---------------------------------------------------------------- the surface model, for 3D

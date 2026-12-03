@@ -5,6 +5,7 @@
 // layer is drawn, so maps without lidar never fetch it.
 
 import { LABELS_STYLE, mapStylesFor, SATELLITE_LABELS_STYLE, TERRAIN_URL, terrariumMeters as terrariumOf } from "../engine/maps.js";
+import { cursorFor } from "../engine/cursor.js";
 
 //: deck.gl's standalone build, for the 3D view, pinned.
 export const DECK_URL = "https://cdn.jsdelivr.net/npm/deck.gl@9.1.14/dist.min.js";
@@ -361,6 +362,56 @@ const serverOf = (layer) => {
   return `${String(lidar.base || "").replace(/\/$/, "")}/cog/lidar/${encodeURIComponent(lidar.id)}`;
 };
 
+// The 3D view's cursor: the 2D map's for the tool on (engine/cursor.js),
+// else a hand that grabs.
+export function cursor3d(state, dragging) {
+  if (dragging) return "grabbing";
+  return cursorFor(state) || "grab";
+}
+
+// The 2D map's center and zoom for a 3D camera (deck.gl's zoom is one less
+// than Google's): the 2D map follows the 3D view, so a query reads the column
+// the 3D view is zoomed to, and 2D opens where 3D was.
+export function mapViewOf(vs) {
+  return { center: { lat: vs.latitude, lng: vs.longitude }, zoom: Math.round(vs.zoom + 1) };
+}
+
+// The Query tool's mark (engine/query.js queryMark): its box and pin, at
+// height z, drawn over everything as on the 2D map.
+function markLayers(deck, state) {
+  const m = state.mark;
+  if (!m || !deck.PathLayer || !deck.ScatterplotLayer) return [];
+  const z = state.markZ || 0;
+  const dLat = m.radius / 111320;
+  const dLng = m.radius / (111320 * Math.cos((m.lat * Math.PI) / 180));
+  const [w, e, so, n] = [m.lng - dLng, m.lng + dLng, m.lat - dLat, m.lat + dLat];
+  const top = { depthCompare: "always", depthWriteEnabled: false };
+  return [
+    new deck.PathLayer({
+      id: "query-box",
+      data: [{ path: [[w, so, z], [e, so, z], [e, n, z], [w, n, z], [w, so, z]] }],
+      getPath: (d) => d.path,
+      getColor: rgb(m.boxColor),
+      getWidth: 2,
+      widthUnits: "pixels",
+      parameters: top,
+    }),
+    new deck.ScatterplotLayer({
+      id: "query-pin",
+      data: [{ position: [m.lng, m.lat, z] }],
+      getPosition: (d) => d.position,
+      radiusUnits: "pixels",
+      getRadius: 7,
+      getFillColor: rgb(m.pin),
+      stroked: true,
+      getLineColor: rgb(m.pinEdge),
+      lineWidthUnits: "pixels",
+      getLineWidth: 3,
+      parameters: top,
+    }),
+  ];
+}
+
 // Where a click in 3D queries (the ground, surface or point deck.gl picked
 // under it), when the Query tool is on; null otherwise.
 export function queryAt(info, tool) {
@@ -697,7 +748,7 @@ export function layers3d(deck, state, drapes, active, ground) {
       pickable: true,
     });
   });
-  return [floor, ...drawn, labelsLayer(deck, state, ground)].filter(Boolean); // no labels, or a drape without a tile template
+  return [floor, ...drawn, labelsLayer(deck, state, ground), ...markLayers(deck, state)].filter(Boolean); // no labels, or a drape without a tile template
 }
 
 //: how far the lidar surface is lifted over the terrain, in meters: the
@@ -823,7 +874,14 @@ async function open3d(ctx, opts) {
     const l = (ctx.store.get().layers || []).find((x) => x.id === id);
     return l && typeof l.item === "function" ? templateOf(l.item) : null;
   };
-  const layers = () => layers3d(deck, { ...state, order: ctx.store.get().order, templateFor }, drapesNow(), ACTIVE, ground);
+  // the Query tool's mark, at the height clicked in 3D (else the ground)
+  let lastHit = null;
+  const markNow = () => {
+    const m = ctx.store.get().queryMark || null;
+    const z = m && lastHit && lastHit.lat === m.lat && lastHit.lng === m.lng ? lastHit.z : state.relief ? ground : 0;
+    return { mark: m, markZ: z };
+  };
+  const layers = () => layers3d(deck, { ...state, order: ctx.store.get().order, templateFor, ...markNow() }, drapesNow(), ACTIVE, ground);
   const groundZ = () => (state.relief ? ground : 0);
   let current = viewState3d(gmap, groundZ());
   const view = new deck.Deck({
@@ -831,6 +889,7 @@ async function open3d(ctx, opts) {
     views: new deck.MapView({ repeat: false }),
     initialViewState: current,
     controller: true,
+    getCursor: ({ isDragging }) => cursor3d(ctx.store.get(), isDragging),
     onViewStateChange: ({ viewState }) => {
       current = viewState;
     },
@@ -840,6 +899,7 @@ async function open3d(ctx, opts) {
       // click's own coordinate is where its ray meets sea level, kilometers off)
       const hit = view.pickObject({ x: info.x, y: info.y, radius: 2, unproject3D: true });
       const at = queryAt(hit, ctx.store.get().tool);
+      if (at) lastHit = { ...at, z: hit.coordinate[2] || 0 };
       const g = globalThis.google && globalThis.google.maps;
       if (at && g) g.event.trigger(gmap, "click", { latLng: new g.LatLng(at.lat, at.lng) });
     },
@@ -866,8 +926,20 @@ async function open3d(ctx, opts) {
       credit.textContent = "Map data: Google" + (text ? ", " + text : "");
     }, 400);
   };
+  // the 2D map follows the camera, once it rests
+  let syncTimer = null;
+  const syncMap = () => {
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(() => {
+      if (closed) return;
+      const v = mapViewOf(current);
+      gmap.setCenter(v.center);
+      gmap.setZoom(v.zoom);
+    }, 300);
+  };
   view.setProps({ onViewStateChange: ({ viewState }) => {
     current = viewState;
+    syncMap();
     updateCredit();
   } });
   updateCredit();
@@ -881,7 +953,8 @@ async function open3d(ctx, opts) {
   if (ctx.basemap && ctx.basemap.onBasemap) ctx.basemap.onBasemap(follow);
   if (ctx.basemap && ctx.basemap.onLabels) ctx.basemap.onLabels(follow);
   // the layer list's controls (visibility, opacity, order) act on the 3D view too
-  const unsubscribe = [ctx.store.on("change:layers", redraw), ctx.store.on("change:order", redraw)];
+  const unsubscribe = [ctx.store.on("change:layers", redraw), ctx.store.on("change:order", redraw),
+    ctx.store.on("change:queryMark", redraw), ctx.store.on("change:querying", redraw)];
   return {
     setRelief(on) {
       state.relief = on;
@@ -890,6 +963,7 @@ async function open3d(ctx, opts) {
     close() {
       closed = true;
       clearTimeout(creditTimer);
+      clearTimeout(syncTimer);
       unsubscribe.forEach((off) => off());
       view.finalize();
       pane.remove();

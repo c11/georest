@@ -203,18 +203,56 @@ def _open_copc(href):
                                  decompression_selection=D.XY_RETURNS_CHANNEL | D.Z | D.CLASSIFICATION | D.INTENSITY)
 
 
+#: a reader is reopened this long (seconds) before its signing token expires
+TOKEN_MARGIN_S = 120
+
+
+def _token_left():
+    """Seconds until the signing token readers open with now expires (tokens
+    are reused until near their expiry, so a new reader can get an old one)."""
+    from .cloud import stac
+    try:
+        expiry = stac._token(COLLECTION)[1]
+    except Exception:
+        return float("inf")
+    return float("inf") if expiry is None else expiry - stac._now()
+
+
 def _reader(href):
     """(reader, lock) for a tile, kept open between reads: opening one costs
-    a couple of seconds of header and hierarchy requests."""
+    a couple of seconds of header and hierarchy requests. Reopened after
+    READER_TTL_S, or before its signing token expires."""
     with _READERS_LOCK:
         hit = _READERS.get(href)
-        if hit is None or time.time() - hit[2] > READER_TTL_S:
-            hit = (_open_copc(href), threading.Lock(), time.time())
+        now = time.time()
+        if hit is None or now - hit[2] > READER_TTL_S or now > hit[3]:
+            # hit[3]: when its signing token runs out
+            hit = (_open_copc(href), threading.Lock(), now, now + _token_left() - TOKEN_MARGIN_S)
             _READERS[href] = hit
     return hit[0], hit[1]
 
 
+def _refused(e):
+    """Whether an error is storage refusing a read for its signature (a
+    token that expired under an open reader)."""
+    text = str(e)
+    return "403" in text or "authenticate" in text.lower() or "AuthenticationFailed" in text
+
+
 def _read_tile(href, bbox, crs, spacing):
+    """:func:`_read_tile_once`, reopened and retried once when storage
+    refuses the reader's signature."""
+    try:
+        return _read_tile_once(href, bbox, crs, spacing)
+    except Exception as e:
+        if not _refused(e):
+            raise
+        with _READERS_LOCK:
+            _READERS.pop(href, None)
+        return _read_tile_once(href, bbox, crs, spacing)
+
+
+def _read_tile_once(href, bbox, crs, spacing):
     """One COPC file's points over ``bbox`` (degrees), points about
     ``spacing`` meters apart at most, in ``crs``; z in meters. Empty when the
     file does not reach the area (catalog footprints can be wrong)."""

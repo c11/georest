@@ -203,7 +203,7 @@ test("on relief the camera looks at the ground's height, or it would sit under t
 });
 
 // deck.gl stand-ins that keep what they were made with
-const fakeDeck = Object.fromEntries(["TerrainLayer", "TileLayer", "BitmapLayer", "PointCloudLayer", "_TerrainExtension"].map((name) => [
+const fakeDeck = Object.fromEntries(["TerrainLayer", "TileLayer", "BitmapLayer", "PointCloudLayer", "_TerrainExtension", "ScatterplotLayer", "PathLayer"].map((name) => [
   name, class { constructor(props) { this.kind = name; this.props = props; } },
 ]));
 
@@ -470,4 +470,30 @@ test("in 3D a click with the Query tool queries the ground, surface or point und
   const out = layers3d(fakeDeck, { exaggeration: 1, relief: true, base: "imagery" }, [], new Map([["l1", { viz: {}, last: () => p }]]), 1650);
   assert.equal(out[0].props.pickable, true);
   assert.equal(out.find((l) => l.kind === "PointCloudLayer").props.pickable, true);
+});
+
+test("in 3D the query is marked as on the 2D map: the pin and the box, over everything", async () => {
+  const { cursor3d, mapViewOf } = await import("../../../src/georest/view/static/js/plugins/lidar.js");
+  const mark = { lat: 40.002, lng: -105.296, radius: 15, boxColor: "#ffff00", pin: "#ff834c", pinEdge: "#ffffff" };
+  const out = layers3d(fakeDeck, { exaggeration: 1, relief: true, base: "imagery", mark, markZ: 1910 }, [], new Map(), 1650);
+  const [box, pin] = out.slice(-2);
+  assert.equal(pin.kind, "ScatterplotLayer");
+  assert.deepEqual(pin.props.data[0].position, [-105.296, 40.002, 1910]);
+  assert.equal(pin.props.radiusUnits, "pixels");
+  assert.equal(pin.props.parameters.depthCompare, "always");
+  assert.equal(box.kind, "PathLayer");
+  const path = box.props.data[0].path;
+  assert.equal(path.length, 5); // a closed square
+  const dLat = 15 / 111320;
+  assert.ok(Math.abs(path[0][1] - (40.002 - dLat)) < 1e-9 && Math.abs(path[2][1] - (40.002 + dLat)) < 1e-9);
+  // nothing marked: no mark layers
+  assert.ok(!layers3d(fakeDeck, { exaggeration: 1, relief: true, base: "imagery" }, [], new Map(), 1650).some((l) => l.kind === "PathLayer"));
+  // the Query tool's cursor, as on the 2D map; dragging grabs
+  assert.equal(cursor3d({ tool: "query", querying: false }, false), "help");
+  assert.equal(cursor3d({ tool: "query", querying: true }, false), "progress");
+  assert.equal(cursor3d({ tool: null }, true), "grabbing");
+  assert.equal(cursor3d({ tool: null }, false), "grab");
+  // the 2D map follows the 3D camera (deck.gl's zoom is one less than Google's), so a
+  // query reads the column the 3D view is zoomed to
+  assert.deepEqual(mapViewOf({ longitude: -105.29, latitude: 40.0, zoom: 16.6 }), { center: { lat: 40.0, lng: -105.29 }, zoom: 18 });
 });

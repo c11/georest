@@ -583,6 +583,7 @@ export function createQueryTool(engine, store, opts = {}) {
     pin = box = null;
     queried.forEach((f) => queried.remove(f));
     info.close();
+    if (store.get().queryMark) store.set({ queryMark: null }, "query-mark");
   }
 
   // port of addClickMarker: the query box is the point buffered by plotRadius, bounded.
@@ -608,6 +609,8 @@ export function createQueryTool(engine, store, opts = {}) {
       fillOpacity: 0,
       zIndex: 3500,
     });
+    // the same mark for views other than this map (lidar's 3D view draws it)
+    store.set({ queryMark: { lat: point.lat, lng: point.lng, radius: r, boxColor: query.boxColor || DEFAULT_BOX_COLOR, pin: c.pin, pinEdge: c.pinEdge } }, "query-mark");
   }
 
   function orderedLayers(s) {
