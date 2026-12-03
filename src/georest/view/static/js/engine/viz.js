@@ -356,8 +356,10 @@ export async function prepareViz(item, vizIn, opts = {}) {
       viz.addToLegend = false;
     }
   }
-  if (viz.bands !== undefined && typeof viz.bands === "string") viz.bands = viz.bands.split(",");
-  if (viz.palette !== undefined && typeof viz.palette === "string") viz.palette = viz.palette.split(",");
+  // a list, or a comma-separated string with or without spaces ("B4, B3, B2")
+  const splitList = (v) => v.split(",").map((p) => p.trim()).filter((p) => p);
+  if (viz.bands !== undefined && typeof viz.bands === "string") viz.bands = splitList(viz.bands);
+  if (viz.palette !== undefined && typeof viz.palette === "string") viz.palette = splitList(viz.palette);
 
   // AutoViz if specified
   if (viz.autoViz && viz.isTimeLapse === false && isEE) {

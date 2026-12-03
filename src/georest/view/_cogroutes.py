@@ -40,6 +40,8 @@ class Entry:
     plan: object
     label: str | None
     wind_units: str | None
+    #: the bands Query charts: the viz's ``bands`` when it names any, else None (every band)
+    query_bands: list | None = None
 
 
 #: id -> Entry, for every map in this process (ids can be issued before the
@@ -58,11 +60,13 @@ class BadRequest(Exception):
 
 def register(source, viz, label=None, wind_units=None) -> str:
     """Keep ``source`` (drawn with ``viz``) and return its id."""
-    from ..sources._viz import plan_for
+    from ..sources._viz import _list, plan_for
     plan = plan_for(viz, source.describe())
+    named = _list((viz or {}).get("bands"))
+    query_bands = list(dict.fromkeys(plan.bands)) if named else None
     sid = secrets.token_urlsafe(16)
     with _LOCK:
-        REGISTRY[sid] = Entry(source, plan, None if label is None else str(label), wind_units)
+        REGISTRY[sid] = Entry(source, plan, None if label is None else str(label), wind_units, query_bands)
     return sid
 
 
@@ -125,6 +129,8 @@ def point(q):
     for sid, e in entries:
         df = e.source.sample_points([lon], [lat])
         values = {k: v for k, v in _clean(df.iloc[0].to_dict()).items() if k != "point"}
+        if e.query_bands:  # the viz named its bands: Query charts those, in that order
+            values = {b: values.get(b) for b in e.query_bands}
         row = {"id": sid, "label": e.label, "values": values}
         if e.plan.db:
             from ..sources._viz import to_db
@@ -141,9 +147,11 @@ def point(q):
                 row["speed"] = row["direction"] = None
             row["units"] = e.wind_units
         rows.append(row)
-    bands = list(entries[0][1].source.describe().bands)
-    # every band's value, and which the layer draws (its classes are that band's)
-    return _json({"bands": bands, "drawn": list(entries[0][1].plan.bands), "rows": rows})
+    first = entries[0][1]
+    bands = first.query_bands or list(first.source.describe().bands)
+    # every band's value (or the bands the viz names), and which the layer draws
+    # (its classes are that band's)
+    return _json({"bands": bands, "drawn": list(first.plan.bands), "rows": rows})
 
 
 def _body(raw) -> dict:

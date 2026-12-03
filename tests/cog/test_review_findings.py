@@ -51,7 +51,12 @@ def test_point_says_which_band_is_drawn(two_band):
     w, s, e, n = box_around(src)
     status, body, _, _ = _cogroutes.handle("GET", "/cog/point", f"ids={sid}&lon={(w + e) / 2}&lat={(s + n) / 2}")
     out = json.loads(body)
-    assert out["drawn"] == ["landcover"] and out["rows"][0]["values"] == {"change": 1, "landcover": 2}
+    # the viz names its band, so Query charts that band (tests/cog/test_query_bands.py)
+    assert out["drawn"] == ["landcover"] and out["rows"][0]["values"] == {"landcover": 2}
+    sid = _cogroutes.register(src, {"min": 0, "max": 2})
+    status, body, _, _ = _cogroutes.handle("GET", "/cog/point", f"ids={sid}&lon={(w + e) / 2}&lat={(s + n) / 2}")
+    out = json.loads(body)
+    assert out["drawn"] == ["change"] and out["rows"][0]["values"] == {"change": 1, "landcover": 2}
 
 
 # ---- 2: NaN as no data in a float file that declares none ----

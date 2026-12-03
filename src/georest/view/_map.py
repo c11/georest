@@ -506,7 +506,11 @@ class mapper:
         URL, ``s3://``, ``gs://`` or a ``/vsi`` path, or a georest source
         (``viz={"layerType": "cog"}`` forces any URL). It is drawn by the
         local view server: ``min``, ``max``, ``palette``, ``gamma`` and
-        ``bands`` as for Earth Engine images, and classes (with a legend)
+        ``bands`` as for Earth Engine images (``bands`` a list or a
+        comma-separated string: ``["red", "green", "blue"]`` or
+        ``"red,green,blue"``; one band, or three for red, green and blue).
+        Query charts every band of the file unless ``bands`` names some;
+        then it charts those. Classes (with a legend) come
         from the file's class metadata or ``classLegendDict``. ``db=True``
         draws radar backscatter stored as linear power in decibels (``min``
         and ``max`` in dB; Query and Chart area answer in dB). ``resample``
