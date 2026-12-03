@@ -292,3 +292,21 @@ test("a Google basemap in 3D replaces USGS's, and a new session draws new tiles"
   const flat = layers3d(dk, { ...g1, relief: false }, [], new Map(), 0);
   assert.equal(flat[0].props.maxZoom, 20);
 });
+
+test("in 3D the layer list's order stacks rasters and points: a raster above the points covers them", () => {
+  const p = parsePoints(encode(HEAD, PTS));
+  p.colors = pointColors(p, {});
+  const active = new Map([["pts", { viz: {}, last: () => p }]]);
+  const drapes = [{ id: "ras", urlFor: (c, z) => `t/${z}/${c.x}/${c.y}`, opacity: 1 }];
+  for (const relief of [true, false]) {
+    const st = { exaggeration: 1, relief, base: "imagery" };
+    // the raster on top of the list: drawn after the points, over them
+    const over = layers3d(fakeDeck, { ...st, order: ["ras", "pts"] }, drapes, active, 0);
+    assert.deepEqual(over.map((l) => l.props.id.split("-")[0]), [relief ? "terrain" : "basemap", "points", "drape"]);
+    assert.equal(over[2].props.parameters.depthCompare, "always");
+    // the points on top: the raster lies on the ground under them
+    const under = layers3d(fakeDeck, { ...st, order: ["pts", "ras"] }, drapes, active, 0);
+    assert.deepEqual(under.map((l) => l.props.id.split("-")[0]), [relief ? "terrain" : "basemap", "drape", "points"]);
+    assert.ok(!under[1].props.parameters);
+  }
+});

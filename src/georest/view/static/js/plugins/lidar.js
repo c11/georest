@@ -345,12 +345,12 @@ const templateOf = (urlFor) => {
 // A raster draped over the relief: the same terrain, textured with the
 // raster's tiles and lifted a meter so the basemap does not show through.
 // Tiles outside the raster are transparent, so only the raster shows.
-function drapeOnTerrain(deck, d, state, ground) {
+function drapeOnTerrain(deck, d, state, ground, parameters) {
   const texture = templateOf(d.urlFor);
   if (!texture) return null;
   const dec = terrainDecoder(state.exaggeration, ground);
   return new deck.TerrainLayer({
-    id: "drape-" + d.id + "-" + state.exaggeration,
+    id: "drape-" + d.id + "-" + state.exaggeration + (parameters ? "-over" : ""),
     minZoom: 0,
     maxZoom: TERRARIUM_MAX_ZOOM,
     elevationData: TERRARIUM,
@@ -358,6 +358,7 @@ function drapeOnTerrain(deck, d, state, ground) {
     elevationDecoder: { ...dec, offset: dec.offset + 1 },
     strategy: "no-overlap",
     opacity: d.opacity,
+    ...(parameters ? { parameters } : {}),
   });
 }
 
@@ -415,21 +416,34 @@ export function layers3d(deck, state, drapes, active, ground) {
         strategy: "no-overlap",
       })
     : tileLayer(deck, "basemap-" + baseUrl, fill(baseUrl), 1, baseMax);
-  return [
-    floor,
-    ...drapes.map((d) => (state.relief ? drapeOnTerrain(deck, d, state, ground) : tileLayer(deck, "drape-" + d.id, d.urlFor, d.opacity, 22))),
-    ...[...active.entries()]
-      .map(([id, a]) => [id, a, a.last()])
-      .filter(([, , p]) => p && p.n)
-      .map(([id, a, p]) => new deck.PointCloudLayer({
-        id: "points-" + id,
-        data: { length: p.n, attributes: { getPosition: { value: positions3d(p, state.exaggeration, state.relief, ground), size: 3 }, getColor: { value: p.colors, size: 4, normalized: true } } },
-        pointSize: (a.viz && a.viz.pointSize) || 2,
-        sizeUnits: "pixels",
-        opacity: a.opacity ? a.opacity() : 1,
-      })),
-    labelsLayer(deck, state, ground),
-  ].filter(Boolean); // no labels, or a drape without a tile template
+  // rasters and point layers stacked as the layer list has them (state.order,
+  // top first; layers it does not name: rasters at the bottom, points on top)
+  const pts = [...active.entries()].map(([id, a]) => [id, a, a.last()]).filter(([, , p]) => p && p.n);
+  const items = [...drapes.map((d) => ({ id: d.id, drape: d })), ...pts.map(([id, a, p]) => ({ id, a, p }))];
+  const rank = new Map((state.order || []).slice().reverse().map((id, i) => [id, i]));
+  const at = (it, i) => (rank.has(it.id) ? rank.get(it.id) : it.drape ? -1 : 1e6 + i);
+  const stack = items.map((it, i) => [at(it, i), i, it]).sort((x, y) => x[0] - y[0] || x[1] - y[1]).map((x) => x[2]);
+  // a raster above points in the list covers them, as in 2D: drawn after
+  // them without the depth test (points stand above the ground it lies on)
+  const over = { depthCompare: "always", depthWriteEnabled: false };
+  let abovePoints = false;
+  const drawn = stack.map((it) => {
+    if (it.drape) {
+      const prm = abovePoints ? over : undefined;
+      return state.relief
+        ? drapeOnTerrain(deck, it.drape, state, ground, prm)
+        : tileLayer(deck, "drape-" + it.id + (prm ? "-over" : ""), it.drape.urlFor, it.drape.opacity, 22, prm);
+    }
+    abovePoints = true;
+    return new deck.PointCloudLayer({
+      id: "points-" + it.id,
+      data: { length: it.p.n, attributes: { getPosition: { value: positions3d(it.p, state.exaggeration, state.relief, ground), size: 3 }, getColor: { value: it.p.colors, size: 4, normalized: true } } },
+      pointSize: (it.a.viz && it.a.viz.pointSize) || 2,
+      sizeUnits: "pixels",
+      opacity: it.a.opacity ? it.a.opacity() : 1,
+    });
+  });
+  return [floor, ...drawn, labelsLayer(deck, state, ground)].filter(Boolean); // no labels, or a drape without a tile template
 }
 
 // The basemap menu's state (engine/maps.js), when the viewer passes it.
@@ -476,7 +490,7 @@ async function open3d(ctx, opts) {
   const lows = [...ACTIVE.values()].map((a) => a.last()).filter((p) => p && p.n && p.head.z).map((p) => p.head.z[0]);
   const c = gmap.getCenter();
   const ground = lows.length ? Math.min(...lows) : (await groundAt(c.lng(), c.lat())) || 0;
-  const layers = () => layers3d(deck, state, drapesNow(), ACTIVE, ground);
+  const layers = () => layers3d(deck, { ...state, order: ctx.store.get().order }, drapesNow(), ACTIVE, ground);
   const groundZ = () => (state.relief ? ground : 0);
   let current = viewState3d(gmap, groundZ());
   const view = new deck.Deck({
