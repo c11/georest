@@ -210,3 +210,10 @@ def test_the_proxy_answers_only_its_own_pages(srv, monkeypatch):
     assert status == 403 and b"page" in body
     assert _raw(srv, path, {"Host": own, "Sec-Fetch-Site": "same-site"})[0] == 403
     assert _raw(srv, path, {"Host": f"evil.example:{srv.port}"})[0] == 403
+
+
+def test_the_server_queues_a_whole_maps_worth_of_tile_requests():
+    """A 3D view asks for a hundred tiles at once; Python's default queue of
+    5 connections refuses most of them while the first are read."""
+    from georest.view._server import _HTTPServer
+    assert _HTTPServer.request_queue_size >= 128

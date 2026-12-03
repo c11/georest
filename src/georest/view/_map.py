@@ -556,6 +556,9 @@ class mapper:
         viz = dict(viz or {})
         if opacity is not None:
             viz["opacity"] = opacity
+        from ..lidar import LidarPoints
+        if isinstance(obj, LidarPoints):
+            return self._lidar(obj, viz, name or "Lidar points", visible)
         if viz.get("layerType") == "cog":
             return cog_layer(self._doc, obj, viz, name=name, visible=visible)
         kind, value = classify(obj)
@@ -862,13 +865,38 @@ class mapper:
         ``start``/``end`` limit them by date. For analysis, the same lidar
         as rasters: :func:`georest.lidar.rasters`."""
         from ..lidar import LidarPoints
+        return self._lidar(LidarPoints(region, start=start, end=end, collection=collection), dict(viz or {}), name,
+                           visible)
+
+    def _lidar(self, src, viz, name, visible):
+        """A lidar.points layer of ``src`` (a georest.lidar.LidarPoints),
+        its ``color`` and ``show`` checked and another layer resolved to its id."""
         from ._cogroutes import register_lidar
-        src = LidarPoints(region, start=start, end=end, collection=collection)
-        sid = register_lidar(src)
-        v = {"color": "height", "pointSize": 2, "maxPoints": 300_000, **dict(viz or {}),
-             "collection": src.collection}
+        sid = getattr(src, "_view_id", None) or register_lidar(src)
+        src._view_id = sid
+        v = {"color": "height", "pointSize": 2, "maxPoints": 300_000, **viz, "collection": src.collection}
+        v["color"] = self._lidar_color(v["color"])
+        show = v.setdefault("show", "points")
+        if show not in ("points", "surface"):
+            raise ValueError(f"show: 'points' (the default) or 'surface' (the lidar's surface model, in 3D), "
+                             f"not {show!r}")
         return add_layer(self._doc, "lidar.points", {"id": sid, "bounds": list(src.bbox)}, viz=v, name=name,
                          visible=visible)
+
+    def _lidar_color(self, color):
+        """A lidar layer's ``color``: a point attribute, or another layer on
+        this map (the layer addLayer returned, or its name) as ``{"layer": id}``."""
+        attributes = {"height": "height", "elevation": "height", "height_above_ground": "height_above_ground",
+                      "intensity": "intensity", "classification": "classification"}
+        if isinstance(color, str) and color in attributes:
+            return attributes[color]
+        layers = self._doc["layers"]
+        want = color.get("layer", color.get("id")) if isinstance(color, dict) else color
+        for lyr in layers:
+            if want in (lyr["id"], lyr["name"]) and lyr["type"] != "lidar.points":
+                return {"layer": lyr["id"]}
+        raise ValueError("color: 'elevation' (the default), 'height_above_ground', 'intensity', 'classification', "
+                         f"or a layer already on this map (what addLayer returned, or its name), not {color!r}")
 
     # ---- Earth Engine only ----
 

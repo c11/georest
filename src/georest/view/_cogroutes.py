@@ -98,6 +98,17 @@ def lidar_points(sid, q):
     return 200, encode_points(pts, head), "application/octet-stream", dict(CORS)
 
 
+def lidar_surface(sid, z, x, y):
+    """The lidar's surface model on one web map tile, as Terrarium heights
+    (what a 3D view lays imagery on)."""
+    from ..lidar import surface_tile, terrarium_png
+    src = LIDAR.get(sid)
+    if src is None:
+        raise NotFound()
+    png = terrarium_png(surface_tile(src, int(z), int(x), int(y)))
+    return 200, png, "image/png", {**CORS, "Cache-Control": TILE_CACHE}
+
+
 def _entry(sid) -> Entry:
     e = REGISTRY.get(sid)
     if e is None:
@@ -238,6 +249,8 @@ def handle(method, path, query, body=None):
             return tile(parts[1], parts[2], parts[3], parts[4][:-4])
         if method == "GET" and len(parts) == 3 and parts[:2] == ["cog", "lidar"]:
             return lidar_points(parts[2], q)
+        if method == "GET" and len(parts) == 7 and parts[:2] == ["cog", "lidar"] and parts[3] == "surface":
+            return lidar_surface(parts[2], parts[4], parts[5], parts[6].removesuffix(".png"))
         if method == "GET" and parts == ["cog", "point"]:
             return point(q)
         if method == "POST" and parts == ["cog", "stats"]:

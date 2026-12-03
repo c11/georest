@@ -15,19 +15,20 @@ function encode(head, pts) {
   let off = 4 + meta.length;
   off += (8 - (off % 8)) % 8;
   const n = head.n;
-  const buf = new ArrayBuffer(off + n * (8 + 8 + 4 + 2 + 1));
+  const buf = new ArrayBuffer(off + n * (8 + 8 + 4 + 4 + 2 + 1));
   new DataView(buf).setUint32(0, meta.length, true);
   new Uint8Array(buf, 4, meta.length).set(meta);
   new Float64Array(buf, off, n).set(pts.lon); off += 8 * n;
   new Float64Array(buf, off, n).set(pts.lat); off += 8 * n;
   new Float32Array(buf, off, n).set(pts.z); off += 4 * n;
+  new Float32Array(buf, off, n).set(pts.hag || pts.z.map(() => 0)); off += 4 * n;
   new Uint16Array(buf, off, n).set(pts.intensity); off += 2 * n;
   new Uint8Array(buf, off, n).set(pts.classification);
   return buf;
 }
 
-const PTS = { lon: [-105.2901234567, -105.29], lat: [40.0012345678, 40.002], z: [1700, 1720], intensity: [10, 300], classification: [2, 5] };
-const HEAD = { n: 2, z: [1700, 1720], intensity: [10, 300], classes: [2, 5], thinned: false };
+const PTS = { lon: [-105.2901234567, -105.29], lat: [40.0012345678, 40.002], z: [1700, 1720], hag: [0, 18.5], intensity: [10, 300], classification: [2, 5] };
+const HEAD = { n: 2, z: [1700, 1720], height_above_ground: [0, 18.5], intensity: [10, 300], classes: [2, 5], thinned: false };
 
 test("the server's points are read back exactly, positions to the centimeter", () => {
   const p = parsePoints(encode(HEAD, PTS));
@@ -38,6 +39,17 @@ test("the server's points are read back exactly, positions to the centimeter", (
   assert.equal(p.positions[1], 40.0012345678);
   assert.deepEqual(Array.from(p.z), [1700, 1720]);
   assert.deepEqual(Array.from(p.classification), [2, 5]);
+  assert.deepEqual(Array.from(p.hag), [0, 18.5]);
+});
+
+test("height above ground colors run from 0 (the ground) to the view's tallest, in meters", () => {
+  const p = parsePoints(encode({ ...HEAD, height_above_ground: [-0.4, 18.5] }, PTS));
+  const c = pointColors(p, { color: "height_above_ground", palette: ["000000", "ffffff"] });
+  assert.deepEqual(Array.from(c.slice(0, 4)), [0, 0, 0, 255]); // the ground, at 0
+  assert.deepEqual(Array.from(c.slice(4, 8)), [255, 255, 255, 255]);
+  const lg = lidarLegend({ color: "height_above_ground" }, "Canopy", p.head);
+  assert.equal(lg.min, 0);
+  assert.deepEqual(lg.labels, ["0 m", "19 m"]);
 });
 
 test("an empty view parses to no points", () => {
@@ -309,4 +321,52 @@ test("in 3D the layer list's order stacks rasters and points: a raster above the
     assert.deepEqual(under.map((l) => l.props.id.split("-")[0]), [relief ? "terrain" : "basemap", "drape", "points"]);
     assert.ok(!under[1].props.parameters);
   }
+});
+
+test("points take their colors from another layer: the pixel under each point, in that layer's tiles", async () => {
+  const { colorsFromLayer, layerTiles } = await import("../../../src/georest/view/static/js/plugins/lidar.js");
+  const p = parsePoints(encode(HEAD, PTS));
+  const z = 18;
+  const tiles = layerTiles(p, z);
+  assert.ok(tiles.length >= 1 && tiles.every((t) => t.z === z));
+  // every tile is solid: red in one, blue elsewhere; a missing tile leaves its points gray
+  const asked = [];
+  const red = (url) => (asked.push(url), { width: 256, height: 256, data: new Uint8ClampedArray(256 * 256 * 4).fill(0).map((v, i) => (i % 4 === 0 || i % 4 === 3 ? 255 : 0)) });
+  const colors = await colorsFromLayer(p, (c, zz) => `L/${zz}/${c.x}/${c.y}`, z, red);
+  assert.deepEqual(Array.from(colors.slice(0, 4)), [255, 0, 0, 255]);
+  assert.equal(new Set(asked).size, tiles.length); // each tile read once
+  const none = await colorsFromLayer(p, (c, zz) => `L/${zz}/${c.x}/${c.y}`, z, () => null);
+  assert.deepEqual(Array.from(none.slice(0, 4)), [128, 128, 128, 255]);
+});
+
+test("the zoom read for a layer's colors keeps the tiles to a few dozen", async () => {
+  const { colorZoom } = await import("../../../src/georest/view/static/js/plugins/lidar.js");
+  const near = { n: 2, positions: new Float64Array([-105.29, 40.0, -105.2895, 40.0005]) };
+  const wide = { n: 2, positions: new Float64Array([-105.4, 39.9, -105.2, 40.1]) };
+  assert.equal(colorZoom(near), 18);
+  assert.ok(colorZoom(wide) < 15);
+});
+
+test("a lidar layer shown as a surface is its surface model in 3D, draped with its color layer", () => {
+  const p = parsePoints(encode(HEAD, PTS));
+  p.colors = pointColors(p, {});
+  const active = new Map([["l1", { viz: { show: "surface", color: { layer: "naip" } }, lidar: { base: "http://127.0.0.1:1", id: "abc", bounds: [-105.3, 40.0, -105.29, 40.01] }, last: () => p }]]);
+  const st = { exaggeration: 1, relief: true, base: "imagery", templateFor: (id) => (id === "naip" ? "N/{z}/{x}/{y}" : null) };
+  const out = layers3d(fakeDeck, st, [], active, 1650);
+  const surf = out.find((l) => l.props.id.startsWith("surface-"));
+  assert.ok(surf && !out.some((l) => l.kind === "PointCloudLayer"));
+  assert.equal(surf.props.elevationData, "http://127.0.0.1:1/cog/lidar/abc/surface/{z}/{x}/{y}.png");
+  assert.equal(surf.props.texture, "N/{z}/{x}/{y}");
+  assert.ok(surf.props.meshMaxError <= 0.5); // keeps roofs and crowns
+  // only the tiles over the lidar (a tilted view would ask for hundreds), at most zoom 16
+  assert.deepEqual(surf.props.extent, [-105.3, 40.0, -105.29, 40.01]);
+  assert.ok(surf.props.maxZoom <= 16);
+  // the heights it spans, known before any tile loads: tiles are picked where
+  // the view meets the ground, not sea level (or none fall in the extent)
+  const [lo, hi] = surf.props.zRange;
+  assert.ok(lo <= 1700 && hi >= 1720 && hi - lo < 500);
+  // with no color layer, the basemap is laid on the surface
+  const plain = new Map([["l1", { ...active.get("l1"), viz: { show: "surface" } }]]);
+  const out2 = layers3d(fakeDeck, { ...st, baseUrl: "B/{z}/{x}/{y}" }, [], plain, 1650);
+  assert.equal(out2.find((l) => l.props.id.startsWith("surface-")).props.texture, "B/{z}/{x}/{y}");
 });

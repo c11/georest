@@ -161,8 +161,7 @@ def find(region, start=None, end=None):
         a = stac.assets(CATALOG, COLLECTION, item)
         return a.loc[a["key"] == "data", "href"].iloc[0]
 
-    with concurrent.futures.ThreadPoolExecutor(8) as ex:
-        hrefs = list(ex.map(href_of, df["id"]))
+    hrefs = _map_tiles(href_of, df["id"], 8)
     out = pd.DataFrame({"id": df["id"], "datetime": df["datetime"], "href": hrefs})
     out.insert(2, "collection_label", [_project_of(h) for h in hrefs])
     return out.reset_index(drop=True)
@@ -351,8 +350,7 @@ def rasters(region, resolution=1.0, start=None, end=None, out=None, workers=4, v
         n_points = None
         if not store.exists(name):
             started = time.time()
-            with concurrent.futures.ThreadPoolExecutor(workers) as ex:
-                parts = list(ex.map(lambda h: _read_tile(h, bbox, crs, spacing), group["href"]))
+            parts = _map_tiles(lambda h: _read_tile(h, bbox, crs, spacing), group["href"], workers)
             pts = {k: np.concatenate([p[k] for p in parts]) for k in parts[0]}
             n_points = int(len(pts["x"]))
             if not n_points:
@@ -421,6 +419,56 @@ def _area_m2(bbox):
     return abs(e - w) * 111_320 * math.cos(math.radians((s + n) / 2)) * abs(n - s) * 110_540
 
 
+def _fill_gaps(grid, passes=None):
+    """Empty (NaN) cells take the mean of their filled neighbors, pass after
+    pass, until none is left (or nothing is filled at all), or for at most
+    ``passes`` passes."""
+    import numpy as np
+    g = grid.copy()
+    done = 0
+    while np.isnan(g).any() and (~np.isnan(g)).any() and (passes is None or done < passes):
+        done += 1
+        p = np.pad(g, 1, constant_values=np.nan)
+        stack = np.stack([p[1 + dy:p.shape[0] - 1 + dy, 1 + dx:p.shape[1] - 1 + dx]
+                          for dy in (-1, 0, 1) for dx in (-1, 0, 1) if dy or dx])
+        have = ~np.isnan(stack)
+        n = have.sum(0)
+        mean = np.where(n > 0, np.nansum(np.where(have, stack, 0), 0) / np.maximum(n, 1), np.nan)
+        g = np.where(np.isnan(g), mean, g)
+    return g
+
+
+def _height_above_ground(lon, lat, z, cls, cell_m):
+    """Each point's height over the ground under it: the ground is the mean
+    of the ground returns (class 2) in cells ``cell_m`` across, gaps filled
+    from their neighbors; without ground returns, the lowest point of each
+    cell. Returns ``(heights, what the ground was)``."""
+    import numpy as np
+    if not len(z):
+        return np.zeros(0, "float32"), "ground returns"
+    lat0 = float(np.mean(lat))
+    dy = cell_m / 110_540
+    dx = cell_m / (111_320 * max(math.cos(math.radians(lat0)), 1e-6))
+    col = ((lon - lon.min()) / dx).astype(int)
+    row = ((lat - lat.min()) / dy).astype(int)
+    shape = (row.max() + 1, col.max() + 1)
+    flat = row * shape[1] + col
+    ground = cls == 2
+    grid = np.full(shape[0] * shape[1], np.nan)
+    if ground.any():
+        total = np.bincount(flat[ground], z[ground], minlength=grid.size)
+        count = np.bincount(flat[ground], minlength=grid.size)
+        grid = np.where(count > 0, total / np.maximum(count, 1), np.nan)
+        what = "ground returns"
+    else:
+        lows = np.full(grid.size, np.inf)
+        np.minimum.at(lows, flat, z)
+        grid = np.where(np.isfinite(lows), lows, np.nan)
+        what = "lowest points"
+    grid = _fill_gaps(grid.reshape(shape)).ravel()
+    return (z - grid[flat]).astype("float32"), what
+
+
 class LidarPoints:
     """One lidar collection's points over an area, for the map: the view
     server reads the points of each view the map asks for (:meth:`read`),
@@ -450,13 +498,13 @@ class LidarPoints:
     def read(self, view, max_points=300_000, workers=4):
         """The points within ``view`` (a degree box) and this area, at most
         ``max_points`` (thinned evenly past it): ``(points, header)`` with
-        ``lon``, ``lat``, ``z`` (m), ``intensity`` and ``classification``
-        arrays, noise left out."""
+        ``lon``, ``lat``, ``z`` (m), ``hag`` (height above ground, m),
+        ``intensity`` and ``classification`` arrays, noise left out."""
         import numpy as np
         max_points = int(min(max(max_points, 1), MAX_POINTS))
         w, s = max(view[0], self.bbox[0]), max(view[1], self.bbox[1])
         e, n = min(view[2], self.bbox[2]), min(view[3], self.bbox[3])
-        empty = {"lon": np.zeros(0), "lat": np.zeros(0), "z": np.zeros(0, "float32"),
+        empty = {"lon": np.zeros(0), "lat": np.zeros(0), "z": np.zeros(0, "float32"), "hag": np.zeros(0, "float32"),
                  "intensity": np.zeros(0, "uint16"), "classification": np.zeros(0, "uint8")}
         if e <= w or n <= s:
             return empty, {"n": 0, "spacing": None, "thinned": False}
@@ -474,15 +522,22 @@ class LidarPoints:
         thinned = len(idx) > max_points
         if thinned:
             idx = np.sort(np.random.default_rng(0).choice(idx, max_points, replace=False))
+        # height above ground from every point read (the ground returns before
+        # thinning), on a grid a few read spacings across
+        hag, ground = _height_above_ground(pts["x"][keep], pts["y"][keep], pts["z"][keep].astype("float64"),
+                                           pts["classification"][keep], max(2.0, 3 * read_at))
+        hag = hag[np.searchsorted(np.nonzero(keep)[0], idx)]
         out = {"lon": pts["x"][idx].astype("float64"), "lat": pts["y"][idx].astype("float64"),
-               "z": pts["z"][idx].astype("float32"), "intensity": np.clip(pts["intensity"][idx], 0, 65535).astype("uint16"),
+               "z": pts["z"][idx].astype("float32"), "hag": hag,
+               "intensity": np.clip(pts["intensity"][idx], 0, 65535).astype("uint16"),
                "classification": pts["classification"][idx].astype("uint8")}
-        head = {"n": int(len(idx)), "spacing": spacing, "thinned": bool(thinned)}
+        head = {"n": int(len(idx)), "spacing": spacing, "thinned": bool(thinned), "ground": ground}
         if len(idx):
             # colors span the 2nd to 98th percentile: a stray return (a bird, a
             # wire) would otherwise stretch the range and flatten everything else
             head["z"] = [float(v) for v in np.percentile(out["z"], [2, 98])]
             head["intensity"] = [float(v) for v in np.percentile(out["intensity"], [2, 98])]
+            head["height_above_ground"] = [float(v) for v in np.percentile(out["hag"], [2, 98])]
             head["classes"] = sorted(int(c) for c in np.unique(out["classification"]))
         if len(_POINT_CACHE) >= _POINT_CACHE_SIZE:
             _POINT_CACHE.pop(next(iter(_POINT_CACHE)))
@@ -490,13 +545,80 @@ class LidarPoints:
         return out, head
 
 
+_SURFACE_COGS: dict = {}
+#: below any ground: where a surface tile has no lidar, the 3D view's own
+#: terrain shows instead
+BURIED_M = -1000.0
+
+
+def _tile_bounds(z, x, y):
+    """A web map tile's (west, south, east, north), in degrees."""
+    n = 2 ** z
+    lat = lambda t: math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * t / n))))  # noqa: E731
+    return x / n * 360 - 180, lat(y + 1), (x + 1) / n * 360 - 180, lat(y)
+
+
+#: the finest surface model a 3D view drapes on, in meters (coarser over
+#: large areas, to keep under MAX_CELLS)
+SURFACE_RESOLUTION = 1.0
+
+
+def _surface_cog(points):
+    """The lidar's surface model over its whole area, made once (by
+    :func:`rasters`, cached on disk) and reused for every tile."""
+    res = max(SURFACE_RESOLUTION, (_area_m2(points.bbox) / (MAX_CELLS * 0.9)) ** 0.5)
+    key = (id(points), res)
+    if key not in _SURFACE_COGS:
+        files = rasters(points.bbox, resolution=res, verbose=False)
+        _SURFACE_COGS[key] = files[points.collection] if points.collection in files else next(iter(files.values()))
+    return _SURFACE_COGS[key]
+
+
+def surface_tile(points, z, x, y, size=256):
+    """The lidar's surface model (the highest return in each cell: tree
+    tops, roofs, open ground) on web map tile ``z/x/y``, in meters, NaN
+    where there is no lidar."""
+    import numpy as np
+    from rio_tiler.errors import TileOutsideBounds
+    from rio_tiler.io import Reader
+    w, s, e, n = _tile_bounds(z, x, y)
+    bw, bs, be, bn = points.bbox
+    if min(e, be) <= max(w, bw) or min(n, bn) <= max(s, bs):
+        return np.full((size, size), np.nan)
+    path = _surface_cog(points)
+    try:
+        with Reader(str(path)) as r:
+            img = r.tile(x, y, z, tilesize=size, indexes=PRODUCTS.index("surface") + 1, resampling_method="bilinear")
+    except TileOutsideBounds:
+        return np.full((size, size), np.nan)
+    h = img.data[0].astype("float64")
+    return np.where(img.mask > 0, h, np.nan)
+
+
+def terrarium_png(heights):
+    """Heights in meters as a Terrarium PNG (red * 256 + green + blue / 256
+    - 32768); NaN cells buried at BURIED_M."""
+    import numpy as np
+    from rio_tiler.utils import render
+    v = np.where(np.isnan(heights), BURIED_M, heights) + 32768.0
+    r = np.floor(v / 256)
+    g = np.floor(v) - r * 256
+    b = np.floor((v - np.floor(v)) * 256)
+    import warnings
+
+    from rasterio.errors import NotGeoreferencedWarning
+    with warnings.catch_warnings():  # a map tile, placed by its z/x/y
+        warnings.simplefilter("ignore", NotGeoreferencedWarning)
+        return render(np.stack([r, g, b]).astype("uint8"), img_format="PNG")
+
+
 def encode_points(points, head):
     """The map's binary form: a uint32 length, a JSON header, padding to 8
-    bytes, then lon and lat (float64), z (float32), intensity (uint16) and
-    classification (uint8)."""
+    bytes, then lon and lat (float64), z and height above ground (float32),
+    intensity (uint16) and classification (uint8)."""
     import json
     import struct
     meta = json.dumps(head).encode()
     out = struct.pack("<I", len(meta)) + meta
     out += b"\0" * ((-len(out)) % 8)
-    return out + b"".join(points[k].tobytes() for k in ("lon", "lat", "z", "intensity", "classification"))
+    return out + b"".join(points[k].tobytes() for k in ("lon", "lat", "z", "hag", "intensity", "classification"))

@@ -201,7 +201,8 @@ def test_lidar_rasters_go_on_the_map_like_any_cog(stand_ins, tmp_path):
 
 def _unpack(body):
     """The /cog/lidar response: a JSON header, then lon, lat (float64), z
-    (float32), intensity (uint16) and class (uint8), aligned."""
+    and height above ground (float32), intensity (uint16) and class (uint8),
+    aligned."""
     import json
     import struct
     n_head = struct.unpack("<I", body[:4])[0]
@@ -210,7 +211,8 @@ def _unpack(body):
     off += (-off) % 8
     n = head["n"]
     out = {}
-    for name, dtype in (("lon", "<f8"), ("lat", "<f8"), ("z", "<f4"), ("intensity", "<u2"), ("classification", "u1")):
+    for name, dtype in (("lon", "<f8"), ("lat", "<f8"), ("z", "<f4"), ("hag", "<f4"), ("intensity", "<u2"),
+                        ("classification", "u1")):
         a = np.frombuffer(body, dtype=dtype, count=n, offset=off)
         out[name] = a
         off += a.nbytes
@@ -254,6 +256,37 @@ def test_the_points_route_sends_the_views_points_without_noise(point_stand_ins):
     # the color range is the view's 2nd to 98th percentile, so a stray return cannot stretch it
     assert head["z"] == [pytest.approx(float(np.percentile(pts["z"], 2))),
                          pytest.approx(float(np.percentile(pts["z"], 98)))]
+
+
+def test_each_point_carries_its_height_above_the_ground(point_stand_ins):
+    """The scene's tree tops stand 10 m over flat ground: their height above
+    ground is 10 m, the ground's is 0, whatever the ground's elevation."""
+    from georest.view import _cogroutes
+    sid = _cogroutes.register_lidar(lidar.LidarPoints(REGION))
+    w, s, e, n = REGION
+    _, body, _, _ = _cogroutes.handle("GET", f"/cog/lidar/{sid}", f"bbox={w},{s},{e},{n}&max=100000")
+    head, pts = _unpack(body)
+    tops = pts["z"] > 105
+    assert tops.any()
+    assert np.allclose(pts["hag"][tops], 10, atol=0.3)
+    assert np.allclose(pts["hag"][pts["classification"] == 2], 0, atol=0.3)
+    lo, hi = head["height_above_ground"]  # the color range, as for elevation and intensity
+    assert lo == pytest.approx(float(np.percentile(pts["hag"], 2)), abs=1e-4) and hi == pytest.approx(10, abs=0.3)
+
+
+def test_without_ground_returns_height_is_above_the_lowest_points(point_stand_ins, monkeypatch):
+    from georest.view import _cogroutes
+    real = lidar._read_tile
+
+    def unclassified(href, bbox, crs, spacing):
+        pts = real(href, bbox, crs, spacing)
+        return {**pts, "classification": np.where(pts["classification"] == 2, 1, pts["classification"])}
+    monkeypatch.setattr(lidar, "_read_tile", unclassified)
+    sid = _cogroutes.register_lidar(lidar.LidarPoints(REGION))
+    w, s, e, n = REGION
+    _, body, _, _ = _cogroutes.handle("GET", f"/cog/lidar/{sid}", f"bbox={w},{s},{e},{n}&max=100000")
+    head, pts = _unpack(body)
+    assert np.allclose(pts["hag"][pts["z"] > 105], 10, atol=0.3) and head["ground"] == "lowest points"
 
 
 def test_one_stray_return_does_not_stretch_the_color_range(point_stand_ins, monkeypatch):
@@ -336,3 +369,116 @@ def test_tile_readers_are_kept_open_and_renewed_when_old(monkeypatch):
     monkeypatch.setattr(lidar, "READER_TTL_S", -1)  # older than a token lasts
     lidar._reader("https://x/a.copc.laz")
     assert len(opened) == 2
+
+
+# ---------------------------------------------------------------- the surface model, for 3D
+
+def _terrarium(png):
+    """A Terrarium PNG's elevations, in meters."""
+    import io
+    import warnings
+
+    import rasterio
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", rasterio.errors.NotGeoreferencedWarning)
+        with rasterio.MemoryFile(io.BytesIO(png).read()) as f, f.open() as d:
+            r, g, b = d.read().astype("float64")[:3]
+    return r * 256 + g + b / 256 - 32768
+
+
+def _tile_of(lon, lat, z):
+    import math
+    n = 2 ** z
+    return int((lon + 180) / 360 * n), int((1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2 * n)
+
+
+def test_the_surface_model_is_served_as_terrain_tiles(point_stand_ins, monkeypatch, tmp_path):
+    """The top of everything (tree tops over the ground) as Terrarium tiles a
+    3D view can lay imagery on; outside the lidar the tile is buried far
+    below any ground, so the real terrain shows there. The surface is made
+    once for the whole area (lidar.rasters, cached), then cut into tiles."""
+    from rasterio.warp import transform_bounds
+
+    from georest.view import _cogroutes
+
+    def read(href, bbox, crs, spacing):  # the scene laid over the asked area, in the asked CRS
+        pts = scene()
+        w, s, e, n = transform_bounds("EPSG:4326", crs, *bbox) if crs != "EPSG:4326" else bbox
+        return {**pts, "x": w + pts["x"] / 20 * (e - w), "y": s + pts["y"] / 20 * (n - s)}
+
+    def elevations(points, units="meters"):
+        import pandas as pd
+        pts = list(points)
+        return pd.DataFrame({"lon": [p[0] for p in pts], "lat": [p[1] for p in pts], "elevation": [100.0] * len(pts)})
+    monkeypatch.setattr(lidar, "_read_tile", read)
+    monkeypatch.setattr(lidar, "_reference_elevations", elevations)
+    monkeypatch.setenv("GEOREST_CACHE", str(tmp_path))
+    monkeypatch.setattr(lidar, "SURFACE_RESOLUTION", 12.0)  # the stand-in's points are about 10 m apart
+    sid = _cogroutes.register_lidar(lidar.LidarPoints(REGION))
+    w, s, e, n = REGION
+    z = 14
+    x, y = _tile_of((w + e) / 2, (s + n) / 2, z)
+    status, body, ctype, _ = _cogroutes.handle("GET", f"/cog/lidar/{sid}/surface/{z}/{x}/{y}.png", "")
+    assert status == 200 and ctype == "image/png"
+    h = _terrarium(body)
+    inside = h > 0
+    assert inside.any() and (~inside).any()  # the lidar covers part of this tile
+    assert h[inside].min() == pytest.approx(100, abs=0.5) and h[inside].max() == pytest.approx(110, abs=0.5)
+    assert h[~inside].max() < -100
+    # a tile away from the lidar is all buried
+    _, far, _, _ = _cogroutes.handle("GET", f"/cog/lidar/{sid}/surface/{z}/{x + 5}/{y}.png", "")
+    assert _terrarium(far).max() < -100
+
+
+# ---------------------------------------------------------------- Map.addLayer with lidar
+
+def test_add_layer_takes_lidar_points_and_their_colorings(point_stand_ins):
+    from georest.view._document import validate
+    from georest.view._map import mapper
+    m = mapper()
+    pts = lidar.LidarPoints(REGION)
+    for color in ("elevation", "height_above_ground", "intensity", "classification"):
+        m.addLayer(pts, {"color": color}, color)
+    layers = validate(m.document())["layers"]
+    assert [lyr["type"] for lyr in layers] == ["lidar.points"] * 4
+    assert [lyr["viz"]["color"] for lyr in layers] == ["height", "height_above_ground", "intensity", "classification"]
+    assert len({lyr["source"]["id"] for lyr in layers}) == 1  # one source, registered once
+
+
+def test_points_take_their_colors_from_another_layer(point_stand_ins, tmp_path):
+    """Draping, two ways: points colored by a layer under them, or the lidar's
+    surface model draped with it (3D). The layer is named, or is what
+    addLayer returned."""
+    from georest.view._document import validate
+    from georest.view._map import mapper
+    m = mapper()
+    pts = lidar.LidarPoints(REGION)
+    image = m.addLayer("https://tiles.example.test/{z}/{x}/{y}.png", name="Imagery")
+    image = image or next(lyr for lyr in m.document()["layers"] if lyr["name"] == "Imagery")
+    m.addLayer(pts, {"color": image}, "Points in its colors")
+    m.addLayer(pts, {"color": "Imagery", "show": "surface"}, "Imagery on the lidar surface")
+    _, colored, surface = validate(m.document())["layers"]
+    assert colored["viz"]["color"] == {"layer": image["id"]}
+    assert surface["viz"]["color"] == {"layer": image["id"]} and surface["viz"]["show"] == "surface"
+
+
+def test_an_unknown_color_names_the_choices(point_stand_ins):
+    from georest.view._map import mapper
+    m = mapper()
+    with pytest.raises(ValueError, match="height_above_ground.*classification.*layer"):
+        m.addLayer(lidar.LidarPoints(REGION), {"color": "NAIP"})
+    with pytest.raises(ValueError, match="points.*surface"):
+        m.addLayer(lidar.LidarPoints(REGION), {"show": "mesh"})
+
+
+def test_rasters_are_made_while_python_is_shutting_down(stand_ins, tmp_path, monkeypatch):
+    """The 3D surface is made by rasters() inside a script's Map.view(),
+    served from an exit hook, where Python refuses new thread pools."""
+    import concurrent.futures
+
+    class Refused:
+        def __init__(self, *a, **k):
+            raise RuntimeError("cannot schedule new futures after interpreter shutdown")
+    monkeypatch.setattr(concurrent.futures, "ThreadPoolExecutor", Refused)
+    files = lidar.rasters(REGION, resolution=1.0, out=str(tmp_path), verbose=False)
+    assert len(files) == 2

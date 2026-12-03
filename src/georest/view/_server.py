@@ -150,6 +150,9 @@ class _HTTPServer(http.server.ThreadingHTTPServer):
     # Never share a port: on Windows SO_REUSEADDR lets a second server bind a
     # port already in use, so ask for the port exclusively instead.
     allow_reuse_address = False
+    # a map asks for many tiles at once (a 3D view, a hundred); Python's default
+    # queue of 5 refuses the rest while the first are read
+    request_queue_size = 256
 
     def server_bind(self):
         if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):

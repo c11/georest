@@ -31,6 +31,14 @@ export const ASPRS_CLASSES = {
 const OTHER_CLASS = { label: "Other", color: "#808080" };
 const HEIGHT_PALETTE = ["440154", "3B528B", "21918C", "5EC962", "FDE725"];
 const INTENSITY_PALETTE = ["000000", "FFFFFF"];
+const HAG_PALETTE = ["F7F4E9", "C7E9A0", "6BBF59", "238B45", "00441B"];
+// a point attribute's values, the header's range for it, its palette, and
+// the lowest its color range starts at by default
+const ATTRIBUTES = {
+  height: { key: "z", range: "z", palette: HEIGHT_PALETTE },
+  height_above_ground: { key: "hag", range: "height_above_ground", palette: HAG_PALETTE, floor: 0, meters: true },
+  intensity: { key: "intensity", range: "intensity", palette: INTENSITY_PALETTE },
+};
 
 const rgb = (hex) => {
   const h = String(hex).replace(/^#/, "");
@@ -39,8 +47,9 @@ const rgb = (hex) => {
 };
 
 // The view server's answer: a uint32 header length, a JSON header, padding to
-// 8 bytes, then lon, lat (float64), z (float32), intensity (uint16) and
-// classification (uint8). Positions come back interleaved for deck.gl.
+// 8 bytes, then lon, lat (float64), z and height above ground (float32),
+// intensity (uint16) and classification (uint8). Positions come back
+// interleaved for deck.gl.
 export function parsePoints(buffer) {
   const len = new DataView(buffer).getUint32(0, true);
   const head = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 4, len)));
@@ -53,6 +62,8 @@ export function parsePoints(buffer) {
   off += 8 * n;
   const z = new Float32Array(buffer, off, n);
   off += 4 * n;
+  const hag = new Float32Array(buffer, off, n);
+  off += 4 * n;
   const intensity = new Uint16Array(buffer, off, n);
   off += 2 * n;
   const classification = new Uint8Array(buffer, off, n);
@@ -61,7 +72,7 @@ export function parsePoints(buffer) {
     positions[2 * i] = lon[i];
     positions[2 * i + 1] = lat[i];
   }
-  return { n, head, positions, z, intensity, classification };
+  return { n, head, positions, z, hag, intensity, classification };
 }
 
 function ramp(values, lo, hi, palette, out) {
@@ -84,13 +95,16 @@ function ramp(values, lo, hi, palette, out) {
   return out;
 }
 
-const rangeOf = (viz, head, key) => {
+const rangeOf = (viz, head, key, floor) => {
   const r = (head && head[key]) || [0, 1];
-  return [viz.min !== undefined && viz.min !== null ? viz.min : r[0], viz.max !== undefined && viz.max !== null ? viz.max : r[1]];
+  const lo = floor !== undefined ? Math.max(floor, r[0]) : r[0];
+  return [viz.min !== undefined && viz.min !== null ? viz.min : lo, viz.max !== undefined && viz.max !== null ? viz.max : r[1]];
 };
+const attributeOf = (viz) => ATTRIBUTES[typeof viz.color === "string" ? viz.color : "height"] || ATTRIBUTES.height;
 
-// RGBA per point: by height or intensity along a palette (min/max, else the
-// view's range), or by ASPRS class.
+// RGBA per point: by height, height above ground or intensity along a
+// palette (min/max, else the view's range), or by ASPRS class. A layer's
+// colors (color: {layer}) come later (colorsFromLayer); until then, height.
 export function pointColors(p, viz) {
   viz = viz || {};
   const out = new Uint8Array(4 * p.n);
@@ -104,9 +118,9 @@ export function pointColors(p, viz) {
     }
     return out;
   }
-  const key = how === "intensity" ? "intensity" : "z";
-  const [lo, hi] = rangeOf(viz, p.head, how === "intensity" ? "intensity" : "z");
-  return ramp(p[key], lo, hi, viz.palette || (how === "intensity" ? INTENSITY_PALETTE : HEIGHT_PALETTE), out);
+  const a = attributeOf(viz);
+  const [lo, hi] = rangeOf(viz, p.head, a.range, a.floor);
+  return ramp(p[a.key], lo, hi, (typeof how === "string" && viz.palette) || a.palette, out);
 }
 
 // The legend for what is drawn: a ramp (height, in meters; intensity) or the
@@ -114,15 +128,106 @@ export function pointColors(p, viz) {
 export function lidarLegend(viz, name, head) {
   viz = viz || {};
   const how = viz.color || "height";
+  if (typeof how === "object") return null; // another layer's colors: that layer's legend
   if (how === "classification") {
     const classes = (head && head.classes) || [];
     return { type: "classes", title: name, items: classes.map((c) => ({ label: (ASPRS_CLASSES[c] || OTHER_CLASS).label, color: (ASPRS_CLASSES[c] || OTHER_CLASS).color })) };
   }
-  const intensity = how === "intensity";
-  const [lo, hi] = rangeOf(viz, head, intensity ? "intensity" : "z");
+  const a = attributeOf(viz);
+  const intensity = a.key === "intensity";
+  const [lo, hi] = rangeOf(viz, head, a.range, a.floor);
   const fmt = (v) => (intensity ? String(Math.round(v)) : `${Math.round(v)} m`);
-  const palette = (viz.palette || (intensity ? INTENSITY_PALETTE : HEIGHT_PALETTE)).map((c) => "#" + String(c).replace(/^#/, ""));
+  const palette = (viz.palette || a.palette).map((c) => "#" + String(c).replace(/^#/, ""));
   return { type: "ramp", title: name, min: lo, max: hi, palette, labels: [fmt(lo), fmt(hi)] };
+}
+
+// ---- points in another layer's colors (draping, one way) ----
+
+// The web map tiles at zoom z that hold the points.
+export function layerTiles(p, z) {
+  const k = 2 ** z;
+  const seen = new Map();
+  for (let i = 0; i < p.n; i++) {
+    const lon = p.positions[2 * i];
+    const s = Math.sin((Math.max(-85.0511, Math.min(85.0511, p.positions[2 * i + 1])) * Math.PI) / 180);
+    const x = Math.floor(((lon + 180) / 360) * k);
+    const y = Math.floor((0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * k);
+    const key = x + "/" + y;
+    if (!seen.has(key)) seen.set(key, { x, y, z });
+  }
+  return [...seen.values()];
+}
+
+//: the most tiles read for one view's colors
+const COLOR_TILES = 64;
+
+// The zoom a layer's colors are read at: as fine as 18 (about half a meter a
+// pixel, NAIP's own), coarser while the points would need more than
+// COLOR_TILES tiles.
+export function colorZoom(p) {
+  let w = Infinity, e = -Infinity, s = Infinity, n = -Infinity;
+  for (let i = 0; i < p.n; i++) {
+    const lon = p.positions[2 * i];
+    const lat = p.positions[2 * i + 1];
+    if (lon < w) w = lon;
+    if (lon > e) e = lon;
+    if (lat < s) s = lat;
+    if (lat > n) n = lat;
+  }
+  // the tiles the points' extent spans (dense points fill it)
+  const span = (z) => {
+    const t = layerTiles({ n: 2, positions: [w, n, e, s] }, z);
+    return t.length < 2 ? 1 : (Math.abs(t[1].x - t[0].x) + 1) * (Math.abs(t[1].y - t[0].y) + 1);
+  };
+  let z = 18;
+  while (z > 8 && p.n && span(z) > COLOR_TILES) z--;
+  return z;
+}
+
+// Each point's color: the pixel under it in the layer's tile at zoom z
+// (getPixels(url) gives {width, height, data} RGBA, or null); gray where the
+// layer has nothing.
+export async function colorsFromLayer(p, urlFor, z, getPixels) {
+  const out = new Uint8Array(4 * p.n);
+  const tiles = new Map();
+  await Promise.all(layerTiles(p, z).map(async (t) => {
+    let img = null;
+    try {
+      img = await getPixels(urlFor({ x: t.x, y: t.y }, z));
+    } catch (e) {
+      img = null;
+    }
+    tiles.set(t.x + "/" + t.y, img);
+  }));
+  const k = 2 ** z;
+  for (let i = 0; i < p.n; i++) {
+    const s = Math.sin((Math.max(-85.0511, Math.min(85.0511, p.positions[2 * i + 1])) * Math.PI) / 180);
+    const fx = ((p.positions[2 * i] + 180) / 360) * k;
+    const fy = (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * k;
+    const x = Math.floor(fx);
+    const y = Math.floor(fy);
+    const img = tiles.get(x + "/" + y);
+    let c = [128, 128, 128, 255];
+    if (img) {
+      const px = Math.min(img.width - 1, Math.floor((fx - x) * img.width));
+      const py = Math.min(img.height - 1, Math.floor((fy - y) * img.height));
+      const j = 4 * (py * img.width + px);
+      if (img.data[j + 3] > 0) c = [img.data[j], img.data[j + 1], img.data[j + 2], 255];
+    }
+    out.set(c, 4 * i);
+  }
+  return out;
+}
+
+// A tile's RGBA pixels, in the browser.
+async function tilePixels(url) {
+  const res = await fetch(url);
+  if (!res.ok) return null;
+  const bmp = await createImageBitmap(await res.blob());
+  const cv = new OffscreenCanvas(bmp.width, bmp.height);
+  const c = cv.getContext("2d");
+  c.drawImage(bmp, 0, 0);
+  return c.getImageData(0, 0, bmp.width, bmp.height);
 }
 
 // The budgets a view loads in: a quick coarse preview (a sixth of the
@@ -413,6 +518,7 @@ export function layers3d(deck, state, drapes, active, ground) {
         elevationData: TERRARIUM,
         texture: baseUrl,
         elevationDecoder: terrainDecoder(state.exaggeration, ground),
+        meshMaxError: TERRAIN_MESH_ERROR_M, // deck.gl's default, 4 m, shows through draped lidar
         strategy: "no-overlap",
       })
     : tileLayer(deck, "basemap-" + baseUrl, fill(baseUrl), 1, baseMax);
@@ -435,6 +541,7 @@ export function layers3d(deck, state, drapes, active, ground) {
         : tileLayer(deck, "drape-" + it.id + (prm ? "-over" : ""), it.drape.urlFor, it.drape.opacity, 22, prm);
     }
     abovePoints = true;
+    if (it.a.viz && it.a.viz.show === "surface") return surfaceLayer(deck, it, state, ground, baseUrl);
     return new deck.PointCloudLayer({
       id: "points-" + it.id,
       data: { length: it.p.n, attributes: { getPosition: { value: positions3d(it.p, state.exaggeration, state.relief, ground), size: 3 }, getColor: { value: it.p.colors, size: 4, normalized: true } } },
@@ -444,6 +551,71 @@ export function layers3d(deck, state, drapes, active, ground) {
     });
   });
   return [floor, ...drawn, labelsLayer(deck, state, ground)].filter(Boolean); // no labels, or a drape without a tile template
+}
+
+//: how far the lidar surface is lifted over the terrain, in meters: the
+//: terrain's mesh strays up to TERRAIN_MESH_ERROR_M from its elevations, and
+//: would show through open ground otherwise
+const TERRAIN_MESH_ERROR_M = 2;
+const SURFACE_LIFT_M = 2.5;
+
+// deck.gl's TerrainLayer learns the heights it spans (zRange) only from tiles
+// it has loaded, and until then picks tiles where the view meets sea level:
+// far off for ground 2 km up, and none at all inside a small extent. This
+// one starts from props.zRange.
+const SEEDED = new WeakMap();
+function seededTerrain(deck) {
+  if (!SEEDED.has(deck)) {
+    class SeededTerrainLayer extends deck.TerrainLayer {
+      updateState(params) {
+        super.updateState(params);
+        if (!this.state.zRange && this.props.zRange) this.setState({ zRange: this.props.zRange });
+      }
+    }
+    SeededTerrainLayer.layerName = "SeededTerrainLayer";
+    SEEDED.set(deck, SeededTerrainLayer);
+  }
+  return SEEDED.get(deck);
+}
+
+// The lidar's surface model (draping, the other way): the view server's
+// surface tiles as terrain, textured with the color layer's tiles (or the
+// basemap), a little above the ground so open ground shows the drape. On a
+// flat view it sits where the points would, above their lowest.
+function surfaceLayer(deck, it, state, ground, baseUrl) {
+  const lidar = it.a.lidar || {};
+  const color = it.a.viz.color;
+  const texture = (color && typeof color === "object" && state.templateFor && state.templateFor(color.layer)) || baseUrl;
+  let dec = terrainDecoder(state.exaggeration, ground);
+  if (!state.relief) {
+    let lo = Infinity;
+    for (let i = 0; i < it.p.n; i++) if (it.p.z[i] < lo) lo = it.p.z[i];
+    dec = terrainDecoder(state.exaggeration, 0);
+    dec = { ...dec, offset: dec.offset - lo * state.exaggeration };
+  }
+  const base = String(lidar.base || "").replace(/\/$/, "");
+  // the heights drawn: the points' lowest to highest, through the decoder
+  let zlo = Infinity, zhi = -Infinity;
+  for (let i = 0; i < it.p.n; i++) {
+    if (it.p.z[i] < zlo) zlo = it.p.z[i];
+    if (it.p.z[i] > zhi) zhi = it.p.z[i];
+  }
+  const drawn = (m) => (m + 32768) * state.exaggeration + dec.offset + SURFACE_LIFT_M;
+  const Surface = seededTerrain(deck);
+  return new Surface({
+    zRange: [drawn(zlo) - 20, drawn(zhi) + 20],
+    id: "surface-" + it.id + "-" + texture + "-" + state.exaggeration + (state.relief ? "" : "-flat"),
+    minZoom: 12,
+    maxZoom: 16, // about 2 m a pixel: crowns and roofs; finer asks for far more tiles
+    // only the tiles over the lidar: a tilted view would ask for hundreds
+    ...(Array.isArray(lidar.bounds) ? { extent: lidar.bounds } : {}),
+    elevationData: `${base}/cog/lidar/${encodeURIComponent(lidar.id)}/surface/{z}/{x}/{y}.png`,
+    texture,
+    elevationDecoder: { ...dec, offset: dec.offset + SURFACE_LIFT_M },
+    meshMaxError: 0.5, // fine enough for roofs and crowns
+    strategy: "no-overlap",
+    opacity: it.a.opacity ? it.a.opacity() : 1,
+  });
 }
 
 // The basemap menu's state (engine/maps.js), when the viewer passes it.
@@ -490,7 +662,12 @@ async function open3d(ctx, opts) {
   const lows = [...ACTIVE.values()].map((a) => a.last()).filter((p) => p && p.n && p.head.z).map((p) => p.head.z[0]);
   const c = gmap.getCenter();
   const ground = lows.length ? Math.min(...lows) : (await groundAt(c.lng(), c.lat())) || 0;
-  const layers = () => layers3d(deck, { ...state, order: ctx.store.get().order }, drapesNow(), ACTIVE, ground);
+  // a layer's tile template, visible or not (a surface's drape)
+  const templateFor = (id) => {
+    const l = (ctx.store.get().layers || []).find((x) => x.id === id);
+    return l && typeof l.item === "function" ? templateOf(l.item) : null;
+  };
+  const layers = () => layers3d(deck, { ...state, order: ctx.store.get().order, templateFor }, drapesNow(), ACTIVE, ground);
   const groundZ = () => (state.relief ? ground : 0);
   let current = viewState3d(gmap, groundZ());
   const view = new deck.Deck({
@@ -724,6 +901,18 @@ export const lidarPlugin = {
     let last = null;
     let ctl = null;
     const render = () => tiles.setPoints(last);
+    // points in another layer's colors: that layer's pixel under each point
+    const recolor = async (p, signal) => {
+      const src = (ctx.store.get().layers || []).find((l) => l.id === viz.color.layer);
+      if (!src || typeof src.item !== "function") {
+        if (ctx.setNote) ctx.setNote(r, "Its color layer is not a tile layer on this map; colored by elevation");
+        return;
+      }
+      const colors = await colorsFromLayer(p, src.item, colorZoom(p), tilePixels);
+      if (signal.aborted || last !== p) return;
+      p.colors = colors;
+      render();
+    };
     const refresh = async () => {
       if (!on || !r.listener) return;
       const b = gmap.getBounds();
@@ -745,7 +934,9 @@ export const lidarPlugin = {
           last = p;
           render();
           const more = i < budgets.length - 1;
-          if (p.n) ctx.setLegend(r, lidarLegend(viz, r.name, p.head));
+          const legend = p.n ? lidarLegend(viz, r.name, p.head) : null;
+          if (legend) ctx.setLegend(r, legend);
+          if (p.n && viz.color && typeof viz.color === "object") recolor(p, mine.signal);
           if (ctx.setNote) ctx.setNote(r, p.n ? `${p.n.toLocaleString("en-US")} points${more ? ", loading more" : p.head.thinned ? " (thinned to fit; zoom in for all)" : ""}` : "No lidar points in this view");
           if (!p.n || !p.head.thinned) break; // the preview already has every point
         }
@@ -757,7 +948,7 @@ export const lidarPlugin = {
       }
     };
     r.listener = gmap.addListener("idle", refresh);
-    ACTIVE.set(r.id, { name: r.name, viz, last: () => (on ? last : null), opacity: () => opacity });
+    ACTIVE.set(r.id, { name: r.name, viz, lidar, last: () => (on ? last : null), opacity: () => opacity });
     ensureButton(ctx);
     // the map type is the layer's slot in the stack (engine/layers.js sync);
     // setMap turns reading points on and off with the layer's visibility
