@@ -198,6 +198,8 @@ class TestNoThirdPartyImports(unittest.TestCase):
             return self.ALLOWED | self.COG_EXTRA
         if "cloud" in path.parts:
             return self.ALLOWED | self.CLOUD_EXTRA
+        if path.name == "lidar.py" and path.parent.name == "georest":
+            return self.ALLOWED | self.COG_EXTRA | {"laspy", "concurrent", "tempfile"}
         if "weather" in path.parts:
             return self.ALLOWED | self.HRRR_EXTRA
         return self.ALLOWED
@@ -259,7 +261,8 @@ class TestNoThirdPartyImports(unittest.TestCase):
     #: (GDAL), rio-tiler and rio-cogeo for rasters, COGs and weather;
     #: google-cloud-storage to write gs://; scikit-learn for learned
     #: downscaling. WindNinja is a separate program, found on the machine.
-    RUNTIME = {"pandas", "numpy", "rasterio", "rio-tiler", "rio-cogeo", "google-cloud-storage", "scikit-learn"}
+    RUNTIME = {"pandas", "numpy", "rasterio", "rio-tiler", "rio-cogeo", "google-cloud-storage", "scikit-learn",
+               "laspy", "lazrs"}
 
     def _pyproject(self):
         import tomllib
