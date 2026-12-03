@@ -1,4 +1,4 @@
-"""hrrr_examples.ipynb is a test: it runs end to end, and its check cells
+"""weather_examples.ipynb is a test: it runs end to end, and its check cells
 assert what its numbers must satisfy. Cells tagged "live" fetch from NOAA (and
 run WindNinja when it is installed) and run only with HRRR_LIVE=1."""
 import os
@@ -10,11 +10,11 @@ pytest.importorskip("rio_tiler")
 nbformat = pytest.importorskip("nbformat")
 nbclient = pytest.importorskip("nbclient")
 
-NOTEBOOK = pathlib.Path(__file__).resolve().parents[1] / "examples" / "hrrr_examples.ipynb"
+NOTEBOOK = pathlib.Path(__file__).resolve().parents[1] / "examples" / "weather_examples.ipynb"
 LIVE = os.environ.get("HRRR_LIVE", "").lower() in ("1", "true", "yes", "on")
 
 
-def test_the_hrrr_examples_notebook_runs(tmp_path, monkeypatch):
+def test_the_weather_examples_notebook_runs(tmp_path, monkeypatch):
     monkeypatch.setenv("GEOREST_CACHE", str(tmp_path / "cache"))  # the kernel inherits it
     nb = nbformat.read(str(NOTEBOOK), as_version=4)
     if not LIVE:

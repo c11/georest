@@ -150,8 +150,9 @@ Map.addWindTimeLapse(ninja, {"units": "mph"}, "WindNinja 100 m")
 Map.view()
 ```
 
-`examples/hrrr_examples.ipynb` has a county afternoon with fire weather, Hurricane Helene's rain and gusts, and the
-Marshall Fire. geeViz's `getHRRR` and `getWindNinja` write the same files to a bucket and read them in Earth Engine.
+`examples/weather_examples.ipynb` has a county afternoon with fire weather, Hurricane Helene's rain and gusts, the
+Marshall Fire downscaled every way georest knows (MicroMet, shelter, land cover roughness, WindNinja) with a table
+of when to use which, GFS beside HRRR, and a regression and a random forest that learn HRRR from GFS. geeViz's `getHRRR` and `getWindNinja` write the same files to a bucket and read them in Earth Engine.
 
 ## Layout
 
