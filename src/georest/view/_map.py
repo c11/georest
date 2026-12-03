@@ -296,6 +296,18 @@ def _max_zoom(info) -> int:
     return int(min(24, max(0, z + 1)))
 
 
+#: The particles' default ceiling on u/v tile zoom (wind-particles.js MAX_TILE_ZOOM).
+WIND_TILE_ZOOM = 10
+
+
+def _wind_tile_zoom(info) -> int:
+    """How deep a COG wind layer's u/v tiles go: until the speed colors,
+    which paint every 4th tile pixel, are no coarser than the file's cells
+    (two zooms past the one whose tile pixels match them), and never
+    shallower than the particles' default."""
+    return int(max(WIND_TILE_ZOOM, min(24, _max_zoom(info) + 1)))
+
+
 def cog_layer(doc, obj, viz=None, name=None, visible=True, opacity=None, *, timelapse=False, wind=False):
     """Add a COG layer (or a COG time lapse, or wind) to a map document and
     return it. Each COG is checked and opened, registered with the view
@@ -319,8 +331,14 @@ def cog_layer(doc, obj, viz=None, name=None, visible=True, opacity=None, *, time
     if wind:
         speed_viz, particle_viz = wind_vizzes(viz)
         layer_viz = merged_wind_viz(viz, speed_viz, particle_viz)
-        reg_viz = {"windParticles": True, **({"bands": viz["bands"]} if viz.get("bands") else {})}
+        reg_viz = {"windParticles": True, **({"bands": viz["bands"]} if viz.get("bands") else {}),
+                   **({"resample": viz["resample"]} if viz.get("resample") is not None else {})}
         units = particle_viz["windUnits"]
+        # resample is applied on the server to the native cells, in the u/v
+        # tiles both the particles and the speed colors read; the client
+        # adds no smoothing of its own under nearest
+        layer_viz["windResample"] = plan_for(reg_viz, info).resampling
+        layer_viz["windMaxTileZoom"] = _wind_tile_zoom(info)
     else:
         reg_viz = {k: v for k, v in viz.items() if k not in _COG_VIZ_DROP}
         layer_viz = {**reg_viz, **legend_viz(plan_for(reg_viz, info), info)}
@@ -807,7 +825,12 @@ class mapper:
         names them otherwise): the speed field and moving particles, as
         geeViz's ``addWindLayer`` draws Earth Engine wind, with the same viz
         keys (``units``, ``min``, ``max``, ``palette``, ``particle*``).
-        Query answers speed and direction."""
+        ``resample`` (``"nearest"``, the default, ``"bilinear"``, or
+        ``"bicubic"`` / ``"cubic"``) is applied on the server to the file's
+        own cells, in the u/v tiles that both the speed colors and the
+        particles read, so the two always show the same field; under
+        nearest the cells stay sharp. The tiles go as fine as the file's
+        cells. Query answers speed and direction from the cells' own values."""
         if image is None or classify(image)[0] != "cog":
             raise NotImplementedError(EE_ONLY.format("addWindLayer") + " Here it takes a COG with u and v bands.")
         return cog_layer(self._doc, image, viz, name=name, visible=visible, wind=True)

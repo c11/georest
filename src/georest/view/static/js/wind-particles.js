@@ -1061,6 +1061,7 @@
     }
     var img = st.tileImage, outPx = img.data;
     var STEP = TILE_PX / RASTER_PX;
+    ctx.imageSmoothingEnabled = st.cfg.smooth !== false;
     var any = false, missing = false;
 
     for (var i = 0; i < tile.cols; i++) {
@@ -1290,8 +1291,7 @@
       // request count -- the off-screen cull in frame() does that, and
       // it is what took a zoom-10 view from 1559 tiles to the ~35 the
       // viewport actually needs.
-      st.tileZoom = Math.max(0, Math.min(MAX_TILE_ZOOM,
-                                         global.map.getZoom() || 4));
+      st.tileZoom = tileZoomFor(st.cfg, global.map.getZoom() || 4);
     };
 
     ov.onRemove = function () {
@@ -2139,6 +2139,18 @@
    * viz dict, and geeViz stamps all of them from Python so a hand-built
    * layer and a `Map.addWindLayer` layer behave identically.
    */
+  /**
+   * The zoom of the u/v tiles to fetch at a map zoom: the map's own, up
+   * to the layer's ceiling. A COG layer sends its ceiling
+   * (windMaxTileZoom, from the file's cell size, so the speed colors
+   * are no coarser than its cells); Earth Engine wind keeps
+   * MAX_TILE_ZOOM.
+   */
+  function tileZoomFor(cfg, mapZoom) {
+    var ceiling = cfg && cfg.maxTileZoom !== undefined ? cfg.maxTileZoom : MAX_TILE_ZOOM;
+    return Math.max(0, Math.min(ceiling, mapZoom));
+  }
+
   function cfgFrom(viz) {
     var v = viz || {};
 
@@ -2251,6 +2263,14 @@
       // Its own alpha, independent of the particles'. Driven by the
       // lapse's existing opacity slider; the particles get their own.
       speedOpacity: 1,
+      // How deep the u/v tiles go (see tileZoomFor), and whether the
+      // browser smooths the speed colors as it scales them. A COG layer's
+      // resample is applied on the server, to the native cells, in the
+      // u/v tiles themselves (windResample); under nearest, smoothing
+      // here would blur the cells it kept. Earth Engine's tiles arrive
+      // bicubic, so they keep the smoothing.
+      maxTileZoom: v.windMaxTileZoom !== undefined ? v.windMaxTileZoom : MAX_TILE_ZOOM,
+      smooth: v.windResample !== "nearest",
       // The speed/direction collection, serialized. See retargetQuery.
       queryItemJson: v.windQueryItem || null,
       rgb: hexToRgb(v.particleColor || "#fff"),
@@ -2464,6 +2484,8 @@
     _countFor: countFor,
     _layout: layout,
     _fieldAt: fieldAt,
+    _cfgFrom: cfgFrom,
+    _tileZoomFor: tileZoomFor,
     _buildField: buildField,
     _viewKey: viewKey,
     _sampleUV: sampleUV,
