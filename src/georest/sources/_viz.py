@@ -146,7 +146,7 @@ def to_db(x):
 
 
 #: ``resample`` values, as Earth Engine's ``image.resample``, to GDAL's names.
-RESAMPLING = {"nearest": "nearest", "bilinear": "bilinear", "bicubic": "cubic", "cubic": "cubic"}
+RESAMPLING = {"nearest": "nearest", "near": "nearest", "bilinear": "bilinear", "bicubic": "cubic", "cubic": "cubic"}
 
 
 def _resampling(viz, mode):
@@ -157,7 +157,7 @@ def _resampling(viz, mode):
         return "nearest"
     name = RESAMPLING.get(str(given).strip().lower())
     if name is None:
-        raise ValueError(f"resample is nearest, bilinear or bicubic (or cubic); got {given!r}.")
+        raise ValueError(f"resample is nearest (or near), bilinear or bicubic (or cubic); got {given!r}.")
     if name != "nearest" and mode == "classes":
         raise ValueError(f"resample={given!r} would blend class values into values that are no class; a class "
                          "layer is drawn with nearest.")

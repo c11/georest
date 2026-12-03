@@ -536,7 +536,7 @@ class mapper:
         from the file's class metadata or ``classLegendDict``. ``db=True``
         draws radar backscatter stored as linear power in decibels (``min``
         and ``max`` in dB; Query and Chart area answer in dB). ``resample``
-        (``"nearest"``, the default, ``"bilinear"``, or ``"bicubic"`` /
+        (``"nearest"`` or ``"near"``, the default, ``"bilinear"``, or ``"bicubic"`` /
         ``"cubic"``) is how the map draws between cells, as Earth Engine's
         ``image.resample``; class layers stay nearest, and Query and Chart
         area always read the cells' own values. ``maskBelow`` (a number)
@@ -829,7 +829,7 @@ class mapper:
         names them otherwise): the speed field and moving particles, as
         geeViz's ``addWindLayer`` draws Earth Engine wind, with the same viz
         keys (``units``, ``min``, ``max``, ``palette``, ``particle*``).
-        ``resample`` (``"bilinear"``, the default for wind, ``"nearest"``,
+        ``resample`` (``"bilinear"``, the default for wind, ``"nearest"`` or ``"near"``,
         or ``"bicubic"`` / ``"cubic"``) is applied on the server to the file's
         own cells, in the u/v tiles that both the speed colors and the
         particles read, so the two always show the same field; under

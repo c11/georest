@@ -182,7 +182,8 @@ def test_db_legend_keeps_the_decibel_range():
 # ---- resample (display only) ----
 
 @pytest.mark.parametrize("given,used", [(None, "nearest"), ("nearest", "nearest"), ("bilinear", "bilinear"),
-                                        ("bicubic", "cubic"), ("cubic", "cubic"), ("Bilinear", "bilinear")])
+                                        ("bicubic", "cubic"), ("cubic", "cubic"), ("Bilinear", "bilinear"),
+                                        ("near", "nearest"), ("Near", "nearest")])
 def test_resample_names_earth_engines_methods(given, used):
     viz = {"min": 0, "max": 1} if given is None else {"min": 0, "max": 1, "resample": given}
     assert plan_for(viz, INFO1).resampling == used
@@ -197,6 +198,7 @@ def test_classes_refuse_smoothing_but_take_nearest():
     with pytest.raises(ValueError, match="class"):
         plan_for({"resample": "bilinear"}, LC)
     assert plan_for({"resample": "nearest"}, LC).resampling == "nearest"
+    assert plan_for({"resample": "near"}, LC).resampling == "nearest"
 
 
 def test_rgb_and_wind_can_be_smoothed():

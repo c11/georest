@@ -42,7 +42,7 @@ def _wind(path, viz=None):
     return layer
 
 
-@pytest.mark.parametrize("given, gdal", [(None, "bilinear"), ("nearest", "nearest"), ("bilinear", "bilinear"),
+@pytest.mark.parametrize("given, gdal", [(None, "bilinear"), ("nearest", "nearest"), ("near", "nearest"), ("bilinear", "bilinear"),
                                          ("bicubic", "cubic"), ("cubic", "cubic")])
 def test_resample_reaches_the_wind_tiles(uv, given, gdal):
     layer = _wind(uv, {} if given is None else {"resample": given})
