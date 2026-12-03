@@ -834,7 +834,9 @@ class mapper:
         own cells, in the u/v tiles that both the speed colors and the
         particles read, so the two always show the same field; under
         nearest the cells stay sharp. The tiles go as fine as the file's
-        cells. Query answers speed and direction from the cells' own values."""
+        cells. Query answers speed, and direction in degrees clockwise from
+        north toward where the wind comes from (270 is a west wind), as
+        forecasts give it, from the cells' own values."""
         if image is None or classify(image)[0] != "cog":
             raise NotImplementedError(EE_ONLY.format("addWindLayer") + " Here it takes a COG with u and v bands.")
         return cog_layer(self._doc, image, viz, name=name, visible=visible, wind=True)

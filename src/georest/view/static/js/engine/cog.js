@@ -89,7 +89,7 @@ export async function cogQuery(target, layer, point, qctx = {}, deps = {}) {
   // the band(s) the layer draws first: the headline and the first line are what the map shows
   const drawn = (out.drawn || []).filter((b) => (out.bands || []).includes(b));
   const bands = wind ? ["Speed", "Direction"] : [...drawn, ...(out.bands || []).filter((b) => !drawn.includes(b))];
-  const units = wind && rows.length ? { Speed: rows[0].units, Direction: "degrees from" } : (rows.length && rows[0].band_units) || null;
+  const units = wind && rows.length ? { Speed: rows[0].units, Direction: "degrees" } : (rows.length && rows[0].band_units) || null;
   // the classes belong to the band the layer draws, not to the file's first
   const qv = queryViz(viz, wind ? bands[0] : (out.drawn || [])[0] || bands[0]);
   if (rows.length === 1) {

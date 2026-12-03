@@ -137,6 +137,8 @@ test("Query on a wind layer is speed and direction in its units", async () => {
   assert.equal(byBand.Speed.value, 36);
   assert.match(byBand.Speed.display, /km\/hr/);
   assert.equal(byBand.Direction.value, 270);
+  // just degrees: "degrees from" read as unfinished (from what?)
+  assert.match(byBand.Direction.display, /degrees$/);
 });
 
 test("Query on a decibel layer shows dB after the value", async () => {
