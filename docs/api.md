@@ -357,7 +357,7 @@ fetches and simplifies itself so no shape passes through the model (not both; a 
 none, or 20 or more, features is refused). It returns `count`, `rows`, `truncated`, `matched`
 and `catalog`, clamps `max_items` to 500, and fails as `{"error": ..., "hint": ...}`.
 
-## georest.weather: hrrr, gfs, windninja and downscale
+## georest.weather: hrrr, gfs, windninja, downscale and learn
 
 Weather as COGs (WindNinja, for `getWindNinja`, is a separate program installed on its own).
 
@@ -405,6 +405,16 @@ height (not sea level):
 The array forms (`micromet_wind`, `lapse`, `orographic`, `slope_aspect`, `curvature`,
 `shelter_index`, `landcover_z0`, `solar_position`, `illumination`, `solar_warming`) work on any
 numpy grids.
+
+`georest.weather.learn.trainDownscaler(region, start, end, variable="temperature_2m",
+method="random_forest", test_fraction=0.2, ...)` learns HRRR from GFS: it pairs GFS's analyses
+(00/06/12/18 UTC) with HRRR's at the same hours over the region, describes each HRRR cell by GFS's
+values (bilinear) and the terrain (height above GFS's own terrain, slope, aspect, curvature) and the
+hour (and the day of year, for windows of 300 days or more), fits `"regression"` (numpy least
+squares; `.coefficients`) or `"random_forest"` (scikit-learn; `.importance`), and scores it on the
+latest hours, held out by date, against GFS interpolated (`.skill`: RMSE, bias, R^2).
+`.predict(start, end)` writes HRRR-like COGs on that HRRR grid from any GFS hours.
+`training_pairs` returns the table it learns from.
 
 geeViz's `getHRRR` and `getWindNinja` call these with `out=gs://...` and return Earth Engine
 collections reading the files.

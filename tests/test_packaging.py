@@ -168,7 +168,8 @@ class TestNoThirdPartyImports(unittest.TestCase):
     #: weather (hrrr, windninja, downscale): GRIB2 and COGs with rasterio;
     #: google-cloud-storage only to write gs://, IPython only for the
     #: notebook status bar, both inside functions
-    HRRR_EXTRA = COG_EXTRA | {"google", "IPython", "glob", "shutil", "subprocess", "tempfile"}
+    #: scikit-learn only for learn's random forest, inside the function.
+    HRRR_EXTRA = COG_EXTRA | {"google", "IPython", "glob", "shutil", "subprocess", "tempfile", "sklearn"}
 
     def _allowed_for(self, path):
         # georest.frames turns esri's GeoJSON into DataFrames; it is the one
