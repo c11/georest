@@ -100,3 +100,26 @@ def test_an_unknown_input_or_variable_names_the_choices(table):
         learn.fit_pretrained(table, "nam", "temperature_2m", "regression")
     with pytest.raises(ValueError, match="temperature_2m"):
         learn.fit_pretrained(table, "gfs", "smoke", "regression")
+
+
+# ---- boosted regression trees ----
+
+def test_boosted_trees_run_from_numpy_arrays_exactly_as_scikit_learn(table):
+    m = learn.fit_pretrained(table, "gfs", "temperature_2m", "boosted", max_iter=40)
+    X = m.design(table.head(500))
+    assert np.allclose(m.forest.predict(X)[:, 0], m._sklearn[0].predict(X), atol=1e-6)
+
+
+def test_boosted_trees_learn_the_bias_and_save_without_pickle(table, tmp_path):
+    m = learn.fit_pretrained(table, "euro", "wind", "boosted", max_iter=60)
+    assert m.targets == ["u", "v"]
+    by = m.skill.set_index(["held_out", "model", "lead_hours"])["rmse"]
+    assert by[("months", "boosted", 24)] < by[("months", "input", 24)]
+    path = m.save(tmp_path / "boosted")
+    back = learn.PretrainedModel.load(path)
+    assert path.suffix == ".npz" and back.method == "boosted"
+    assert np.allclose(back.predict(table.head(200)), m.predict(table.head(200)))
+
+
+def test_boosted_is_one_of_the_methods_everywhere():
+    assert "boosted" in learn.METHODS

@@ -19,6 +19,12 @@ Two methods:
     scikit-learn's random forest on those terms plus elevation, latitude and
     longitude: nonlinear terrain effects and place-specific biases, at the
     cost of being a black box that cannot extrapolate past what it saw.
+``"boosted"``
+    Gradient-boosted regression trees on the same terms (scikit-learn's
+    histogram gradient boosting, the algorithm of LightGBM and close kin of
+    XGBoost): trees fitted one after another, each to what the last left
+    unexplained. Usually the most accurate of the three on tables like
+    these; like the forest, it cannot extrapolate.
 
 Read the skill table before trusting a model. HRRR is not the truth (it is
 a model too), a model trained on analyses is optimistic when fed forecasts,
@@ -45,7 +51,7 @@ from . import gfs as _gfs
 from . import hrrr
 from . import windninja as _wn
 
-METHODS = ("regression", "random_forest")
+METHODS = ("regression", "random_forest", "boosted")
 
 #: Bump to make every cached learned file stale.
 CACHE_VERSION = "v1"
@@ -248,6 +254,8 @@ class Downscaler:
         import numpy as np
         if self.method == "regression":
             return np.column_stack([np.ones(len(X)), X]) @ self.model
+        if self.method == "boosted":
+            return np.column_stack([m.predict(X) for m in self.model])
         out = self.model.predict(X)
         return out.reshape(len(X), -1)
 
@@ -316,13 +324,15 @@ def trainDownscaler(region, start, end, variable="temperature_2m", method="rando
             (GFS's analyses), so 30 days is 120 hours; GFS's archive starts
             2021-01-01.
         variable: One of :data:`VARIABLES`.
-        method: ``"regression"`` or ``"random_forest"``.
+        method: ``"regression"``, ``"random_forest"`` or ``"boosted"``.
         test_fraction: The share of hours held out, the latest ones (by
             date, so the score is on days the model never saw).
         out: Where HRRR, GFS and elevation are kept (as for ``getHRRR``).
         verbose: Print progress and the skill table.
-        **forest: scikit-learn ``RandomForestRegressor`` settings
-            (default ``n_estimators=100, min_samples_leaf=5, n_jobs=-1``).
+        **forest: scikit-learn settings: ``RandomForestRegressor``'s for
+            the forest (default ``n_estimators=100, min_samples_leaf=5``),
+            ``HistGradientBoostingRegressor``'s for boosted trees (default
+            ``max_iter=300, learning_rate=0.1, max_leaf_nodes=31``).
 
     Returns:
         A :class:`Downscaler`; ``.skill`` compares it with GFS interpolated
@@ -339,7 +349,7 @@ def trainDownscaler(region, start, end, variable="temperature_2m", method="rando
     import numpy as np
     import pandas as pd
     if method not in METHODS:
-        raise ValueError(f"method is regression or random_forest; got {method!r}.")
+        raise ValueError(f"method is regression, random_forest or boosted; got {method!r}.")
     targets = _targets(variable)
     if not 0 < test_fraction < 1:
         raise ValueError("test_fraction is between 0 and 1.")
@@ -352,7 +362,7 @@ def trainDownscaler(region, start, end, variable="temperature_2m", method="rando
     train_times, test_times = times[:-n_test], times[-n_test:]
     gfs_cols = [f"gfs_{b}" for b in targets]
     span_days = (pd.Timestamp(times[-1]) - pd.Timestamp(times[0])).total_seconds() / 86400
-    features = gfs_cols + TERRAIN_TERMS + _time_terms(span_days) + (FOREST_EXTRA if method == "random_forest" else [])
+    features = gfs_cols + TERRAIN_TERMS + _time_terms(span_days) + (FOREST_EXTRA if method != "regression" else [])
     train = pairs[pairs["valid_time"].isin(train_times)]
     test = pairs[pairs["valid_time"].isin(test_times)]
     X, Y = train[features].to_numpy(), train[[f"hrrr_{b}" for b in targets]].to_numpy()
@@ -365,6 +375,11 @@ def trainDownscaler(region, start, end, variable="temperature_2m", method="rando
         rows += [{"feature": f, "target": t, "coefficient": model[i + 1, j]}
                  for i, f in enumerate(features) for j, t in enumerate(targets)]
         coefficients = pd.DataFrame(rows)
+    elif method == "boosted":
+        from sklearn.ensemble import HistGradientBoostingRegressor
+        settings = {"max_iter": 300, "learning_rate": 0.1, "max_leaf_nodes": 31, "min_samples_leaf": 20,
+                    "early_stopping": False, "random_state": 0, **forest}
+        model = [HistGradientBoostingRegressor(**settings).fit(X, Y[:, j]) for j in range(Y.shape[1])]
     else:
         from sklearn.ensemble import RandomForestRegressor
         settings = {"n_estimators": 100, "min_samples_leaf": 5, "n_jobs": -1, "random_state": 0, **forest}
@@ -490,11 +505,13 @@ class _Forest:
     each tree's root. Predicts without scikit-learn, and saves and loads
     without pickle."""
 
-    def __init__(self, left, right, feature, threshold, value, roots):
+    def __init__(self, left, right, feature, threshold, value, roots, combine="mean", baseline=None):
         import numpy as np
         self.left, self.right = np.asarray(left), np.asarray(right)
         self.feature, self.threshold = np.asarray(feature), np.asarray(threshold)
         self.value, self.roots = np.asarray(value), np.asarray(roots)
+        self.combine = str(combine)  # "mean" (a forest) or "sum" (boosted trees, on a baseline)
+        self.baseline = np.zeros(self.value.shape[1]) if baseline is None else np.asarray(baseline, "float64")
 
     @classmethod
     def from_sklearn(cls, forest):
@@ -511,6 +528,30 @@ class _Forest:
         cat = [np.concatenate([p[i] for p in parts]) for i in range(5)]
         return cls(*cat, roots)
 
+    @classmethod
+    def from_boosted(cls, models):
+        """Boosted trees, one scikit-learn HistGradientBoostingRegressor per
+        target: every tree's leaves add to its own target's column."""
+        import numpy as np
+        parts, offset, roots = [], 0, []
+        n = len(models)
+        for j, m in enumerate(models):
+            for iteration in m._predictors:
+                for tree in iteration:
+                    nodes = tree.nodes
+                    leaf = nodes["is_leaf"].astype(bool)
+                    left = np.where(leaf, -1, nodes["left"].astype(np.int64) + offset)
+                    right = np.where(leaf, -1, nodes["right"].astype(np.int64) + offset)
+                    value = np.zeros((len(nodes), n))
+                    value[:, j] = nodes["value"]
+                    parts.append((left, right, nodes["feature_idx"].astype(np.int64),
+                                  nodes["num_threshold"].astype("float64"), value))
+                    roots.append(offset)
+                    offset += len(nodes)
+        cat = [np.concatenate([p[i] for p in parts]) for i in range(5)]
+        baseline = [float(np.ravel(m._baseline_prediction)[0]) for m in models]
+        return cls(*cat, roots, combine="sum", baseline=baseline)
+
     def predict(self, X):
         import numpy as np
         X = np.asarray(X, "float64")
@@ -526,6 +567,8 @@ class _Forest:
                 go_left = X[rows, np.where(inner, f, 0)] <= self.threshold[node]
                 node = np.where(inner, np.where(go_left, self.left[node], self.right[node]), node)
             total += self.value[node]
+        if self.combine == "sum":
+            return total + self.baseline
         return total / len(self.roots)
 
 
@@ -535,7 +578,8 @@ class PretrainedModel:
 
     ``method`` is ``"regression"`` (one least-squares fit per lead time,
     the way model output statistics are fitted; leads between them use the
-    nearest) or ``"random_forest"`` (lead is an input). ``skill`` holds its
+    nearest), ``"random_forest"`` or ``"boosted"`` (gradient-boosted
+    trees); for the trees, lead is an input. ``skill`` holds its
     scores on held-out months and regions against the input itself.
     """
 
@@ -566,7 +610,7 @@ class PretrainedModel:
         (:func:`terrain_at`)."""
         import numpy as np
         X = self.design(df)
-        if self.method == "random_forest":
+        if self.method != "regression":
             return self.forest.predict(X)
         out = np.full((len(X), len(self.targets)), np.nan)
         leads = df["lead_hours"].to_numpy()
@@ -594,7 +638,8 @@ class PretrainedModel:
             path = path.with_suffix(".npz")
             f = self.forest
             np.savez_compressed(path, left=f.left, right=f.right, feature=f.feature, threshold=f.threshold,
-                                value=f.value, roots=f.roots, meta=np.array(json.dumps(meta)))
+                                value=f.value, roots=f.roots, combine=np.array(f.combine), baseline=f.baseline,
+                                meta=np.array(json.dumps(meta)))
         return path
 
     @classmethod
@@ -613,7 +658,8 @@ class PretrainedModel:
             with np.load(path, allow_pickle=False) as z:
                 meta = json.loads(str(z["meta"]))
                 extra = {"forest": _Forest(z["left"], z["right"], z["feature"], z["threshold"], z["value"],
-                                           z["roots"])}
+                                           z["roots"], str(z["combine"]) if "combine" in z.files else "mean",
+                                           z["baseline"] if "baseline" in z.files else None)}
         if meta.get("format") != FORMAT:
             raise ValueError(f"{path} is not a georest pretrained model ({FORMAT}).")
         meta["skill"] = pd.DataFrame(meta["skill"])
@@ -649,6 +695,12 @@ def _fit(table, features, targets, method, forest_kw):
             coef, *_ = np.linalg.lstsq(np.column_stack([np.ones(rows.sum()), X[rows]]), Y[rows], rcond=None)
             fits[int(lead)] = coef.tolist()
         return {"leads": fits}
+    if method == "boosted":
+        from sklearn.ensemble import HistGradientBoostingRegressor
+        settings = {"max_iter": 300, "learning_rate": 0.1, "max_leaf_nodes": 31, "min_samples_leaf": 20,
+                    "early_stopping": False, "random_state": 0, **forest_kw}
+        models = [HistGradientBoostingRegressor(**settings).fit(X, Y[:, j]) for j in range(Y.shape[1])]
+        return {"forest": _Forest.from_boosted(models), "_sklearn": models}
     from sklearn.ensemble import RandomForestRegressor
     settings = {"n_estimators": 50, "min_samples_leaf": 20, "max_depth": 18, "n_jobs": -1, "random_state": 0,
                 **forest_kw}
@@ -673,9 +725,9 @@ def fit_pretrained(table, input, variable, method="regression", **forest) -> Pre
     if variable not in PRETRAINED_VARIABLES:
         raise ValueError(f"variable is one of {', '.join(PRETRAINED_VARIABLES)}; got {variable!r}.")
     if method not in METHODS:
-        raise ValueError(f"method is regression or random_forest; got {method!r}.")
+        raise ValueError(f"method is regression, random_forest or boosted; got {method!r}.")
     targets = PRETRAINED_VARIABLES[variable]
-    features = INPUT_TERMS + POINT_TERRAIN + TIME_TERMS + (FOREST_TERMS if method == "random_forest" else [])
+    features = INPUT_TERMS + POINT_TERRAIN + TIME_TERMS + (FOREST_TERMS if method != "regression" else [])
     rows = []
     for name, held in _holdouts(table):
         part = PretrainedModel(input=input, variable=variable, method=method, targets=targets, features=features,

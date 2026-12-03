@@ -130,7 +130,7 @@ def test_pairs_are_gfs_and_hrrr_at_the_same_analysis_hours(stand_ins):
     assert np.isfinite(pairs["hrrr_temperature_2m"]).all()
 
 
-@pytest.mark.parametrize("method", ["regression", "random_forest"])
+@pytest.mark.parametrize("method", ["regression", "random_forest", "boosted"])
 def test_the_model_beats_gfs_interpolated_on_held_out_dates(stand_ins, method):
     model = learn.trainDownscaler(REGION, START, END, "temperature_2m", method=method, out=str(stand_ins),
                                   verbose=False)
@@ -288,3 +288,10 @@ def test_model_elevation_averages_the_terrain_so_its_mean_is_kept(monkeypatch, t
     assert ok.mean() > 0.7  # the Lambert grid's corners reach past the latitude-longitude box
     assert np.mean(m[ok]) == pytest.approx(np.mean(t.layers["elevation"][ok]), abs=50)
     learn._TERRAIN.clear()
+
+
+def test_boosted_is_gradient_boosted_trees_one_per_target(stand_ins):
+    from sklearn.ensemble import HistGradientBoostingRegressor
+    model = learn.trainDownscaler(REGION, START, END, "wind", method="boosted", out=str(stand_ins), verbose=False)
+    assert len(model.model) == 2 and all(isinstance(m, HistGradientBoostingRegressor) for m in model.model)
+    assert "lat" in model.features  # place, as the forest has
