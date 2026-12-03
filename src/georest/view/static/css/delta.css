@@ -332,7 +332,7 @@ div.legend { margin: 8px calc(var(--leg-w) + var(--lrow-gap)) 0 calc(var(--op-in
 @media (prefers-reduced-motion: reduce) { .wind-comet { animation: none; left: auto; right: 6px; } }
 /* ...and two opacity sliders, particles above the speed field, in a taller
    row so they are not squeezed into one slider's height */
-.opacity.two { flex-direction: column; align-items: stretch; gap: 10px; }
+.opacity.two { flex-direction: column; align-items: stretch; gap: 2px; }
 /* a column flex would shrink each slider to its track; keep the 16 px input height */
 .lrow .opacity.two input { flex: none; }
 .lrow:has(> .opacity.two) { padding-block: 7px; }
