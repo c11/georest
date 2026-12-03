@@ -842,3 +842,110 @@ def getHRRR(region, start, end, variables=None, out=None, hourStep=1, now=None, 
               f"{len(steps) - len(todo)} from cache; fetched {status.fetched / 1e6:.1f} MB of GRIB2, "
               f"wrote {status.written / 1e6:.2f} MB.")
     return files
+
+
+# --------------------------------------------------------------------------
+# Values at points
+# --------------------------------------------------------------------------
+
+def _decode_full(step, bands, idx_cache):
+    """One hour's fields on HRRR's whole native grid, units converted and
+    winds turned to true north: ({band: array}, crs, transform, bytes)."""
+    import numpy as np
+    import rasterio
+    from rasterio.warp import transform as warp_transform
+
+    groups = _messages(step, bands, idx_cache)
+    payload = {url: [(b, _get(url, (row["start"], row["end"]))) for b, row in rows] for url, rows in groups.items()}
+    fetched = sum(len(d) for rows in payload.values() for _, d in rows)
+    layers, crs, transform = {}, None, None
+    with tempfile.TemporaryDirectory() as tmp, rasterio.Env(GRIB_NORMALIZE_UNITS="NO"):
+        for k, (url, rows) in enumerate(payload.items()):
+            path = os.path.join(tmp, f"{k}.grib2")
+            with open(path, "wb") as f:
+                f.write(b"".join(d for _, d in rows))
+            with rasterio.open(path) as src:
+                arr = src.read().astype("float32")
+                crs, transform = src.crs, src.transform
+            for i, (b, _) in enumerate(rows):
+                spec = VARIABLES[b]
+                layers[b] = arr[i] * spec.get("scale", 1.0) + spec.get("offset", 0.0)
+    if "u" in layers and "v" in layers:
+        h, w = layers["u"].shape
+        cols, rows_ = np.meshgrid(np.arange(w) + 0.5, np.arange(h) + 0.5)
+        xs, ys = transform * (cols.ravel(), rows_.ravel())
+        lon = np.array(warp_transform(crs, "EPSG:4326", xs, ys)[0]).reshape(h, w)
+        layers["u"], layers["v"] = rotate_to_earth(layers["u"], layers["v"], lon)
+    return layers, crs, transform, fetched
+
+
+def _bilinear_at(arr, transform, xs, ys):
+    """``arr`` interpolated at map coordinates (bilinear between cell
+    centers); NaN outside the grid."""
+    import numpy as np
+    cols, rows = ~transform * (np.asarray(xs, "float64"), np.asarray(ys, "float64"))
+    c, r = np.asarray(cols) - 0.5, np.asarray(rows) - 0.5
+    c0, r0 = np.floor(c).astype(int), np.floor(r).astype(int)
+    fc, fr = c - c0, r - r0
+    h, w = arr.shape
+    ok = (c0 >= 0) & (r0 >= 0) & (c0 + 1 < w) & (r0 + 1 < h)
+    out = np.full(c.shape, np.nan)
+    c0, r0, fc, fr = c0[ok], r0[ok], fc[ok], fr[ok]
+    out[ok] = (arr[r0, c0] * (1 - fc) * (1 - fr) + arr[r0, c0 + 1] * fc * (1 - fr)
+               + arr[r0 + 1, c0] * (1 - fc) * fr + arr[r0 + 1, c0 + 1] * fc * fr)
+    return out
+
+
+def sample_points(lons, lats, start, end, variables=None, hourStep=1, now=None, max_hours=72, workers=8,
+                  verbose=True):
+    """HRRR's values at points, hour by hour, without writing files.
+
+    Each hour is chosen as for :func:`getHRRR` (analyses for past hours,
+    one forecast run ahead), downloaded by byte range, decoded on HRRR's
+    whole grid (winds turned to true north) and interpolated (bilinear) at
+    the points. Points outside HRRR get NaN.
+
+    Args:
+        lons, lats: Point coordinates in degrees (WGS84).
+        start, end, variables, hourStep, now, max_hours, workers, verbose:
+            As for :func:`getHRRR`.
+
+    Returns:
+        A pandas DataFrame, one row per hour and point: ``valid_time``,
+        ``point`` (the point's position in ``lons``), ``lon``, ``lat`` and
+        one column per band.
+    """
+    import numpy as np
+    import pandas as pd
+    from rasterio.warp import transform as warp_transform
+
+    lons, lats = np.asarray(lons, "float64"), np.asarray(lats, "float64")
+    bands = _expand(variables)
+    hours = valid_hours(start, end, hourStep)
+    if len(hours) > max_hours:
+        raise ValueError(f"{len(hours)} hours requested; max_hours is {max_hours}. To sample them all, pass "
+                         f"max_hours={len(hours)}; or take every few hours with hourStep.")
+    clock = _to_utc(datetime.datetime.now(datetime.timezone.utc) if now is None else now)
+    steps = plan(hours, latest_run(clock))
+    bar = _status_bar(len(steps), "HRRR points") if verbose else None
+    status = _Status(bar)
+    idx_cache: dict = {}
+    frames = {}
+
+    def work(s):
+        layers, crs, transform, fetched = _decode_full(s, bands, idx_cache)
+        xs, ys = warp_transform("EPSG:4326", crs, lons.tolist(), lats.tolist())
+        df = pd.DataFrame({"valid_time": s["valid"], "point": np.arange(len(lons)), "lon": lons, "lat": lats})
+        for b in bands:
+            df[b] = _bilinear_at(layers[b], transform, xs, ys)
+        frames[s["valid"]] = df
+        status.done(f"{s['valid']:%m-%d %H}Z", fetched, 0)
+
+    try:
+        with concurrent.futures.ThreadPoolExecutor(workers) as ex:
+            for f in concurrent.futures.as_completed([ex.submit(work, s) for s in steps]):
+                f.result()
+    finally:
+        if bar is not None:
+            bar.close()
+    return pd.concat([frames[t] for t in sorted(frames)], ignore_index=True)

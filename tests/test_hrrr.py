@@ -456,3 +456,33 @@ def test_one_live_hour_of_the_marshall_fire(tmp_path):
     mean = zonal_stats(files, MARSHALL).set_index("band")["mean"]
     # downslope west winds: u toward the east, around 13 m/s on HRRR's 3 km grid
     assert 8 < mean["u"] < 25 and abs(mean["v"]) < mean["u"]
+
+
+# ---------------------------------------------------------------- values at points, without writing files
+
+def test_points_get_hrrrs_values_converted_and_rotated(fake_noaa, tmp_path, monkeypatch):
+    monkeypatch.setenv("GEOREST_CACHE", str(tmp_path / "cache"))
+    lons, lats = [-105.24, -105.20], [39.97, 39.95]
+    df = hrrr.sample_points(lons, lats, "2021-12-30T18:00", "2021-12-30T19:00", ["temperature_2m", "wind"],
+                            verbose=False)
+    assert list(df.columns) == ["valid_time", "point", "lon", "lat", "temperature_2m", "u", "v"]
+    assert len(df) == 2 and list(df["point"]) == [0, 1]
+    assert df["temperature_2m"].tolist() == pytest.approx([10.0, 10.0], abs=1e-3)
+    alpha = math.radians(math.sin(math.radians(38.5)) * (-105.24 + 97.5))
+    assert df.loc[0, "u"] == pytest.approx(10 * math.sin(alpha), abs=0.05)  # rotated to true north
+    assert not list((tmp_path / "cache").rglob("*.tif"))  # nothing written
+
+
+def test_points_outside_hrrr_are_empty_not_wrong(fake_noaa):
+    df = hrrr.sample_points([-105.24, -150.0], [39.97, 10.0], "2021-12-30T18:00", "2021-12-30T19:00",
+                            "temperature_2m", verbose=False)
+    assert np.isfinite(df.loc[0, "temperature_2m"]) and np.isnan(df.loc[1, "temperature_2m"])
+
+
+def test_points_interpolate_between_cell_centers():
+    from rasterio.transform import from_origin
+    arr = np.tile(np.arange(5, dtype="float64"), (4, 1))  # each cell's value is its column
+    tr = from_origin(0, 4, 1, 1)
+    got = hrrr._bilinear_at(arr, tr, [0.5, 1.0, 2.25, -1.0], [3.5, 3.5, 2.0, 2.0])
+    assert got[:3] == pytest.approx([0.0, 0.5, 1.75])  # a cell's center is its value; halfway is the mean
+    assert np.isnan(got[3])
