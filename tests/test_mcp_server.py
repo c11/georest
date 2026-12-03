@@ -26,7 +26,7 @@ class ToolCatalog(unittest.TestCase):
         "water_sites", "water_series", "water_values", "river_sites",
         "elevation", "earthquakes", "sciencebase_search", "sciencebase_files", "water_quality",
         "edw_search", "edw_layers", "edw_query", "portal_search", "feature_service_query",
-        "stac_collections", "stac_search", "stac_assets",
+        "stac_collections", "stac_search", "stac_assets", "source_coop_search",
     }
 
     def setUp(self):

@@ -30,7 +30,7 @@ What this module absorbs, so the caller does not meet it:
   geometry, Feature or FeatureCollection, such as what
   ``georest.esri.edw.query_features`` returns, and checks it before sending.
 
-Copyright 2026 Ryan Rock and Ian Housman
+Copyright 2026 Lila Leatherman and Ian Housman
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.

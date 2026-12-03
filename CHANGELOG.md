@@ -8,6 +8,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `georest.cloud.sourcecoop.search(query, bbox=...)` finds open datasets on Source Cooperative
+  (source.coop), which has no STAC search API, by searching its published catalog of datasets
+  by word and bounding box. The MCP server gains `source_coop_search`.
 - `georest.cloud`, a provider for cloud-native catalogs (standard library plus pandas), with
   `stac`: `catalogs()` lists the STAC catalogs georest knows (Earth Search, Planetary
   Computer, USGS LandsatLook, NASA CMR-STAC) and how each one's files are read, and

@@ -26,7 +26,7 @@ often learned by trial and error:
 ``tests/test_live_stac.py`` checks every collection listed here still exists.
 When a catalog renames or retires one, that test fails; correct the entry.
 
-Copyright 2026 Ryan Rock and Ian Housman
+Copyright 2026 Lila Leatherman and Ian Housman
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.

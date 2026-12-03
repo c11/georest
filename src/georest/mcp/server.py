@@ -54,7 +54,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
 import georest
-from georest.cloud import stac
+from georest.cloud import sourcecoop, stac
 from georest.esri import portal as esri_portal
 from georest.esri import services
 from georest.usfs import edw, fia, lcms
@@ -97,6 +97,10 @@ stac_collections. Each file has an access value: "open" links can be read
 as is; "sign" links need georest.cloud.stac.sign in the worker that reads
 them; "earthdata" and "requester-pays" links need that worker's own
 credentials. Never ask a user for a token.
+
+source_coop_search finds open datasets hosted on Source Cooperative (source.coop)
+by words and an optional bbox. It returns whole datasets with a data_url
+folder, not scenes, so stac_search does not apply to them.
 
 Tools return every row as JSON. When a result is too large, narrow the query
 (a smaller area, a shorter time window, fewer parameters) rather than asking
@@ -806,6 +810,35 @@ def stac_assets(catalog: str, collection: str, item: str) -> str:
 
     return answer(records(stac.assets(_stac_catalog(catalog), collection, item, sign=False)),
                   collection=collection, item=item)
+
+
+@tool
+def source_coop_search(query: str = "", bbox: Optional[list[float]] = None,
+                       max_items: int = 25) -> str:
+    """Find open datasets hosted on Source Cooperative (source.coop).
+
+    Source Cooperative is a public host of large open datasets (rasters,
+    Parquet tables, Zarr stores). It has no STAC search API, so this searches
+    its published catalog of datasets by words and, optionally, a place. A hit
+    is a whole dataset, not a scene: open its data_url folder with a worker
+    that reads rasters or tables.
+
+    Args:
+        query: Words that must all appear in a dataset's id, title,
+            description or keywords ("canopy height", "parcels").
+        bbox: Optional [west, south, east, north] in decimal degrees; keeps
+            datasets whose bounding box overlaps it.
+        max_items: The most datasets to return.
+
+    Returns:
+        JSON rows: id, title, summary, keywords, license, bounding box,
+        format, files, size_mb, url and data_url; total is the number of
+        matches before max_items.
+    """
+
+    limit = max(1, min(int(max_items), _MAX_SCENES))
+    df = sourcecoop.search(query, bbox=bbox, max_items=limit)
+    return answer(records(df), total=df.attrs.get("total"))
 
 
 def main() -> None:

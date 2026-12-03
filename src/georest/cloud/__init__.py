@@ -11,6 +11,9 @@ stac
     the collections in a catalog (searchable by word), scenes over a place and
     dates, a scene's file links, scene footprints as GeoJSON, and signing for
     Planetary Computer.
+sourcecoop
+    Source Cooperative (source.coop), a host of open datasets that has no STAC
+    search API: searches its published catalog of datasets by word and place.
 catalogs
     The curated registry behind it: Earth Search, Planetary Computer,
     USGS LandsatLook and NASA's CMR-STAC, with the collections that matter
@@ -40,7 +43,7 @@ You may obtain a copy of the License at
 
 from __future__ import annotations
 
-from . import catalogs, open, stac  # noqa: A004 - georest.cloud.open, not the builtin
+from . import catalogs, open, sourcecoop, stac  # noqa: A004 - georest.cloud.open, not the builtin
 from .open import open_asset, to_collection
 
-__all__ = ["stac", "catalogs", "open", "open_asset", "to_collection"]
+__all__ = ["stac", "catalogs", "sourcecoop", "open", "open_asset", "to_collection"]

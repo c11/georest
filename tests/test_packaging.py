@@ -103,13 +103,15 @@ class TestAttribution(unittest.TestCase):
     """Every shipped module carries the same copyright and license header."""
 
     EXPECTED = "Copyright 2026 Ryan Rock and Ian Housman"
+    #: Modules Lila Leatherman wrote carry her name instead (georest.cloud).
+    AUTHORS = (EXPECTED, "Copyright 2026 Lila Leatherman and Ian Housman")
 
     def test_every_module_has_a_consistent_header(self):
         root = pathlib.Path(georest.__file__).parent
         for path in sorted(root.rglob("*.py")):
             with self.subTest(module=path.name):
                 text = path.read_text(encoding="utf-8")
-                self.assertIn(self.EXPECTED, text)
+                self.assertTrue(any(a in text for a in self.AUTHORS), "no copyright line")
                 self.assertIn("Apache License, Version 2.0", text)
 
 

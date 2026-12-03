@@ -168,6 +168,7 @@ Marshall Fire. geeViz's `getHRRR` and `getWindNinja` write the same files to a b
 | `georest.sources` | One interface for every kind of geo data (describe, render, read, values at points, statistics, class transitions), which the map and the analysis helpers are written against |
 | `georest.cog` | Cloud Optimized GeoTIFFs from anywhere as sources: checks, `write_cog`, `to_cog`, `point_values`, `zonal_stats`, and seeded example COGs (the `cog` extra) |
 | `georest.cloud.stac` | STAC (SpatioTemporal Asset Catalog) APIs, the standard cloud imagery catalogs use: the catalogs georest knows, their collections, scenes over a place and dates, a scene's file links and footprints, static and Portolan catalogs, several catalogs at once. `georest.cloud.open_asset` opens what it finds (with the `cog` extra) |
+| `georest.cloud.sourcecoop` | Source Cooperative (source.coop), a host of open datasets with no STAC search API: search its dataset catalog by word and place, and get each dataset's `data.source.coop` folder |
 | `georest.hrrr` | NOAA's HRRR (3 km, hourly) as one COG per hour for a region and time window: byte-range downloads of the fields asked for, winds rotated to true north, files cached locally or in `gs://` (with the `hrrr` extra) |
 | `georest.windninja` | HRRR's wind downscaled over the terrain at 100 m by WindNinja, with elevation from USGS 3DEP (WindNinja installed separately) |
 | `georest.noaa` | NWS alerts, forecasts and observations (one unit system per call), NWPS river gauges with flood stages, CO-OPS tides, NHC active storms |

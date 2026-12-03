@@ -2,7 +2,7 @@
 
 pandas is imported inside the function, so ``import georest`` stays cheap.
 
-Copyright 2026 Ryan Rock and Ian Housman
+Copyright 2026 Lila Leatherman and Ian Housman
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
