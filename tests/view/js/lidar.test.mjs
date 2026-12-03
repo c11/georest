@@ -102,7 +102,7 @@ test("a view loads in two passes: a quick coarse preview, then the full budget",
 });
 
 // ---- the 3D view ----
-import { positions3d, viewState3d, drapeLayers, USGS_IMAGERY, BASEMAPS_3D, basemap3dFor, TERRARIUM, terrainDecoder, layers3d } from "../../../src/georest/view/static/js/plugins/lidar.js";
+import { positions3d, viewState3d, drapeLayers, USGS_IMAGERY, BASEMAPS_3D, basemap3dFor, TERRARIUM, terrainDecoder, layers3d, terrariumMeters, tilePixel } from "../../../src/georest/view/static/js/plugins/lidar.js";
 
 test("3D positions put each point at its height above the view's lowest point, exaggerated if asked", () => {
   const p = parsePoints(encode(HEAD, PTS));
@@ -188,15 +188,38 @@ test("the 3D layers: terrain textured with the basemap, drapes on it, then the p
   const active = new Map([["l1", { viz: { pointSize: 3 }, last: () => p }]]);
   const drapes = [{ id: "a", urlFor: (c, z) => `t/${z}/${c.x}/${c.y}`, opacity: 0.5 }];
   const relief = layers3d(fakeDeck, { exaggeration: 2, relief: true, base: "topo" }, drapes, active, 1650);
-  assert.deepEqual(relief.map((l) => l.kind), ["TerrainLayer", "TileLayer", "PointCloudLayer"]);
+  assert.deepEqual(relief.map((l) => l.kind), ["TerrainLayer", "TerrainLayer", "PointCloudLayer"]);
   assert.equal(relief[0].props.texture, BASEMAPS_3D.topo.url);
   assert.equal(relief[0].props.elevationDecoder.offset, terrainDecoder(2, 1650).offset);
-  assert.equal(relief[1].props.extensions.length, 1); // draped on the terrain
+  // a raster on relief: the same terrain, textured with the raster's tiles, a meter up
+  assert.equal(relief[1].props.texture, "t/{z}/{x}/{y}");
+  assert.equal(relief[1].props.elevationDecoder.offset, terrainDecoder(2, 1650).offset + 1);
+  assert.equal(relief[1].props.opacity, 0.5);
   const z = relief[2].props.data.attributes.getPosition.value;
   assert.deepEqual([z[2], z[5]], [1750, 1790]);
   assert.equal(relief[2].props.pointSize, 3);
   const flat = layers3d(fakeDeck, { exaggeration: 1, relief: false, base: "imagery" }, drapes, active, 1650);
   assert.deepEqual(flat.map((l) => l.kind), ["TileLayer", "TileLayer", "PointCloudLayer"]);
-  assert.equal(flat[1].props.extensions.length, 0);
+  assert.equal(flat[1].props.opacity, 0.5);
   assert.equal(flat[2].props.data.attributes.getPosition.value[2], 0); // the lowest point, on the flat basemap
+});
+
+test("in 3D the points take the lidar layer's opacity", () => {
+  const p = parsePoints(encode(HEAD, PTS));
+  p.colors = pointColors(p, {});
+  const active = new Map([["l1", { viz: {}, last: () => p, opacity: () => 0.4 }]]);
+  const out = layers3d(fakeDeck, { exaggeration: 1, relief: false, base: "imagery" }, [], active, 0);
+  assert.equal(out[out.length - 1].props.opacity, 0.4);
+});
+
+test("the ground under the camera is read from one Terrarium pixel", () => {
+  // Terrarium: (R * 256 + G + B / 256) - 32768
+  assert.equal(terrariumMeters(134, 196, 128), 134 * 256 + 196 + 0.5 - 32768);
+  // Boulder at zoom 12: column (180 - 105.29) / 360 * 4096 = 850.06, row 1550
+  const t = tilePixel(-105.29, 40.004, 12);
+  assert.deepEqual([t.x, t.y], [850, 1550]);
+  assert.ok(t.px >= 0 && t.px < 256 && t.py >= 0 && t.py < 256);
+  // the tile's west edge is pixel 0
+  const west = tilePixel(-180, 0, 1);
+  assert.deepEqual([west.x, west.px], [0, 0]);
 });

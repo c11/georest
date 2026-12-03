@@ -161,6 +161,36 @@ export function terrainDecoder(exaggeration = 1, base = 0) {
     offset: -32768 * exaggeration + base * (1 - exaggeration) };
 }
 
+// Terrarium's encoding, in meters.
+export const terrariumMeters = (r, g, b) => r * 256 + g + b / 256 - 32768;
+
+// The web-mercator tile holding (lon, lat) at zoom z, and the pixel in it.
+export function tilePixel(lon, lat, z) {
+  const n = 2 ** z;
+  const fx = ((lon + 180) / 360) * n;
+  const rad = (lat * Math.PI) / 180;
+  const fy = ((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) * n;
+  const x = Math.floor(fx);
+  const y = Math.floor(fy);
+  return { x, y, px: Math.min(255, Math.floor((fx - x) * 256)), py: Math.min(255, Math.floor((fy - y) * 256)) };
+}
+
+// The terrain's height (meters) at a place, from one Terrarium pixel; null
+// when it cannot be read.
+async function groundAt(lon, lat) {
+  try {
+    const t = tilePixel(lon, lat, 12);
+    const url = TERRARIUM.replace("{z}", 12).replace("{x}", t.x).replace("{y}", t.y);
+    const img = await createImageBitmap(await (await fetch(url)).blob());
+    const c = new OffscreenCanvas(1, 1).getContext("2d");
+    c.drawImage(img, -t.px, -t.py);
+    const [r, g, b] = c.getImageData(0, 0, 1, 1).data;
+    return terrariumMeters(r, g, b);
+  } catch (e) {
+    return null;
+  }
+}
+
 // The 3D basemap for the 2D basemap menu's choice (engine/maps.js BASEMAPS
 // keys). USGS has no dark relief, so dark terrain shows the same shaded
 // relief as terrain; its imagery with labels (USGSImageryTopo) answers 404
@@ -223,8 +253,34 @@ async function tileImage(url, signal) {
 
 const fill = (tmpl) => (c, z) => tmpl.replace("{z}", z).replace("{y}", c.y).replace("{x}", c.x);
 
-// Tiles drawn as images: flat, or draped on the terrain (onTerrain).
-function tileLayer(deck, id, urlFor, opacity, maxZoom, onTerrain) {
+// A tile layer's URL template, from its url function ({x}, {y}, {z} kept);
+// null when the function builds something else.
+const templateOf = (urlFor) => {
+  const t = String(urlFor({ x: "{x}", y: "{y}" }, "{z}"));
+  return t.includes("{x}") && t.includes("{y}") && t.includes("{z}") ? t : null;
+};
+
+// A raster draped over the relief: the same terrain, textured with the
+// raster's tiles and lifted a meter so the basemap does not show through.
+// Tiles outside the raster are transparent, so only the raster shows.
+function drapeOnTerrain(deck, d, state, ground) {
+  const texture = templateOf(d.urlFor);
+  if (!texture) return null;
+  const dec = terrainDecoder(state.exaggeration, ground);
+  return new deck.TerrainLayer({
+    id: "drape-" + d.id + "-" + state.exaggeration,
+    minZoom: 0,
+    maxZoom: TERRARIUM_MAX_ZOOM,
+    elevationData: TERRARIUM,
+    texture,
+    elevationDecoder: { ...dec, offset: dec.offset + 1 },
+    strategy: "no-overlap",
+    opacity: d.opacity,
+  });
+}
+
+// Tiles drawn as flat images.
+function tileLayer(deck, id, urlFor, opacity, maxZoom) {
   return new deck.TileLayer({
     id,
     tileSize: 256,
@@ -236,7 +292,6 @@ function tileLayer(deck, id, urlFor, opacity, maxZoom, onTerrain) {
       const b = props.tile.boundingBox;
       return new deck.BitmapLayer(props, { data: null, image: props.data, bounds: [b[0][0], b[0][1], b[1][0], b[1][1]] });
     },
-    extensions: onTerrain ? [new deck._TerrainExtension()] : [],
   });
 }
 
@@ -254,12 +309,11 @@ export function layers3d(deck, state, drapes, active, ground) {
         texture: baseUrl,
         elevationDecoder: terrainDecoder(state.exaggeration, ground),
         strategy: "no-overlap",
-        operation: "terrain+draw",
       })
-    : tileLayer(deck, "basemap-" + state.base, fill(baseUrl), 1, USGS_IMAGERY_MAX_ZOOM, false);
+    : tileLayer(deck, "basemap-" + state.base, fill(baseUrl), 1, USGS_IMAGERY_MAX_ZOOM);
   return [
     floor,
-    ...drapes.map((d) => tileLayer(deck, "drape-" + d.id + (state.relief ? "-t" : ""), d.urlFor, d.opacity, 22, state.relief)),
+    ...drapes.map((d) => (state.relief ? drapeOnTerrain(deck, d, state, ground) : tileLayer(deck, "drape-" + d.id, d.urlFor, d.opacity, 22))),
     ...[...active.entries()]
       .map(([id, a]) => [id, a, a.last()])
       .filter(([, , p]) => p && p.n)
@@ -268,6 +322,7 @@ export function layers3d(deck, state, drapes, active, ground) {
         data: { length: p.n, attributes: { getPosition: { value: positions3d(p, state.exaggeration, state.relief, ground), size: 3 }, getColor: { value: p.colors, size: 4, normalized: true } } },
         pointSize: (a.viz && a.viz.pointSize) || 2,
         sizeUnits: "pixels",
+        opacity: a.opacity ? a.opacity() : 1,
       })),
   ];
 }
@@ -278,8 +333,8 @@ const basemapOf = (ctx) => {
   return basemap3dFor(b && b.current ? b.current() : "satellite");
 };
 
-// Opens the 3D view over the map; returns its close function.
-function open3d(ctx, opts) {
+// Opens the 3D view over the map; resolves to its controls (close, setRelief).
+async function open3d(ctx, opts) {
   const deck = globalThis.deck;
   const gmap = ctx.gmap;
   const host = gmap.getDiv();
@@ -287,15 +342,20 @@ function open3d(ctx, opts) {
   pane.className = "lidar-3d";
   pane.style.cssText = "position:absolute;inset:0;z-index:50;background:#0b0f14";
   host.appendChild(pane);
-  const st = ctx.store.get();
-  const order = st.order || (st.layers || []).map((l) => l.id);
-  const drapes = drapeLayers(st.layers || [], order);
+  // the layer list's visible tile layers, read again whenever it changes
+  const drapesNow = () => {
+    const st = ctx.store.get();
+    return drapeLayers(st.layers || [], st.order || (st.layers || []).map((l) => l.id));
+  };
   const state = { exaggeration: 1, relief: opts.relief, base: basemapOf(ctx) };
-  // the ground in view: the lowest of the points' 2nd percentiles, else 0;
-  // the camera looks at it
+  // the ground in view, which the camera looks at (on relief the terrain
+  // stands at its true height, and a camera looking at sea level is under
+  // it): the lowest of the points' 2nd percentiles, else the terrain's own
+  // height at the center, else 0
   const lows = [...ACTIVE.values()].map((a) => a.last()).filter((p) => p && p.n && p.head.z).map((p) => p.head.z[0]);
-  const ground = lows.length ? Math.min(...lows) : 0;
-  const layers = () => layers3d(deck, state, drapes, ACTIVE, ground);
+  const c = gmap.getCenter();
+  const ground = lows.length ? Math.min(...lows) : (await groundAt(c.lng(), c.lat())) || 0;
+  const layers = () => layers3d(deck, state, drapesNow(), ACTIVE, ground);
   const groundZ = () => (state.relief ? ground : 0);
   let current = viewState3d(gmap, groundZ());
   const view = new deck.Deck({
@@ -323,6 +383,8 @@ function open3d(ctx, opts) {
     }
   };
   if (ctx.basemap && ctx.basemap.onBasemap) ctx.basemap.onBasemap(follow);
+  // the layer list's controls (visibility, opacity, order) act on the 3D view too
+  const unsubscribe = [ctx.store.on("change:layers", redraw), ctx.store.on("change:order", redraw)];
   return {
     setRelief(on) {
       state.relief = on;
@@ -330,6 +392,7 @@ function open3d(ctx, opts) {
     },
     close() {
       closed = true;
+      unsubscribe.forEach((off) => off());
       view.finalize();
       pane.remove();
     },
@@ -363,10 +426,16 @@ function ensureButton(ctx) {
       }
       bar.querySelector(".relief").style.display = three ? "" : "none";
     };
-    bar.querySelector('[data-d="3"]').addEventListener("click", () => {
-      if (view3d) return;
-      view3d = open3d(ctx, { relief: relief.checked });
+    let opening = false;
+    bar.querySelector('[data-d="3"]').addEventListener("click", async () => {
+      if (view3d || opening) return;
+      opening = true;
       show(true);
+      try {
+        view3d = await open3d(ctx, { relief: relief.checked });
+      } finally {
+        opening = false;
+      }
     });
     bar.querySelector('[data-d="2"]').addEventListener("click", () => {
       if (!view3d) return;
@@ -463,7 +532,7 @@ export const lidarPlugin = {
       }
     };
     r.listener = gmap.addListener("idle", refresh);
-    ACTIVE.set(r.id, { name: r.name, viz, last: () => (on ? last : null) });
+    ACTIVE.set(r.id, { name: r.name, viz, last: () => (on ? last : null), opacity: () => opacity });
     ensureButton(ctx);
     r.overlay = {
       setMap(m) {
