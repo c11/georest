@@ -357,7 +357,7 @@ fetches and simplifies itself so no shape passes through the model (not both; a 
 none, or 20 or more, features is refused). It returns `count`, `rows`, `truncated`, `matched`
 and `catalog`, clamps `max_items` to 500, and fails as `{"error": ..., "hint": ...}`.
 
-## georest.weather.hrrr and georest.weather.windninja
+## georest.weather: hrrr, windninja and downscale
 
 Weather as COGs, with the `hrrr` extra (`pip install "georest[hrrr]"`).
 
@@ -376,6 +376,25 @@ region, so asking again reads them. It returns `HRRRFiles`: `{valid time: file}`
 out=None, ...)` runs WindNinja (installed separately; `WINDNINJA_CLI` names it) once per hour from
 HRRR's wind over 3DEP elevation, and returns the `u`/`v` COGs the same way, with the settings in
 `table`. Domains are limited to `MAX_CELLS` mesh cells.
+
+`georest.weather.downscale` sharpens HRRR with the terrain it cannot see, as `geeViz.weather` does
+in Earth Engine, writing one COG per hour on a grid of `resolution` meters (default 100) over 3DEP
+elevation. The MicroMet methods (Liston & Elder 2006) take seconds an hour and need nothing
+installed; they move HRRR's own values around within its cells, measured from each cell's mean
+height (not sea level):
+
+- `downscaleWind(region, start, end, method="micromet", ...)`: speed by the slope in the wind's
+  direction and by curvature (within half to one and a half times HRRR's), direction turned up to
+  14 degrees along the terrain; `curvature_radius`, `slope_weight`, `curvature_weight`,
+  `normalize_percentile`, `z0` (roughness) and `z_ref`. `method="windninja"` runs `getWindNinja`
+  with its settings instead.
+- `downscaleTemperature(region, start, end, lapse_rate=-0.0065, ...)` and
+  `downscaleDewpoint(..., lapse_rate=-0.0020)`: a lapse rate on height above the cell's mean.
+- `downscalePrecipitation(region, start, end, chi=3e-4, max_ratio=5, ...)`: orographic enhancement,
+  clamped so it never goes negative.
+
+The array forms (`micromet_wind`, `lapse`, `orographic`, `slope_aspect`, `curvature`) work on any
+numpy grids.
 
 geeViz's `getHRRR` and `getWindNinja` call these with `out=gs://...` and return Earth Engine
 collections reading the files.
