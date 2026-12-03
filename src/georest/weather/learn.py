@@ -452,3 +452,248 @@ def terrain_at(lons, lats, res_deg, out=None):
     df.insert(1, "model_elevation", hrrr._bilinear_at(model_elevation(res_deg, out), t.transform, xs, ys))
     df.insert(2, "height_above_model", df["elevation"] - df["model_elevation"])
     return df
+
+
+# ---------------------------------------------------------------- pretrained models: fitted on pairs at points
+
+#: The input models pretrained downscalers exist for, and their grid (degrees).
+PRETRAINED_INPUTS = {"gfs": 0.25, "euro": 0.25, "wn": 0.1}
+#: What each learns (HRRR's bands).
+PRETRAINED_VARIABLES = {"temperature_2m": ["temperature_2m"], "dewpoint_2m": ["dewpoint_2m"], "wind": ["u", "v"]}
+#: The input model's values every model sees, and what is derived from them.
+INPUT_TERMS = ["t2m", "td2m", "u", "v", "speed"]
+POINT_TERRAIN = ["height_above_model", "slope", "aspect_sin", "aspect_cos", "curvature"]
+TIME_TERMS = ["solar_hour_sin", "solar_hour_cos", "doy_sin", "doy_cos"]
+FOREST_TERMS = ["lead_hours", "lat", "lon", "elevation"]
+_INPUT_FOR = {"temperature_2m": ["t2m"], "dewpoint_2m": ["td2m"], "wind": ["u", "v"]}
+FORMAT = "georest-pretrained-1"
+
+
+def _with_derived(df):
+    """``df`` plus speed and the time terms (solar hour from the valid time
+    and longitude, day of year)."""
+    import numpy as np
+    import pandas as pd
+    out = df.copy()
+    out["speed"] = np.hypot(out["u"], out["v"])
+    t = pd.to_datetime(out["valid_time"])
+    solar = (t.dt.hour + t.dt.minute / 60 + out["lon"] / 15) % 24
+    out["solar_hour_sin"], out["solar_hour_cos"] = np.sin(2 * np.pi * solar / 24), np.cos(2 * np.pi * solar / 24)
+    doy = t.dt.dayofyear
+    out["doy_sin"], out["doy_cos"] = np.sin(2 * np.pi * doy / 365.25), np.cos(2 * np.pi * doy / 365.25)
+    return out
+
+
+class _Forest:
+    """A random forest as numpy arrays: every tree's nodes in one set of
+    arrays (``left``, ``right``, ``feature``, ``threshold``, ``value``) and
+    each tree's root. Predicts without scikit-learn, and saves and loads
+    without pickle."""
+
+    def __init__(self, left, right, feature, threshold, value, roots):
+        import numpy as np
+        self.left, self.right = np.asarray(left), np.asarray(right)
+        self.feature, self.threshold = np.asarray(feature), np.asarray(threshold)
+        self.value, self.roots = np.asarray(value), np.asarray(roots)
+
+    @classmethod
+    def from_sklearn(cls, forest):
+        import numpy as np
+        parts, offset, roots = [], 0, []
+        for est in forest.estimators_:
+            t = est.tree_
+            n = t.node_count
+            left = np.where(t.children_left >= 0, t.children_left + offset, -1)
+            right = np.where(t.children_right >= 0, t.children_right + offset, -1)
+            parts.append((left, right, t.feature, t.threshold, t.value[:, :, 0]))
+            roots.append(offset)
+            offset += n
+        cat = [np.concatenate([p[i] for p in parts]) for i in range(5)]
+        return cls(*cat, roots)
+
+    def predict(self, X):
+        import numpy as np
+        X = np.asarray(X, "float64")
+        total = np.zeros((len(X), self.value.shape[1]))
+        rows = np.arange(len(X))
+        for root in self.roots:
+            node = np.full(len(X), root)
+            while True:
+                f = self.feature[node]
+                inner = self.left[node] >= 0
+                if not inner.any():
+                    break
+                go_left = X[rows, np.where(inner, f, 0)] <= self.threshold[node]
+                node = np.where(inner, np.where(go_left, self.left[node], self.right[node]), node)
+            total += self.value[node]
+        return total / len(self.roots)
+
+
+class PretrainedModel:
+    """A downscaler fitted on pairs at points (:func:`fit_pretrained`): HRRR
+    from one input model (``input``), for one ``variable``.
+
+    ``method`` is ``"regression"`` (one least-squares fit per lead time,
+    the way model output statistics are fitted; leads between them use the
+    nearest) or ``"random_forest"`` (lead is an input). ``skill`` holds its
+    scores on held-out months and regions against the input itself.
+    """
+
+    def __init__(self, **kw):
+        self.__dict__.update(kw)
+
+    def design(self, df):
+        """The model's input matrix for a pairs-like table."""
+        import numpy as np
+        d = _with_derived(df)
+        return np.column_stack([d[f].to_numpy("float64") for f in self.features])
+
+    def coefficients(self, lead):
+        """The regression's coefficients at ``lead`` hours, as a table."""
+        import pandas as pd
+        coef = self.leads[self._nearest(lead)]
+        return pd.DataFrame([{"feature": f, **{t: coef[i][j] for j, t in enumerate(self.targets)},
+                              "coefficient": coef[i][0]}
+                             for i, f in enumerate(["intercept"] + self.features)])
+
+    def _nearest(self, lead):
+        return min(self.leads, key=lambda k: (abs(k - lead), k))
+
+    def predict(self, df):
+        """HRRR's values (one column per target) for a pairs-like table:
+        the input model's ``t2m``, ``td2m``, ``u``, ``v`` with
+        ``lead_hours``, ``valid_time``, ``lon``, ``lat`` and the terrain
+        (:func:`terrain_at`)."""
+        import numpy as np
+        X = self.design(df)
+        if self.method == "random_forest":
+            return self.forest.predict(X)
+        out = np.full((len(X), len(self.targets)), np.nan)
+        leads = df["lead_hours"].to_numpy()
+        for lead in np.unique(leads):
+            rows = leads == lead
+            coef = np.asarray(self.leads[self._nearest(lead)])
+            out[rows] = np.column_stack([np.ones(rows.sum()), X[rows]]) @ coef
+        return out
+
+    def save(self, path):
+        """Save as JSON (regression) or numpy arrays (forest); returns the path."""
+        import json
+        import pathlib
+
+        import numpy as np
+        path = pathlib.Path(path)
+        meta = {"format": FORMAT, "input": self.input, "variable": self.variable, "method": self.method,
+                "targets": self.targets, "features": self.features, "trained": self.trained,
+                "skill": self.skill.to_dict("records")}
+        if self.method == "regression":
+            path = path.with_suffix(".json")
+            meta["leads"] = {str(k): v for k, v in self.leads.items()}
+            path.write_text(json.dumps(meta, indent=1), encoding="utf-8")
+        else:
+            path = path.with_suffix(".npz")
+            f = self.forest
+            np.savez_compressed(path, left=f.left, right=f.right, feature=f.feature, threshold=f.threshold,
+                                value=f.value, roots=f.roots, meta=np.array(json.dumps(meta)))
+        return path
+
+    @classmethod
+    def load(cls, path):
+        """A model saved by :meth:`save` (no pickle is read)."""
+        import json
+        import pathlib
+
+        import numpy as np
+        import pandas as pd
+        path = pathlib.Path(path)
+        if path.suffix == ".json":
+            meta = json.loads(path.read_text(encoding="utf-8"))
+            extra = {"leads": {int(k): v for k, v in meta.pop("leads").items()}}
+        else:
+            with np.load(path, allow_pickle=False) as z:
+                meta = json.loads(str(z["meta"]))
+                extra = {"forest": _Forest(z["left"], z["right"], z["feature"], z["threshold"], z["value"],
+                                           z["roots"])}
+        if meta.get("format") != FORMAT:
+            raise ValueError(f"{path} is not a georest pretrained model ({FORMAT}).")
+        meta["skill"] = pd.DataFrame(meta["skill"])
+        return cls(**meta, **extra)
+
+
+def _holdouts(table):
+    """(name, held-out rows) for the two ways a model is scored: whole
+    months it never saw (every fifth month from the third, else the last)
+    and a band of longitudes (the middle fifth of the points)."""
+    import numpy as np
+    import pandas as pd
+    month = pd.to_datetime(table["valid_time"]).dt.to_period("M")
+    months = sorted(month.unique())
+    held = months[2::5] or months[-1:]
+    lon_by_point = table.groupby("point")["lon"].first()
+    lo, hi = np.quantile(lon_by_point, [0.4, 0.6])
+    band = table["lon"].between(lo, hi)
+    return [("months", month.isin(held).to_numpy()), ("regions", band.to_numpy())]
+
+
+def _fit(table, features, targets, method, forest_kw):
+    import numpy as np
+    d = _with_derived(table)
+    X = np.column_stack([d[f].to_numpy("float64") for f in features])
+    Y = table[[f"hrrr_{t}" for t in targets]].to_numpy("float64")
+    ok = np.isfinite(X).all(axis=1) & np.isfinite(Y).all(axis=1)
+    X, Y, leads = X[ok], Y[ok], table["lead_hours"].to_numpy()[ok]
+    if method == "regression":
+        fits = {}
+        for lead in sorted(np.unique(leads)):
+            rows = leads == lead
+            coef, *_ = np.linalg.lstsq(np.column_stack([np.ones(rows.sum()), X[rows]]), Y[rows], rcond=None)
+            fits[int(lead)] = coef.tolist()
+        return {"leads": fits}
+    from sklearn.ensemble import RandomForestRegressor
+    settings = {"n_estimators": 50, "min_samples_leaf": 20, "max_depth": 18, "n_jobs": -1, "random_state": 0,
+                **forest_kw}
+    rf = RandomForestRegressor(**settings).fit(X, Y if len(targets) > 1 else Y.ravel())
+    return {"forest": _Forest.from_sklearn(rf), "_sklearn": rf}
+
+
+def fit_pretrained(table, input, variable, method="regression", **forest) -> PretrainedModel:
+    """Fit a pretrained downscaler on a table of pairs at points.
+
+    ``table`` has one row per point, valid time and lead: ``point``,
+    ``lon``, ``lat``, ``valid_time``, ``lead_hours``, the input model's
+    ``t2m``, ``td2m``, ``u``, ``v`` (C and m/s), the terrain
+    (:func:`terrain_at`) and HRRR's ``hrrr_<band>`` (the targets). The
+    model is scored first on held-out months and on a held-out band of
+    longitudes, against the input itself, then refitted on everything.
+    """
+    import numpy as np
+    import pandas as pd
+    if input not in PRETRAINED_INPUTS:
+        raise ValueError(f"input is one of {', '.join(PRETRAINED_INPUTS)}; got {input!r}.")
+    if variable not in PRETRAINED_VARIABLES:
+        raise ValueError(f"variable is one of {', '.join(PRETRAINED_VARIABLES)}; got {variable!r}.")
+    if method not in METHODS:
+        raise ValueError(f"method is regression or random_forest; got {method!r}.")
+    targets = PRETRAINED_VARIABLES[variable]
+    features = INPUT_TERMS + POINT_TERRAIN + TIME_TERMS + (FOREST_TERMS if method == "random_forest" else [])
+    rows = []
+    for name, held in _holdouts(table):
+        part = PretrainedModel(input=input, variable=variable, method=method, targets=targets, features=features,
+                               **_fit(table[~held], features, targets, method, forest))
+        test = table[held]
+        truth = test[[f"hrrr_{t}" for t in targets]].to_numpy("float64")
+        base = test[_INPUT_FOR[variable]].to_numpy("float64")
+        guess = part.predict(test)
+        for lead in sorted(test["lead_hours"].unique()):
+            at = (test["lead_hours"] == lead).to_numpy()
+            for label, yhat in (("input", base), (method, guess)):
+                err = (yhat[at] - truth[at]).ravel()
+                err = err[np.isfinite(err)]
+                rows.append({"held_out": name, "model": label, "lead_hours": int(lead),
+                             "rmse": float(np.sqrt((err ** 2).mean())), "bias": float(err.mean()), "n": int(at.sum())})
+    times = pd.to_datetime(table["valid_time"])
+    return PretrainedModel(input=input, variable=variable, method=method, targets=targets, features=features,
+                           skill=pd.DataFrame(rows),
+                           trained={"from": f"{times.min():%Y-%m-%d}", "to": f"{times.max():%Y-%m-%d}",
+                                    "points": int(table["point"].nunique()), "rows": int(len(table))},
+                           **_fit(table, features, targets, method, forest))
