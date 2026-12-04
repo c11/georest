@@ -627,3 +627,161 @@ def _estimate_frame(records: list[dict], warnings: list[str]):
     for w in warnings:
         logger.warning("usfs.fia: FIADB-API warning: %s", w)
     return df
+
+
+# ---------------------------------------------------------------- plot locations
+
+#: Where the FIA DataMart keeps FIADB's tables, one CSV per state and table
+DATAMART = "https://apps.fs.usda.gov/fia/datamart/CSV/"
+#: FIADB's owner groups (OWNGRPCD)
+OWNER_GROUPS = {10: "Forest Service", 20: "Other federal", 30: "State and local government", 40: "Private"}
+#: What every plot location from the DataMart is, in FIA's own terms
+PLOT_LOCATION_NOTE = (
+    "FIA plot coordinates in public data are not the plots' true locations: they are perturbed (moved), up to "
+    "1 mile and most within 0.5 mile, and on private land up to 20 percent of plots are also swapped with a "
+    "similar private plot in the same county, as the law protecting owners' privacy requires. Map them as where "
+    "the sample is, never as where a particular tree stands."
+)
+
+
+def _download(name: str, path) -> None:
+    """Save the DataMart's ``name`` (a CSV) to ``path``."""
+    import shutil
+    import urllib.request
+    part = path.with_suffix(path.suffix + ".part")
+    req = urllib.request.Request(DATAMART + name, headers={"User-Agent": "georest"})
+    with urllib.request.urlopen(req, timeout=300) as r, open(part, "wb") as f:
+        shutil.copyfileobj(r, f)
+    part.replace(path)
+
+
+def _datamart_file(name: str, refresh: bool):
+    """A DataMart CSV, kept in the USFS cache and read again after
+    :data:`vocab.CACHE_TTL_SECONDS` (FIA publishes new data a few times a
+    year)."""
+    import time
+
+    from . import vocab
+    path = vocab.cache_dir() / "datamart" / name
+    stale = not path.is_file() or time.time() - path.stat().st_mtime > vocab.CACHE_TTL_SECONDS
+    if refresh or stale:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _download(name, path)
+    return path
+
+
+def _state_abbr(state) -> str:
+    """A state's postal code, from it, its name or its FIPS code."""
+    from ..nifc.perimeters import _STATES
+    from ..usgs.wqp import STATE_FIPS
+    s = str(state).strip()
+    if s.upper() in STATE_FIPS:
+        return s.upper()
+    if s.upper() in _STATES:
+        return _STATES[s.upper()]
+    by_fips = {v: k for k, v in STATE_FIPS.items()}
+    if s.isdigit() and s.zfill(2) in by_fips:
+        return by_fips[s.zfill(2)]
+    raise ValueError(f"state: a postal code (\"OR\"), a name (\"Oregon\") or a FIPS code (41), not {state!r}")
+
+
+def plots(state, *, evaluation=None, refresh: bool = False):
+    """FIA's plots in a state, where the public data puts them: the plots of
+    an evaluation, each at the measurement it uses, with its forest type and
+    owner.
+
+    An evaluation is the set of plot measurements FIA's estimates for a
+    state stand on (its ``EVALID``: state, year, type); by default the
+    state's latest all-area evaluation (type 00), so these are the plots
+    behind :func:`estimate`'s current numbers. From the FIA DataMart's PLOT,
+    COND and POP_PLOT_STRATUM_ASSGN tables (FIADB), downloaded once and kept
+    (``~/.georest/usfs/datamart``; the last is large, 50 MB for Oregon). **The locations are not the plots'
+    true locations**: FIA perturbs every public plot coordinate (up to a
+    mile, most within half a mile) and swaps some private plots within their
+    county (:data:`PLOT_LOCATION_NOTE`, also in ``df.attrs["note"]``). They
+    show where the sample is: its density, its forest types, its owners,
+    across a county or a state. They do not locate a stand.
+
+    Args:
+        state: A postal code (``"OR"``), a name (``"Oregon"``) or a FIPS
+            code (``41``).
+        evaluation: An ``EVALID`` (``412400``); the latest all-area one
+            when None. ``df.attrs["evaluation"]`` says which was used.
+        refresh: Download the DataMart's tables again now.
+
+    Returns:
+        A ``pandas.DataFrame``, one row per sampled plot of the evaluation
+        (forest or not; plots not sampled, as on land denied access, are
+        left out): ``plot`` (state-unit-county-plot),
+        ``lat``, ``lon`` (perturbed), ``measured`` (the year),
+        ``countycd``, ``status`` ("forest" or "nonforest"),
+        ``forest_share`` (of the plot's area in forest conditions),
+        ``forest_type`` and ``forest_type_group`` (its largest forest
+        condition's), ``owner`` (its largest condition's owner group),
+        ``elevation_ft``, and ``geometry`` (a GeoJSON point, for
+        ``Map.addLayer``).
+
+    Example::
+
+        from georest.usfs import fia
+        from georest.view import Map
+
+        p = fia.plots("OR")
+        Map.addLayer(p[p["status"] == "forest"], {"strokeColor": "1b7837"}, "FIA plots (perturbed)")
+    """
+    import pandas as pd
+    st = _state_abbr(state)
+    plot = pd.read_csv(_datamart_file(f"{st}_PLOT.csv", refresh),
+                       usecols=["CN", "STATECD", "UNITCD", "COUNTYCD", "PLOT", "INVYR", "PLOT_STATUS_CD",
+                                "MEASYEAR", "LAT", "LON", "ELEV"], low_memory=False)
+    cond = pd.read_csv(_datamart_file(f"{st}_COND.csv", refresh),
+                       usecols=["PLT_CN", "CONDID", "COND_STATUS_CD", "FORTYPCD", "CONDPROP_UNADJ", "OWNGRPCD"],
+                       low_memory=False)
+    types = pd.read_csv(_datamart_file("REF_FOREST_TYPE.csv", refresh), usecols=["VALUE", "MEANING", "TYPGRPCD"])
+    groups = pd.read_csv(_datamart_file("REF_FOREST_TYPE_GROUP.csv", refresh), usecols=["VALUE", "MEANING"])
+
+    # the evaluation's plot measurements: by default the latest all-area one
+    pop = pd.read_csv(_datamart_file(f"{st}_POP_PLOT_STRATUM_ASSGN.csv", refresh), usecols=["PLT_CN", "EVALID"],
+                      low_memory=False)
+    all_area = sorted({int(e) for e in pop["EVALID"].unique() if int(e) % 100 == 0})
+    if evaluation is None:
+        if not all_area:
+            raise ValueError(f"{st} has no all-area evaluation in the DataMart")
+        evaluation = all_area[-1]
+    elif int(evaluation) not in set(pop["EVALID"].astype(int)):
+        raise ValueError(f"evaluation {evaluation} is not one of {st}'s; its all-area evaluations are "
+                         f"{', '.join(map(str, all_area))}")
+    evaluation = int(evaluation)
+    used = set(pop.loc[pop["EVALID"].astype(int) == evaluation, "PLT_CN"])
+    # of those, the plots sampled (1 forest, 2 nonforest; 3 not sampled)
+    plot = plot[plot["CN"].isin(used) & plot["PLOT_STATUS_CD"].isin([1, 2])]
+    plot = plot.sort_values(["UNITCD", "COUNTYCD", "PLOT"]).reset_index(drop=True)
+
+    cond = cond[cond["PLT_CN"].isin(plot["CN"])]
+    forest = cond[cond["COND_STATUS_CD"] == 1]
+    share = forest.groupby("PLT_CN")["CONDPROP_UNADJ"].sum()
+    largest_forest = forest.sort_values("CONDPROP_UNADJ").drop_duplicates("PLT_CN", keep="last").set_index("PLT_CN")
+    largest = cond.sort_values("CONDPROP_UNADJ").drop_duplicates("PLT_CN", keep="last").set_index("PLT_CN")
+    type_name = types.set_index("VALUE")["MEANING"]
+    type_group = types.set_index("VALUE")["TYPGRPCD"]
+    group_name = groups.set_index("VALUE")["MEANING"]
+
+    fortyp = plot["CN"].map(largest_forest["FORTYPCD"])
+    out = pd.DataFrame({
+        "plot": [f"{a}-{b}-{c}-{d}" for a, b, c, d in zip(plot["STATECD"], plot["UNITCD"], plot["COUNTYCD"], plot["PLOT"])],
+        "lat": plot["LAT"].astype(float),
+        "lon": plot["LON"].astype(float),
+        "measured": plot["MEASYEAR"].astype(int),
+        "countycd": plot["COUNTYCD"].astype(int),
+        "status": plot["PLOT_STATUS_CD"].map({1: "forest", 2: "nonforest"}),
+        "forest_share": plot["CN"].map(share).fillna(0.0).astype(float),
+        "forest_type": fortyp.map(type_name),
+        "forest_type_group": fortyp.map(type_group).map(group_name),
+        "owner": plot["CN"].map(largest["OWNGRPCD"]).map(OWNER_GROUPS),
+        "elevation_ft": plot["ELEV"],
+    })
+    out["geometry"] = [{"type": "Point", "coordinates": [lon, lat]} for lon, lat in zip(out["lon"], out["lat"])]
+    out.attrs["note"] = PLOT_LOCATION_NOTE
+    out.attrs["state"] = st
+    out.attrs["evaluation"] = evaluation
+    return out
