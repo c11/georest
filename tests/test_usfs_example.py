@@ -76,7 +76,10 @@ class ExampleNotebookTest(unittest.TestCase):
     def test_it_maps_each_plots_dominant_species_in_its_own_color(self):
         code = "\n".join(_cells("code"))
         self.assertRegex(code, r"plot_values\([^)]*rselected='Species'")
-        self.assertIn("SPECIES_COLORS", code)
+        # one layer of the plots, each in its species' color (classProperty), not a layer per species
+        cell = next(c for c in _cells("code") if "SPECIES_COLORS" in c)
+        self.assertEqual(cell.count("Map.addLayer("), 1)
+        self.assertIn("'classProperty': 'species'", cell)
         self.assertGreaterEqual(code.count("Map.view()"), 7)
 
     def test_an_estimate_is_mapped_with_its_uncertainty(self):

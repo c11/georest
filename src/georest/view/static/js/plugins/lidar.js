@@ -7,6 +7,7 @@
 import { LABELS_STYLE, mapStylesFor, SATELLITE_LABELS_STYLE, TERRAIN_URL, terrariumMeters as terrariumOf } from "../engine/maps.js";
 import { cursorFor } from "../engine/cursor.js";
 import { normVecStyle } from "../engine/viz.js";
+import { classColor as featureClassColor } from "../engine/vectorclasses.js";
 
 //: deck.gl's standalone build, for the 3D view, pinned.
 export const DECK_URL = "https://cdn.jsdelivr.net/npm/deck.gl@9.1.14/dist.min.js";
@@ -931,6 +932,23 @@ function hasHeights(geojson) {
   return HAS_Z.get(geojson);
 }
 
+// A layer colored by a property (viz.classProperty): each feature's line
+// and fill color, else the layer's; the same functions every redraw for a
+// viz, as deck.gl recolors every feature when an accessor changes.
+const CLASS_ACCESSORS = new WeakMap();
+function classAccessors(viz, line, fill) {
+  const key = `${line}|${fill}`;
+  const hit = CLASS_ACCESSORS.get(viz);
+  if (hit && hit.key === key) return hit;
+  const of = (base) => (f) => {
+    const c = featureClassColor(viz, f);
+    return c ? [...c, base[3]] : base;
+  };
+  const made = { key, line: of(line), fill: of(fill) };
+  CLASS_ACCESSORS.set(viz, made);
+  return made;
+}
+
 function vectorLayers3d(deck, vectors, state, ground) {
   if (!deck.GeoJsonLayer) return [];
   return (vectors || []).map((v) => {
@@ -941,14 +959,18 @@ function vectorLayers3d(deck, vectors, state, ground) {
     const data = draped ? v.geojson : lifted(v.geojson, state, ground);
     const feats = data.type === "FeatureCollection" ? data.features : [data];
     const polygons = feats.some((f) => f.geometry && /Polygon/.test(f.geometry.type));
+    const line = colorOf(st.strokeColor, st.strokeOpacity);
+    // polygons in their fill; points (drawn as dots) in their stroke color
+    const fill = polygons ? colorOf(st.fillColor || st.strokeColor, st.fillOpacity) : colorOf(st.strokeColor, 1);
+    const byClass = v.viz && v.viz.classProperty !== undefined && v.viz.classProperty !== null
+      ? classAccessors(v.viz, line, fill) : null;
     return new deck.GeoJsonLayer({
       id: "vector-" + v.id,
       data,
       stroked: true,
       filled: true,
-      getLineColor: colorOf(st.strokeColor, st.strokeOpacity),
-      // polygons in their fill; points (drawn as dots) in their stroke color
-      getFillColor: polygons ? colorOf(st.fillColor || st.strokeColor, st.fillOpacity) : colorOf(st.strokeColor, 1),
+      getLineColor: byClass ? byClass.line : line,
+      getFillColor: byClass ? byClass.fill : fill,
       lineWidthUnits: "pixels",
       getLineWidth: st.strokeWeight,
       lineWidthMinPixels: st.strokeWeight,

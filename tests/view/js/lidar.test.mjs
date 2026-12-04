@@ -774,3 +774,18 @@ test("a view inside the one already read, at the same zoom, is not read again", 
   assert.equal(coveredBy({ ...read, complete: false }, [-105.299, 40.001, -105.291, 40.009], 18), false); // the preview only
   assert.equal(coveredBy(null, [-105.299, 40.001, -105.291, 40.009], 18), false);
 });
+
+test("in 3D a GeoJSON layer colored by a property draws each feature in its class's color", async () => {
+  const { vectorLayers } = await import("../../../src/georest/view/static/js/plugins/lidar.js");
+  const plots = { id: "sp", name: "Plots", kind: "geojson", visible: true, opacity: 1,
+    viz: { strokeColor: "9e9e9e", strokeWeight: 1, classProperty: "species", class_values: ["Douglas-fir"], class_palette: ["1b9e77"] },
+    item: { type: "FeatureCollection", features: [
+      { type: "Feature", properties: { species: "Douglas-fir" }, geometry: { type: "Point", coordinates: [-122, 44, 300] } },
+      { type: "Feature", properties: { species: "grand fir" }, geometry: { type: "Point", coordinates: [-118, 45, 900] } }] } };
+  const [layer] = layers3d(fakeDeck, { exaggeration: 1, relief: true, base: "imagery", vectors: vectorLayers([plots]) }, [], new Map(), 100)
+    .filter((l) => l.kind === "GeoJsonLayer");
+  const [df, gf] = layer.props.data.features;
+  assert.deepEqual(layer.props.getFillColor(df), [27, 158, 119, 255]); // points are filled in their color
+  assert.deepEqual(layer.props.getLineColor(df), [27, 158, 119, 255]);
+  assert.deepEqual(layer.props.getFillColor(gf), [158, 158, 158, 255]); // of no class: the layer's color
+});

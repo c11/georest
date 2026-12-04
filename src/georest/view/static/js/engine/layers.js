@@ -11,6 +11,7 @@
 // per year; its controller (engine/timelapse.js) drives it through the frame
 // hooks below, and sync() stacks the frames in the timelapse's list slot.
 import { prepareViz, createColorCycle, normVecStyle } from "./viz.js";
+import { classStyler } from "./vectorclasses.js";
 import { createTimelapse } from "./timelapse.js";
 import { createTileOverlay, progressOf } from "./tiles.js";
 import { createVectorTileOverlay, tileBounds, flatten } from "./vectortiles.js";
@@ -174,7 +175,9 @@ export function createLayerEngine(gmap, store, deps = {}) {
   function addGeoJson(r, v) {
     setGeoms(r, geomKinds(flatten(v).map((p) => p.kind)));
     r.style = normVecStyle(r.viz);
-    r.overlay = createVectorTileOverlay({ google: g, geojson: v, style: r.style, opacity: r.opacity, opacityRatio: r.viz.opacityRatio, name: r.id, onProgress: () => reportProgress(r) });
+    // a layer colored by a property (viz.classProperty): each feature in its class's color
+    const styleFor = classStyler(r.viz) || undefined;
+    r.overlay = createVectorTileOverlay({ google: g, geojson: v, style: r.style, styleFor, opacity: r.opacity, opacityRatio: r.viz.opacityRatio, name: r.id, onProgress: () => reportProgress(r) });
     if (r.opacity !== 1) r.overlay.setOpacity(r.opacity);
     r.tileType = true;
     r.dataType = false;

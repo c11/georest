@@ -189,6 +189,36 @@ def esri_layer(url: str, kind: str, viz_params=None, time=None, opts=None, secur
     return layer_type, {"url": url, "options": options}, viz
 
 
+def _class_legend(viz, gj, name):
+    """A GeoJSON layer colored by a property (``classProperty``, with
+    ``class_values`` and ``class_palette``, and ``class_names`` to label
+    them): checked, and given its legend, with "Other" when some features
+    are none of the classes. Those are drawn in ``strokeColor`` (gray unless
+    given)."""
+    prop = viz["classProperty"]
+    values = list(viz.get("class_values") or [])
+    palette = [str(c).lstrip("#") for c in (viz.get("class_palette") or [])]
+    names = [str(n) for n in viz.get("class_names") or values]
+    if not values:
+        raise ValueError(f"classProperty {prop!r} needs class_values: the values to color")
+    if len(palette) != len(values):
+        raise ValueError(f"class_palette has {len(palette)} colors for {len(values)} class_values")
+    if len(names) != len(values):
+        raise ValueError(f"class_names has {len(names)} names for {len(values)} class_values")
+    feats = gj.get("features") or [gj] if isinstance(gj, dict) else []
+    present = [(f.get("properties") or {}).get(prop) for f in feats]
+    if feats and all(prop not in (f.get("properties") or {}) for f in feats):
+        have = sorted({k for f in feats for k in (f.get("properties") or {})})
+        raise ValueError(f"classProperty {prop!r} is not a property of these features; they have {', '.join(have)}")
+    viz["class_palette"] = palette
+    viz.setdefault("strokeColor", "9e9e9e")
+    items = [{"label": n, "color": "#" + c} for n, c in zip(names, palette)]
+    listed = {str(v) for v in values}
+    if any(v is None or str(v) not in listed for v in present):
+        items.append({"label": "Other", "color": "#" + str(viz["strokeColor"]).lstrip("#")})
+    viz.setdefault("legend", {"type": "classes", "title": name, "items": items})
+
+
 def _missing(v) -> bool:
     """A table's missing value: None, NaN, or pandas' NA and NaT."""
     if v is None:
@@ -604,6 +634,8 @@ class mapper:
         gj = _features(obj)
         if gj is None:
             raise TypeError("addLayer takes " + ACCEPTED)
+        if viz.get("classProperty") is not None:
+            _class_legend(viz, gj, name)
         add_layer(self._doc, "geojson", {"geojson": gj}, viz=viz, name=name, visible=visible, opacity=opacity)
 
     def addTileLayer(self, url_template, name="Tile Layer", visible=True, opacity=1.0, max_zoom=20, legend=None,
