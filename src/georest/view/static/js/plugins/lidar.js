@@ -34,7 +34,8 @@ const OTHER_CLASS = { label: "Other", color: "#808080" };
 // the classes most collections use, for a legend before any points are read
 const COMMON_CLASSES = [1, 2, 3, 4, 5, 6, 9];
 const HEIGHT_PALETTE = ["440154", "3B528B", "21918C", "5EC962", "FDE725"];
-const INTENSITY_PALETTE = ["000000", "FFFFFF"];
+// inferno: dark to bright, perceptually even, so bright paint and dark asphalt read apart
+const INTENSITY_PALETTE = ["000004", "420A68", "932667", "DD513A", "FCA50A", "FCFFA4"];
 const HAG_PALETTE = ["F7F4E9", "C7E9A0", "6BBF59", "238B45", "00441B"];
 // a point attribute's values, the header's range for it, its palette, and
 // the lowest its color range starts at by default
@@ -310,10 +311,42 @@ export async function drawColors(p, viz, layers, pixels) {
   if (!src || typeof src.item !== "function") return { colors: byHeight(), note: "Its color layer is not a tile layer on this map; colored by elevation" };
   if (!p.n) return { colors: new Uint8Array(0), note: null };
   try {
-    return { colors: await colorsFromLayer(p, src.item, colorZoom(p), pixels || tilePixels, viz.colorSampling || "smooth"), note: null };
+    return { colors: await colorsFromLayer(p, src.item, colorZoom(p), pixels || KEPT_PIXELS, viz.colorSampling || "smooth"), note: null };
   } catch (e) {
     return { colors: byHeight(), note: "Its color layer could not be read; colored by elevation" };
   }
+}
+
+// getPixels, keeping the last ``max`` tiles' pixels: the next view mostly
+// overlaps this one, and decoding a tile again costs more than reading it.
+// A tile that failed is asked for again next time.
+export function keptPixels(getPixels, max) {
+  const kept = new Map();
+  return async (url) => {
+    if (kept.has(url)) {
+      const hit = kept.get(url);
+      kept.delete(url); // most recently used: to the end
+      kept.set(url, hit);
+      return hit;
+    }
+    const img = await getPixels(url);
+    if (img) {
+      kept.set(url, img);
+      if (kept.size > max) kept.delete(kept.keys().next().value);
+    }
+    return img;
+  };
+}
+
+// the color layers' decoded tiles, kept across views (about 25 MB at most)
+const KEPT_PIXELS = keptPixels((url) => tilePixels(url), 96);
+
+// Whether a view lies inside the one last read in full (``read``: {view,
+// zoom, complete}) at the same zoom: its points are all there already.
+export function coveredBy(read, view, zoom) {
+  if (!read || !read.complete || read.zoom !== zoom) return false;
+  const [w, s, e, n] = read.view;
+  return view[0] >= w && view[1] >= s && view[2] <= e && view[3] <= n;
 }
 
 // A tile's RGBA pixels, in the browser.
@@ -614,6 +647,13 @@ function markLayers(deck, state) {
 
 // Where a click in 3D queries (the ground, surface or point deck.gl picked
 // under it), when the Query tool is on; null otherwise.
+// Where the 3D cursor is, on what is drawn under it (terrain, surface, a
+// point): for the bottom bar's coordinates and elevation. null on the sky.
+export function hoverAt(info) {
+  if (!info || !Array.isArray(info.coordinate)) return null;
+  return { lat: info.coordinate[1], lng: info.coordinate[0] };
+}
+
 export function queryAt(info, tool) {
   if (tool !== "query" || !info || !Array.isArray(info.coordinate)) return null;
   return { lat: info.coordinate[1], lng: info.coordinate[0] };
@@ -665,6 +705,10 @@ export const terrariumMeters = terrariumOf;
 
 const GOOGLE_TILES = "https://tile.googleapis.com/v1/2dtiles/{z}/{x}/{y}";
 const GOOGLE_MAX_ZOOM = 20;
+// the finest tiles read for rasters painted onto the terrain: they are
+// painted per terrain tile, far ones too, so each zoom deeper is four times
+// the tiles (612 at 18 for one tilted view, 175 at 17)
+const PAINTED_MAX_ZOOM = 17;
 const NO_LABELS = [{ elementType: "labels", stylers: [{ visibility: "off" }] }];
 
 // The Map Tiles API session for the 2D map's basemap (engine/maps.js BASEMAPS
@@ -781,6 +825,18 @@ export function basemap3dFor(key) {
 // above sea level, as the terrain is), exaggerated about base (the ground
 // in view) as the terrain is; flat, the height above the view's lowest point
 // times exaggeration, so the relief stands on the flat basemap.
+// positions3d, kept per point set while its exaggeration, relief and ground
+// stay the same: a redraw for anything else (an opacity, a query) reuses them
+const POSITIONS = new WeakMap();
+function positionsOf(p, exaggeration, absolute, base) {
+  const key = `${exaggeration}|${absolute}|${base}`;
+  const hit = POSITIONS.get(p);
+  if (hit && hit.key === key) return hit.value;
+  const value = positions3d(p, exaggeration, absolute, base);
+  POSITIONS.set(p, { key, value });
+  return value;
+}
+
 export function positions3d(p, exaggeration = 1, absolute = false, base = 0) {
   let lo = base;
   if (!absolute) {
@@ -846,20 +902,45 @@ function lifted(geojson, state, ground) {
   return data;
 }
 
+// A color as deck.gl takes it, the same array each time for the same color:
+// deck.gl compares props by identity, and a new array for an unchanged color
+// makes it recompute the color of every vertex (a thousand crowns, each redraw)
+const COLORS = new Map();
 const colorOf = (c, alpha) => {
-  const hex = String(c || "").replace(/^#/, "");
-  return /^[0-9a-f]{3}([0-9a-f]{3})?$/i.test(hex) ? [...rgb(hex), Math.round(alpha * 255)] : [0, 0, 0, Math.round(alpha * 255)];
+  const key = `${c}|${alpha}`;
+  if (!COLORS.has(key)) {
+    const hex = String(c || "").replace(/^#/, "");
+    COLORS.set(key, /^[0-9a-f]{3}([0-9a-f]{3})?$/i.test(hex) ? [...rgb(hex), Math.round(alpha * 255)] : [0, 0, 0, Math.round(alpha * 255)]);
+  }
+  return COLORS.get(key);
 };
+const OVER_ALL = { depthCompare: "always", depthWriteEnabled: false };
 
 // The GeoJSON layers in 3D, styled as on the 2D map (engine/viz.js
 // normVecStyle) and drawn over the terrain and points, as the 2D map draws
 // vectors over its tiles.
+// Whether any of a GeoJSON's coordinates has a height (a third value).
+const HAS_Z = new WeakMap();
+function hasHeights(geojson) {
+  if (!HAS_Z.has(geojson)) {
+    const any = (c) => (typeof c[0] === "number" ? c.length > 2 && Number.isFinite(c[2]) : c.some(any));
+    const geomZ = (g) => !!g && (g.type === "GeometryCollection" ? g.geometries.some(geomZ) : Array.isArray(g.coordinates) && g.coordinates.length > 0 && any(g.coordinates));
+    const feats = geojson.type === "FeatureCollection" ? geojson.features : geojson.type === "Feature" ? [geojson] : [{ geometry: geojson }];
+    HAS_Z.set(geojson, feats.some((f) => geomZ(f.geometry)));
+  }
+  return HAS_Z.get(geojson);
+}
+
 function vectorLayers3d(deck, vectors, state, ground) {
   if (!deck.GeoJsonLayer) return [];
   return (vectors || []).map((v) => {
     const st = normVecStyle(v.viz);
-    const data = lifted(v.geojson, state, ground);
-    const polygons = data.features.some((f) => f.geometry && /Polygon/.test(f.geometry.type));
+    // with heights: where they are, seen through what is in front; without,
+    // on relief: painted onto the terrain, following it
+    const draped = state.relief && !hasHeights(v.geojson) && onTerrain(deck);
+    const data = draped ? v.geojson : lifted(v.geojson, state, ground);
+    const feats = data.type === "FeatureCollection" ? data.features : [data];
+    const polygons = feats.some((f) => f.geometry && /Polygon/.test(f.geometry.type));
     return new deck.GeoJsonLayer({
       id: "vector-" + v.id,
       data,
@@ -875,13 +956,16 @@ function vectorLayers3d(deck, vectors, state, ground) {
       pointRadiusUnits: "pixels",
       getPointRadius: 4 + st.strokeWeight / 2, // as engine/vectortiles.js draws a point
       opacity: v.opacity,
-      parameters: { depthCompare: "always", depthWriteEnabled: false },
+      ...(draped ? { extensions: terrainExtensions(deck) } : { parameters: OVER_ALL }),
     });
   });
 }
 
 // lidar layers drawn now: rec id -> {name, viz, last()}
 const ACTIVE = new Map();
+// while the 3D view is open: its redraw for new points, and the 2D layers
+// whose tiles wait to be painted (hidden under it, painting them is wasted)
+const THREE_D = { open: null, stale: new Set() };
 
 async function tileImage(url, signal) {
   const res = await fetch(url, { signal });
@@ -922,11 +1006,14 @@ function drapeOnTerrain(deck, d, state, ground, parameters) {
 
 // The labels, above every layer, the points included (drawn without the depth
 // test), on the relief or flat; none when labels are off or not Google's.
+// The map's labels in 3D: their own terrain drawn over everything, as the 2D
+// map's labels cover its layers. (Painted onto the terrain they were sharper,
+// but repainting the terrain for each label tile as it loads stalled every
+// drag: 2.3 s of a 5 s pan.)
 function labelsLayer(deck, state, ground) {
   const url = state.labelsUrl;
   if (!url) return null;
-  const top = { depthCompare: "always", depthWriteEnabled: false };
-  if (!state.relief) return tileLayer(deck, "labels-" + url, fill(url), 1, GOOGLE_MAX_ZOOM, top);
+  if (!state.relief) return tileLayer(deck, "labels-" + url, fill(url), 1, GOOGLE_MAX_ZOOM, OVER_ALL);
   const dec = terrainDecoder(state.exaggeration, ground);
   const Terrain = seededTerrain(deck);
   return new Terrain({
@@ -938,12 +1025,22 @@ function labelsLayer(deck, state, ground) {
     texture: url,
     elevationDecoder: { ...dec, offset: dec.offset + 2 },
     strategy: "no-overlap",
-    parameters: top,
+    parameters: OVER_ALL,
   });
 }
 
-// Tiles drawn as flat images.
-function tileLayer(deck, id, urlFor, opacity, maxZoom, parameters, pickable) {
+// deck.gl's terrain extension, one per deck.gl: a layer with it is painted
+// onto the terrain mesh (a new instance each redraw would rebuild shaders)
+const TERRAIN_EXT = new WeakMap();
+function onTerrain(deck) {
+  if (!deck._TerrainExtension) return null;
+  if (!TERRAIN_EXT.has(deck)) TERRAIN_EXT.set(deck, [new deck._TerrainExtension()]);
+  return TERRAIN_EXT.get(deck)[0];
+}
+// the extensions prop for a painted layer: the same array every redraw
+const terrainExtensions = (deck) => (onTerrain(deck) ? TERRAIN_EXT.get(deck) : undefined);
+
+function tileLayer(deck, id, urlFor, opacity, maxZoom, parameters, pickable, extensions, zRange) {
   return new deck.TileLayer({
     id,
     pickable: !!pickable,
@@ -952,6 +1049,8 @@ function tileLayer(deck, id, urlFor, opacity, maxZoom, parameters, pickable) {
     maxZoom,
     opacity,
     ...(parameters ? { parameters } : {}),
+    ...(extensions ? { extensions } : {}),
+    ...(zRange ? { zRange } : {}), // painted on relief: choose tiles at the ground's height, not sea level
     getTileData: ({ index, signal }) => tileImage(urlFor({ x: index.x, y: index.y }, index.z), signal),
     renderSubLayers: (props) => {
       const b = props.tile.boundingBox;
@@ -979,6 +1078,8 @@ export function layers3d(deck, state, drapes, active, ground) {
         meshMaxError: TERRAIN_MESH_ERROR_M, // deck.gl's default, 4 m, shows through draped lidar
         strategy: "no-overlap",
         pickable: true, // a click with the Query tool queries the ground
+        // the one terrain mesh: rasters, labels and flat vectors are painted onto it
+        operation: "terrain+draw",
       })
     : tileLayer(deck, "basemap-" + baseUrl, fill(baseUrl), 1, baseMax, undefined, true);
   // rasters and point layers stacked as the layer list has them (state.order,
@@ -995,15 +1096,20 @@ export function layers3d(deck, state, drapes, active, ground) {
   const drawn = stack.map((it) => {
     if (it.drape) {
       const prm = abovePoints ? over : undefined;
-      return state.relief
-        ? drapeOnTerrain(deck, it.drape, state, ground, prm)
-        : tileLayer(deck, "drape-" + it.id + (prm ? "-over" : ""), it.drape.urlFor, it.drape.opacity, 22, prm);
+      // on relief, painted onto the terrain at the raster's own detail; one
+      // above the points (prm) is its own terrain drawn over them
+      if (state.relief && prm) return drapeOnTerrain(deck, it.drape, state, ground, prm);
+      const ext = state.relief ? terrainExtensions(deck) : undefined;
+      // (no zRange: a painted layer picks its tiles for each terrain tile,
+      // seen from straight above, and a height range culls them all)
+      return tileLayer(deck, "drape-" + it.id + (prm ? "-over" : ""), it.drape.urlFor, it.drape.opacity, ext ? PAINTED_MAX_ZOOM : 22, prm, false,
+        ext);
     }
     abovePoints = true;
     if (it.a.viz && (it.a.viz.show === "surface" || it.a.viz.show === "ground")) return surfaceLayer(deck, it, state, ground, baseUrl);
     return new deck.PointCloudLayer({
       id: "points-" + it.id,
-      data: { length: it.p.n, attributes: { getPosition: { value: positions3d(it.p, state.exaggeration, state.relief, ground), size: 3 }, getColor: { value: it.p.colors, size: 4, normalized: true } } },
+      data: { length: it.p.n, attributes: { getPosition: { value: positionsOf(it.p, state.exaggeration, state.relief, ground), size: 3 }, getColor: { value: it.p.colors, size: 4, normalized: true } } },
       pointSize: (it.a.viz && it.a.viz.pointSize) || 2,
       sizeUnits: "pixels",
       opacity: it.a.opacity ? it.a.opacity() : 1,
@@ -1175,11 +1281,39 @@ async function open3d(ctx, opts) {
     layers: layers(),
   });
   let closed = false;
+  // the layers again, once a frame however many changes ask (an opacity
+  // slider sends dozens); the camera is left where it is
+  let queued = false;
   const redraw = () => {
-    if (closed) return;
-    current = { ...current, position: [0, 0, groundZ()] };
-    view.setProps({ layers: layers(), initialViewState: current });
+    if (closed || queued) return;
+    queued = true;
+    requestAnimationFrame(() => {
+      queued = false;
+      if (!closed) view.setProps({ layers: layers() });
+    });
   };
+  THREE_D.open = { pointsChanged: redraw };
+  // the cursor's place on what is drawn, for the bottom bar's coordinates
+  // and elevation (the 2D map's mousemove, which the 3D view covers). Read
+  // from the pane's own pointer moves, not deck.gl's onHover (which picks on
+  // every move), a few times a second, and never while dragging: picking
+  // redraws everything to find what is under the cursor
+  let hoverTimer = null;
+  let hoverAtXY = null;
+  const onMove = (ev) => {
+    if (ev.buttons) return; // dragging the view
+    const r = pane.getBoundingClientRect();
+    hoverAtXY = { x: ev.clientX - r.left, y: ev.clientY - r.top };
+    if (hoverTimer) return;
+    hoverTimer = setTimeout(() => {
+      hoverTimer = null;
+      if (closed || !hoverAtXY) return;
+      const at = hoverAt(view.pickObject({ ...hoverAtXY, radius: 1, unproject3D: true }));
+      const g = globalThis.google && globalThis.google.maps;
+      if (at && g) g.event.trigger(gmap, "mousemove", { latLng: new g.LatLng(at.lat, at.lng) });
+    }, 150);
+  };
+  pane.addEventListener("pointermove", onMove);
   // Google's attribution for the area in view, as its terms require
   let creditTimer = null;
   const updateCredit = () => {
@@ -1204,7 +1338,7 @@ async function open3d(ctx, opts) {
       const v = mapViewOf(current);
       gmap.setCenter(v.center);
       gmap.setZoom(v.zoom);
-    }, 300);
+    }, 700); // a real pause, not a breath mid-drag: each one reads the view's points again
   };
   view.setProps({ onViewStateChange: ({ viewState }) => {
     current = viewState;
@@ -1227,12 +1361,18 @@ async function open3d(ctx, opts) {
   return {
     setRelief(on) {
       state.relief = on;
-      redraw();
+      // the camera looks at the ground's height on relief, sea level off it
+      current = { ...current, position: [0, 0, groundZ()] };
+      view.setProps({ layers: layers(), initialViewState: current });
     },
     close() {
       closed = true;
       clearTimeout(creditTimer);
       clearTimeout(syncTimer);
+      clearTimeout(hoverTimer);
+      THREE_D.open = null;
+      THREE_D.stale.forEach((paint) => paint());
+      THREE_D.stale.clear();
       unsubscribe.forEach((off) => off());
       view.finalize();
       pane.remove();
@@ -1413,7 +1553,7 @@ async function answerColors(layer, q, ctx = {}) {
   }
   const p = { n, positions };
   try {
-    return await colorsFromLayer(p, src.item, colorZoom(p), ctx.pixels || tilePixels, layer.viz.colorSampling || "smooth");
+    return await colorsFromLayer(p, src.item, colorZoom(p), ctx.pixels || KEPT_PIXELS, layer.viz.colorSampling || "smooth");
   } catch (e) {
     return null; // colored by elevation instead
   }
@@ -1455,7 +1595,15 @@ export const lidarPlugin = {
     let opacity = r.opacity === undefined || r.opacity === null ? 1 : r.opacity;
     let last = null;
     let ctl = null;
-    const render = () => tiles.setPoints(last);
+    let read = null; // the view last read in full, and its zoom
+    const paint2d = () => tiles.setPoints(last);
+    // in 3D the new points go to the 3D view; the hidden 2D tiles wait
+    const render = () => {
+      if (THREE_D.open) {
+        THREE_D.stale.add(paint2d);
+        THREE_D.open.pointsChanged();
+      } else paint2d();
+    };
     let colorNote = null;
     const refresh = async () => {
       if (!on || !r.listener) return;
@@ -1464,8 +1612,13 @@ export const lidarPlugin = {
       const ne = b.getNorthEast();
       const sw = b.getSouthWest();
       const view = [sw.lng(), sw.lat(), ne.lng(), ne.lat()];
+      const zoom = gmap.getZoom();
+      // the map rested where its points are all read already (a panel
+      // opened, a query, a nudge): nothing to read again
+      if (last && coveredBy(read, view, zoom)) return;
       if (ctl) ctl.abort();
       const mine = (ctl = new AbortController());
+      read = null;
       ctx.setLoading(r, true);
       try {
         const budgets = passes(viz.maxPoints || 300000);
@@ -1489,6 +1642,7 @@ export const lidarPlugin = {
           if (ctx.setNote) ctx.setNote(r, colorNote ? `${count}. ${colorNote}` : count);
           if (!p.n || !p.head.thinned) break; // the preview already has every point
         }
+        read = { view, zoom, complete: true };
         ctx.setLoading(r, false);
       } catch (e) {
         if (e && e.name === "AbortError") return;

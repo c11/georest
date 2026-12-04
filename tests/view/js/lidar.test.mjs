@@ -204,7 +204,7 @@ test("on relief the camera looks at the ground's height, or it would sit under t
 
 // deck.gl stand-ins that keep what they were made with
 const fakeDeck = Object.fromEntries(["TerrainLayer", "TileLayer", "BitmapLayer", "PointCloudLayer", "_TerrainExtension", "ScatterplotLayer", "PathLayer", "GeoJsonLayer"].map((name) => [
-  name, class { constructor(props) { this.kind = name; this.props = props; } },
+  name, class { constructor(props) { this.kind = name; this.props = props || {}; } },
 ]));
 
 test("the 3D layers: terrain textured with the basemap, drapes on it, then the points at their heights", () => {
@@ -213,12 +213,15 @@ test("the 3D layers: terrain textured with the basemap, drapes on it, then the p
   const active = new Map([["l1", { viz: { pointSize: 3 }, last: () => p }]]);
   const drapes = [{ id: "a", urlFor: (c, z) => `t/${z}/${c.x}/${c.y}`, opacity: 0.5 }];
   const relief = layers3d(fakeDeck, { exaggeration: 2, relief: true, base: "topo" }, drapes, active, 1650);
-  assert.deepEqual(relief.map((l) => l.kind), ["TerrainLayer", "TerrainLayer", "PointCloudLayer"]);
+  assert.deepEqual(relief.map((l) => l.kind), ["TerrainLayer", "TileLayer", "PointCloudLayer"]);
   assert.equal(relief[0].props.texture, BASEMAPS_3D.topo.url);
   assert.equal(relief[0].props.elevationDecoder.offset, terrainDecoder(2, 1650).offset);
-  // a raster on relief: the same terrain, textured with the raster's tiles, a meter up
-  assert.equal(relief[1].props.texture, "t/{z}/{x}/{y}");
-  assert.equal(relief[1].props.elevationDecoder.offset, terrainDecoder(2, 1650).offset + 1);
+  // one terrain mesh, with the rasters painted on it (deck.gl's terrain extension): each raster
+  // at its own tiles' detail (not the terrain's zoom 15), and its opacity its own
+  assert.equal(relief[0].props.operation, "terrain+draw");
+  assert.ok(relief[1].props.extensions.some((e) => e.kind === "_TerrainExtension"));
+  // painted per terrain tile, so each zoom deeper is four times the tiles in a tilted view: 17 (a meter or so)
+  assert.equal(relief[1].props.maxZoom, 17);
   assert.equal(relief[1].props.opacity, 0.5);
   const z = relief[2].props.data.attributes.getPosition.value;
   assert.deepEqual([z[2], z[5]], [1750, 1790]);
@@ -275,13 +278,13 @@ test("Google's tiles in 3D: the 2D map's basemap, its labels drawn apart, above 
   assert.equal(googleTileUrl("SESSION", "KEY"), "https://tile.googleapis.com/v1/2dtiles/{z}/{x}/{y}?session=SESSION&key=KEY");
 });
 
-test("in 3D the labels are the top layer, over the drapes, and absent when labels are off", () => {
+test("in 3D the labels are the top layer, over the drapes and points, and absent when labels are off", () => {
   const drapes = [{ id: "h", urlFor: (c, z) => `t/${z}/${c.x}/${c.y}`, opacity: 1 }];
   const base = { exaggeration: 1, relief: true, base: "imagery", baseUrl: "B/{z}/{x}/{y}", baseMaxZoom: 20 };
   const on = layers3d(fakeDeck, { ...base, labelsUrl: "L/{z}/{x}/{y}" }, drapes, new Map(), 0).filter(Boolean);
   const top = on[on.length - 1];
   assert.equal(top.props.texture, "L/{z}/{x}/{y}");
-  assert.ok(top.props.elevationDecoder.offset > on[1].props.elevationDecoder.offset); // above the drape
+  assert.equal(top.props.parameters.depthCompare, "always"); // over everything, as on the 2D map
   const flat = layers3d(fakeDeck, { ...base, relief: false, labelsUrl: "L/{z}/{x}/{y}" }, drapes, new Map(), 0).filter(Boolean);
   assert.equal(flat[flat.length - 1].props.id.startsWith("labels"), true);
   const off = layers3d(fakeDeck, base, drapes, new Map(), 0).filter(Boolean);
@@ -390,8 +393,12 @@ test("every terrain layer starts knowing the ground's height, so the tiles under
   const drapes = [{ id: "a", urlFor: (c, z) => `t/${z}/${c.x}/${c.y}`, opacity: 1 }];
   const st = { exaggeration: 2, relief: true, base: "imagery", labelsUrl: "L/{z}/{x}/{y}" };
   const out = layers3d(fakeDeck, st, drapes, new Map(), 1650);
+  // the terrain and the labels over it; the drape is painted on, picking its tiles
+  // for each terrain tile from straight above (a height range would cull them all)
   const terrains = out.filter((l) => l.props.elevationData);
-  assert.equal(terrains.length, 3); // the basemap, the drape, the labels
+  assert.equal(terrains.length, 2);
+  const painted = out.find((l) => l.props.extensions && l.props.extensions.length);
+  assert.equal(painted.props.zRange, undefined);
   for (const l of terrains) {
     const [lo, hi] = l.props.zRange;
     // the ground, as drawn: exaggerated about itself, so still at 1650
@@ -682,10 +689,13 @@ test("in 3D the map's GeoJSON layers are drawn over everything, at their own hei
   const geo = out.filter((l) => l.kind === "GeoJsonLayer");
   assert.equal(geo.length, 2);
   const [c, t] = geo;
-  // a tree top at its top, exaggerated about the ground as the points are; an outline with no height on the ground
+  // a tree top at its top, exaggerated about the ground as the points are, seen through the trees
   assert.deepEqual(t.props.data.features[0].geometry.coordinates, [-105.29, 40.0, 1650 + 20 * 2]);
-  assert.ok(c.props.data.features[0].geometry.coordinates[0].every((q) => q[2] === 1650));
-  assert.equal(t.props.parameters.depthCompare, "always"); // seen through the trees and terrain, as on the 2D map
+  assert.equal(t.props.parameters.depthCompare, "always");
+  assert.ok(!t.props.extensions || !t.props.extensions.length);
+  // an outline with no height is painted on the terrain, following it
+  assert.ok(c.props.extensions.some((e) => e.kind === "_TerrainExtension"));
+  assert.deepEqual(c.props.data, crowns.item);
   assert.deepEqual(t.props.getLineColor, [255, 59, 48, 255]);
   assert.deepEqual(c.props.getFillColor, [255, 212, 0, 51]);
   assert.equal(c.props.opacity, 0.5);
@@ -708,4 +718,59 @@ test("a lidar layer shown as its bare-earth model in 3D reads the ground tiles",
   const out = layers3d(fakeDeck, { exaggeration: 1, relief: true, base: "imagery" }, [], active, 1650);
   const ground = out.find((l) => String(l.props.elevationData || "").includes("/cog/lidar/"));
   assert.ok(ground && ground.props.elevationData.includes("/ground/{z}/{x}/{y}.png"));
+});
+
+test("in 3D the points' positions are kept between redraws while nothing they depend on changes", () => {
+  const p = parsePoints(encode(HEAD, PTS));
+  p.colors = pointColors(p, {});
+  const active = new Map([["l1", { viz: {}, last: () => p, opacity: () => 1 }]]);
+  const st = { exaggeration: 1, relief: true, base: "imagery" };
+  const pos = (o) => o.find((l) => l.kind === "PointCloudLayer").props.data.attributes.getPosition.value;
+  const a = pos(layers3d(fakeDeck, st, [], active, 1650));
+  assert.equal(pos(layers3d(fakeDeck, st, [], new Map([["l1", { viz: {}, last: () => p, opacity: () => 0.5 }]]), 1650)), a);
+  assert.notEqual(pos(layers3d(fakeDeck, { ...st, exaggeration: 2 }, [], active, 1650)), a);
+});
+
+test("the 3D view's cursor reports where it is on what is drawn, as the 2D map's does", async () => {
+  const { hoverAt } = await import("../../../src/georest/view/static/js/plugins/lidar.js");
+  assert.deepEqual(hoverAt({ coordinate: [-105.29, 40.0, 1903.5] }), { lat: 40.0, lng: -105.29 });
+  assert.equal(hoverAt(null), null); // the sky
+  assert.equal(hoverAt({ coordinate: null }), null);
+});
+
+test("intensity is colored along a perceptual ramp, dark to bright", () => {
+  const leg = lidarLegend({ color: "intensity" }, "I", HEAD);
+  assert.ok(leg.palette.length >= 5);
+  assert.notDeepEqual(leg.palette, ["#000000", "#FFFFFF"]);
+  const lum = (h) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  for (let i = 1; i < leg.palette.length; i++) assert.ok(lum(leg.palette[i]) > lum(leg.palette[i - 1]), leg.palette[i]);
+});
+
+test("a color layer's tiles are decoded once and kept for the next views", async () => {
+  const { keptPixels } = await import("../../../src/georest/view/static/js/plugins/lidar.js");
+  let reads = 0;
+  const get = keptPixels(async (url) => (reads++, { width: 1, height: 1, data: new Uint8Array([1, 2, 3, 255]), url }), 2);
+  await get("a");
+  await get("a");
+  assert.equal(reads, 1);
+  await get("b");
+  await get("c"); // over the limit: the least recently used ("a") goes
+  await get("a");
+  assert.equal(reads, 4);
+  // a tile that failed is not kept: it is asked for again
+  let fails = 0;
+  const flaky = keptPixels(async () => (fails++, null), 4);
+  await flaky("x");
+  await flaky("x");
+  assert.equal(fails, 2);
+});
+
+test("a view inside the one already read, at the same zoom, is not read again", async () => {
+  const { coveredBy } = await import("../../../src/georest/view/static/js/plugins/lidar.js");
+  const read = { view: [-105.30, 40.00, -105.29, 40.01], zoom: 18, complete: true };
+  assert.equal(coveredBy(read, [-105.299, 40.001, -105.291, 40.009], 18), true);
+  assert.equal(coveredBy(read, [-105.299, 40.001, -105.285, 40.009], 18), false); // past its east edge
+  assert.equal(coveredBy(read, [-105.299, 40.001, -105.291, 40.009], 19), false); // zoomed in: denser points to read
+  assert.equal(coveredBy({ ...read, complete: false }, [-105.299, 40.001, -105.291, 40.009], 18), false); // the preview only
+  assert.equal(coveredBy(null, [-105.299, 40.001, -105.291, 40.009], 18), false);
 });
