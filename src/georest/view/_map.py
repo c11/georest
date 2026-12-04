@@ -189,6 +189,16 @@ def esri_layer(url: str, kind: str, viz_params=None, time=None, opts=None, secur
     return layer_type, {"url": url, "options": options}, viz
 
 
+def _missing(v) -> bool:
+    """A table's missing value: None, NaN, or pandas' NA and NaT."""
+    if v is None:
+        return True
+    try:
+        return bool(v != v)  # NaN and NaT are not equal to themselves; pandas.NA refuses
+    except TypeError:
+        return True
+
+
 def _features(obj):
     """GeoJSON for what addLayer takes, or None."""
     if hasattr(obj, "__geo_interface__"):
@@ -202,7 +212,8 @@ def _features(obj):
         feats = []
         for rec in obj.to_dict(orient="records"):
             geom = rec.pop("geometry")
-            props = {k: (v if isinstance(v, (str, int, float, bool)) or v is None else str(v)) for k, v in rec.items()}
+            props = {k: (None if _missing(v) else v if isinstance(v, (str, int, float, bool)) else str(v))
+                     for k, v in rec.items()}
             feats.append({"type": "Feature", "properties": props, "geometry": geom})
         return {"type": "FeatureCollection", "features": feats}
     return None

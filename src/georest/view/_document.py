@@ -141,5 +141,21 @@ def validate(doc: dict) -> dict:
 def to_json(doc: dict) -> str:
     """The document as compact JSON that can be inlined in a page's script
     element: ``</`` and ``<!--`` cannot end or confuse the element."""
-    text = json.dumps(doc, separators=(",", ":"), ensure_ascii=False)
+    try:
+        text = json.dumps(doc, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    except ValueError:  # NaN or infinity somewhere (a table's missing values): null, which JSON has
+        text = json.dumps(_finite(doc), separators=(",", ":"), ensure_ascii=False, allow_nan=False)
     return text.replace("</", "<\\/").replace("<!--", "<\\u0021--")
+
+
+def _finite(obj):
+    """``obj`` with every NaN and infinity made None: NaN is not JSON, and a
+    browser refuses a whole document for one."""
+    import math
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else None
+    if isinstance(obj, dict):
+        return {k: _finite(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_finite(v) for v in obj]
+    return obj
