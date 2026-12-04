@@ -34,8 +34,10 @@ const outOfScale = (info, zoom) => {
   const s = scaleAt(zoom);
   const min = Number(info && info.minScale) || 0;
   const max = Number(info && info.maxScale) || 0;
-  if (min > 0 && s > min) return "in";
-  if (max > 0 && s < max) return "out";
+  // ends included, within a part in a million: services set them at a zoom's
+  // scale, which computed here can come out a hair past it
+  if (min > 0 && s > min * (1 + 1e-6)) return "in";
+  if (max > 0 && s < max * (1 - 1e-6)) return "out";
   return false;
 };
 

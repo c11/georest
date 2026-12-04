@@ -232,3 +232,15 @@ test("the world shown twice (low zoom): releasing one copy does not fail the oth
   ov.releaseTile(left);
   assert.equal(aborted, 0, "the copy still shown keeps its request");
 });
+
+test("a scale range's ends are in it, as ArcGIS has them: a layer handing off at a zoom's scale draws at that zoom", async () => {
+  // EDW's forest boundaries: the national layer to 4,622,325, the regional one from 4,622,324.434309, zoom 7's
+  // scale; computed, zoom 7 comes out a hair past that, and neither layer drew there
+  const fetch = fakeFetch([[STATES + "/query", pageRoute]]);
+  const status = [];
+  const info = { ...response("states_info"), minScale: 4622324.434309, maxScale: 0 };
+  const src = createFeatureSource(STATES, info, {}, { fetch, onStatus: (s) => status.push(s) });
+  await src.partsFor({ x: 20, y: 46 }, 7);
+  assert.equal(status[0].outOfScale, false);
+  assert.ok(fetch.calls.length > 0);
+});
