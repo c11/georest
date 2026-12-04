@@ -437,6 +437,182 @@ _POINT_CACHE: dict = {}
 _POINT_CACHE_SIZE = 32
 
 
+def tree_window(height):
+    """The default search radius for a tree top, in meters: a crown's
+    radius grows with the tree's height, about a tenth of it plus half a
+    meter, kept to 1 to 6 m (so a 25 m pine looks 3 m around, a 60 m Sitka
+    spruce 6 m)."""
+    import numpy as np
+    return np.clip(0.5 + 0.1 * np.asarray(height, "float64"), 1.0, 6.0)
+
+
+class Trees:
+    """Tree tops and crowns found by :func:`trees`.
+
+    Attributes:
+        tops: A ``pandas.DataFrame``, one row per tree: ``lon``, ``lat``,
+            ``height_m`` (the tallest return at its top), ``crown_area_m2``
+            and ``crown_diameter_m`` (the diameter of a circle of that area).
+        crowns: The crowns, a GeoJSON FeatureCollection of polygons with the
+            same properties, for ``Map.addLayer``.
+        points: The tops, a GeoJSON FeatureCollection of points.
+    """
+
+    def __init__(self, tops, crowns, points):
+        self.tops, self.crowns, self.points = tops, crowns, points
+
+    def __repr__(self):
+        return f"<Trees: {len(self.tops)} trees>"
+
+
+def _canopy_grid(source):
+    """(canopy heights, transform, crs) from a lidar.rasters COG (its
+    height_above_ground band), rasters' dict of them (the newest), or a
+    ``(array, transform, crs)`` tuple."""
+    import numpy as np
+    if isinstance(source, tuple) and len(source) == 3:
+        chm, transform, crs = source
+        return np.asarray(chm, "float32"), transform, crs
+    if isinstance(source, dict):
+        source = list(source.values())[-1]
+    import rasterio
+    try:
+        with rasterio.open(source) as d:
+            names = list(d.descriptions or ())
+            if "height_above_ground" not in names:
+                raise ValueError("no height_above_ground band")
+            band = d.read(names.index("height_above_ground") + 1, masked=True)
+            return np.ma.filled(band.astype("float32"), np.nan), d.transform, d.crs
+    except (rasterio.errors.RasterioIOError, ValueError) as e:
+        raise ValueError(f"trees: a COG from lidar.rasters (with a height_above_ground band), its dict, or an "
+                         f"(array, transform, crs) tuple; {source!r} gave: {e}") from None
+
+
+def _flood(height, canopy, rows, cols):
+    """Crowns: each top's label flooded down the canopy (``height``), the
+    highest unlabeled cell next to a crown first (a marker-controlled
+    watershed), through ``canopy`` cells only. 0 where no crown."""
+    import heapq
+
+    import numpy as np
+    h, w = height.shape
+    labels = np.zeros((h, w), "int32")
+    hv = height.ravel().tolist()
+    ok = canopy.ravel().tolist()
+    lab = labels.ravel()
+    heap = []
+    for i, (r, c) in enumerate(zip(rows.tolist(), cols.tolist())):
+        lab[r * w + c] = i + 1
+        heap.append((-hv[r * w + c], r * w + c))
+    heapq.heapify(heap)
+    steps = [(-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1)]
+    while heap:
+        _, k = heapq.heappop(heap)
+        r, c = divmod(k, w)
+        v = lab[k]
+        for dr, dc in steps:
+            rr, cc = r + dr, c + dc
+            if 0 <= rr < h and 0 <= cc < w:
+                j = rr * w + cc
+                if ok[j] and not lab[j]:
+                    lab[j] = v
+                    heapq.heappush(heap, (-hv[j], j))
+    return labels
+
+
+def trees(source, min_height=2.0, window=tree_window):
+    """Tree tops and crowns from a canopy height model: the lidar's height
+    above ground on a grid (``lidar.rasters``).
+
+    The usual simple method, in two steps:
+
+    - **Tops**: the canopy is smoothed (3x3, 1-2-1 each way, so a branch is
+      not a tree), and a cell is a tree top when it is the highest within a
+      circle of radius ``window(height)`` meters: a circular window that
+      grows with the tree, since taller trees have wider crowns (Popescu and
+      Wynne, 2004). Cells under ``min_height`` are not trees; a flat top
+      counts once.
+    - **Crowns**: each top's crown is the canopy that drains to it, flooding
+      down from the tops (a marker-controlled watershed), stopping at
+      ``min_height`` and where two crowns meet.
+
+    It suits conifers with clear tops best; broad, interlocking crowns
+    (big-leaf maples, oaks) are often split or merged, and trees under
+    others' crowns are not seen at all. Check it against NAIP.
+
+    Args:
+        source: A COG from :func:`rasters` (its ``height_above_ground``
+            band), the dict ``rasters`` returns (the newest collection), or
+            ``(heights, transform, crs)``: a 2D array in meters, its affine
+            transform and CRS (meters).
+        min_height: Lowest tree, meters.
+        window: The search radius in meters for a top of a given height (a
+            function of an array of heights); :func:`tree_window` by default.
+
+    Returns:
+        :class:`Trees`: ``tops`` (a DataFrame), ``crowns`` and ``points``
+        (GeoJSON).
+    """
+    import numpy as np
+    import pandas as pd
+    import rasterio.features
+    import rasterio.warp
+    from scipy import ndimage
+
+    chm, transform, crs = _canopy_grid(source)
+    chm = np.where(np.isfinite(chm), chm, 0).astype("float32")
+    cell = abs(transform.a)
+    k = np.array([[1, 2, 1], [2, 4, 2], [1, 2, 1]], "float32") / 16
+    smooth = ndimage.convolve(chm, k, mode="nearest")
+    # the radius each cell looks around, in half-meter steps, and the
+    # highest smoothed canopy within each radius used
+    radius = np.round(np.asarray(window(smooth), "float64") * 2) / 2
+    if radius.ndim == 0:
+        radius = np.full(chm.shape, float(radius))
+    top = np.zeros(chm.shape, bool)
+    canopy = smooth >= min_height
+    for r in np.unique(radius[canopy]):
+        n = max(1, int(np.ceil(r / cell)))
+        yy, xx = np.mgrid[-n:n + 1, -n:n + 1]
+        disk = np.hypot(xx, yy) * cell <= r
+        here = canopy & (radius == r)
+        top |= here & (smooth >= ndimage.maximum_filter(smooth, footprint=disk, mode="constant", cval=0) - 1e-6)
+    # a flat top is several equal cells: one tree, at its middle
+    groups, n_tops = ndimage.label(top, np.ones((3, 3)))
+    if n_tops:
+        rows, cols = np.array(ndimage.center_of_mass(top, groups, range(1, n_tops + 1))).round().astype(int).T
+    else:
+        rows = cols = np.zeros(0, int)
+    # each top's height: the tallest return around it (the smoothing lowers a peak)
+    tallest = ndimage.maximum_filter(chm, size=3)
+    heights = tallest[rows, cols] if n_tops else np.zeros(0)
+    keep = heights >= min_height
+    rows, cols, heights = rows[keep], cols[keep], heights[keep]
+    # crowns: flood down from the tops over the inverted canopy
+    labels = _flood(smooth, chm >= min_height, rows, cols)
+    areas = np.bincount(labels.ravel(), minlength=len(rows) + 1)[1:] * cell * cell
+    xs, ys = rasterio.transform.xy(transform, rows, cols) if len(rows) else ([], [])
+    lon, lat = rasterio.warp.transform(crs, "EPSG:4326", list(np.atleast_1d(xs)), list(np.atleast_1d(ys))) \
+        if len(rows) else ([], [])
+    tops = pd.DataFrame({"lon": np.round(lon, 7), "lat": np.round(lat, 7), "height_m": np.round(heights, 2),
+                         "crown_area_m2": np.round(areas, 1),
+                         "crown_diameter_m": np.round(2 * np.sqrt(areas / np.pi), 2)})
+    props = lambda i: {"tree": i + 1, "height_m": float(tops["height_m"][i]),  # noqa: E731
+                       "crown_area_m2": float(tops["crown_area_m2"][i]),
+                       "crown_diameter_m": float(tops["crown_diameter_m"][i])}
+    shapes = {}
+    for geom, v in rasterio.features.shapes(labels, mask=labels > 0, transform=transform):
+        shapes.setdefault(int(v), []).append(geom["coordinates"])
+    crowns = []
+    for v, polys in sorted(shapes.items()):
+        geom = {"type": "Polygon", "coordinates": polys[0]} if len(polys) == 1 else {"type": "MultiPolygon", "coordinates": polys}
+        crowns.append({"type": "Feature", "geometry": rasterio.warp.transform_geom(crs, "EPSG:4326", geom),
+                       "properties": props(v - 1)})
+    points = [{"type": "Feature", "geometry": {"type": "Point", "coordinates": [float(tops["lon"][i]), float(tops["lat"][i])]},
+               "properties": props(i)} for i in range(len(tops))]
+    return Trees(tops, {"type": "FeatureCollection", "features": crowns}, {"type": "FeatureCollection", "features": points})
+
+
 def _map_tiles(fn, hrefs, workers):
     """``fn`` over the tiles, several at once; one after another when Python
     refuses new threads (a script's Map.view() serves from an exit hook)."""

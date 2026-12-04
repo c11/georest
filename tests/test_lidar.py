@@ -640,3 +640,69 @@ def test_chart_area_maps_canopy_heights_by_area(fixed_scene):
     tall = sum(p for h, p in zip(c["height_m"], c["percent"]) if h >= 9)
     assert tall == pytest.approx(100 / 16, abs=2.5)  # the tree's sixteenth of the area
     assert "heatmap" not in q
+
+
+# ---------------------------------------------------------------- tree tops and crowns
+
+def _canopy(tmp_path=None):
+    """A 1 m canopy height grid, 80 x 80 m in UTM 13N near Boulder: a 20 m
+    cone (crown radius 5 m), an 8 m cone (2.5 m), a flat-topped 15 m crown,
+    and a 1 m shrub."""
+    from rasterio.transform import from_origin
+    yy, xx = np.mgrid[0:80, 0:80] + 0.5
+    chm = np.zeros((80, 80), "float32")
+    for cx, cy, h, r in ((20.5, 20.5, 20, 5), (55.5, 25.5, 8, 2.5), (40.5, 60.5, 1, 2)):
+        chm = np.maximum(chm, h * np.clip(1 - np.hypot(xx - cx, yy - cy) / r, 0, None))
+    flat = np.hypot(xx - 62.5, yy - 62.5)
+    chm = np.maximum(chm, np.where(flat < 2.5, 15, 15 * np.clip(1 - (flat - 2.5) / 3, 0, None)))
+    transform = from_origin(476000, 4430080, 1, 1)
+    if tmp_path is None:
+        return chm, transform
+    import rasterio
+    path = tmp_path / "lidar.tif"
+    bands = {p: np.zeros_like(chm) for p in lidar.PRODUCTS}
+    bands["height_above_ground"] = chm
+    with rasterio.open(path, "w", driver="GTiff", width=80, height=80, count=len(lidar.PRODUCTS), dtype="float32",
+                       crs="EPSG:32613", transform=transform) as d:
+        d.write(np.stack([bands[p] for p in lidar.PRODUCTS]))
+        d.descriptions = lidar.PRODUCTS
+    return path
+
+
+def test_tree_tops_are_the_highest_point_in_a_window_that_grows_with_height(tmp_path):
+    """Local maxima of the smoothed canopy height in a circle whose radius
+    grows with height (a taller tree has a wider crown), one per tree: not
+    the shrub under min_height, and once for a flat top."""
+    t = lidar.trees(_canopy(tmp_path))
+    tops = t.tops.sort_values("height_m", ascending=False).reset_index(drop=True)
+    assert len(tops) == 3
+    assert list(tops["height_m"].round()) == [20, 15, 8]  # found on a smoothed canopy, measured on the true one
+    assert {"lon", "lat", "height_m", "crown_area_m2", "crown_diameter_m"} <= set(tops.columns)
+    assert -105.3 < tops["lon"][0] < -105.2 and 40.0 < tops["lat"][0] < 40.1
+    # where the tallest is: the 20 m cone's middle, 20 m east and 20 m south of the corner
+    import rasterio.warp
+    (x,), (y,) = rasterio.warp.transform("EPSG:4326", "EPSG:32613", [tops["lon"][0]], [tops["lat"][0]])
+    assert abs(x - 476020.5) <= 1 and abs(y - 4430059.5) <= 1
+
+
+def test_crowns_are_the_canopy_each_top_drains_and_come_as_geojson(tmp_path):
+    t = lidar.trees(_canopy(tmp_path))
+    tops = t.tops.sort_values("height_m", ascending=False).reset_index(drop=True)
+    # the 20 m cone is above 2 m out to 4.5 m: about 64 m2
+    assert 45 < tops["crown_area_m2"][0] < 80
+    assert tops["crown_area_m2"][0] > tops["crown_area_m2"][2]
+    assert t.crowns["type"] == "FeatureCollection" and len(t.crowns["features"]) == 3
+    f = max(t.crowns["features"], key=lambda f: f["properties"]["height_m"])
+    assert f["geometry"]["type"] in ("Polygon", "MultiPolygon") and f["properties"]["crown_area_m2"] > 45
+    assert t.points["type"] == "FeatureCollection" and t.points["features"][0]["geometry"]["type"] == "Point"
+
+
+def test_trees_take_a_grid_and_a_window_of_their_own():
+    chm, transform = _canopy()
+    t = lidar.trees((chm, transform, "EPSG:32613"), min_height=10)
+    assert sorted(t.tops["height_m"].round()) == [15, 20]  # the 8 m cone is under 10 m now
+    # a window of one's own: 40 m across finds only the tallest in each 40 m
+    assert len(lidar.trees((chm, transform, "EPSG:32613"), window=lambda h: 3).tops) == 3
+    assert len(lidar.trees((chm, transform, "EPSG:32613"), window=lambda h: 40).tops) < 3
+    with pytest.raises(ValueError, match="height_above_ground"):
+        lidar.trees("not a file.tif")
