@@ -46,8 +46,9 @@ def test_the_notebook_starts_from_stac_and_covers_three_places_with_trees():
     code = _code()
     assert code.index("stac.find_collections") < code.index("lidar.rasters")  # discovery first
     assert "stac.search" in code and "stac.assets" in code
-    for place in ("Hoh Rainforest", "Flagstaff Mountain", "Downtown Denver"):
+    for place in ("Hoh Rainforest", "Albright Grove", "Flagstaff Mountain", "Downtown Denver", "Kachina Village"):
         assert place in code, place
+    assert "home_ignition_zones(" in code and "USA_Structures" in code  # wildfire: vegetation around homes
     assert "lidar.trees(" in code and "t.crowns" in code and "t.points" in code
     assert ".column(" in code and ".within(" in code
     assert 'collection="CO_DenverDNC_2008"' in code  # choosing a campaign
