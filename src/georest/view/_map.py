@@ -189,6 +189,21 @@ def esri_layer(url: str, kind: str, viz_params=None, time=None, opts=None, secur
     return layer_type, {"url": url, "options": options}, viz
 
 
+def _chart_fields(viz, gj):
+    """A GeoJSON layer charted by area (``chartField``: the property to
+    chart; ``chartValueField`` to sum with ``chartStatistic`` "sum";
+    ``thematic`` True or False, else text is thematic and numbers
+    continuous): its fields checked against the features, and Chart area
+    turned on unless the viz turns it off."""
+    feats = gj.get("features") or [gj] if isinstance(gj, dict) else []
+    have = {k for f in feats for k in (f.get("properties") or {})}
+    for key in ("chartField", "chartValueField"):
+        field = viz.get(key)
+        if field is not None and feats and field not in have:
+            raise ValueError(f"{key} {field!r} is not a property of these features; they have {', '.join(sorted(have))}")
+    viz.setdefault("canAreaChart", True)
+
+
 def _class_legend(viz, gj, name):
     """A GeoJSON layer colored by a property (``classProperty``, with
     ``class_values`` and ``class_palette``, and ``class_names`` to label
@@ -636,6 +651,8 @@ class mapper:
             raise TypeError("addLayer takes " + ACCEPTED)
         if viz.get("classProperty") is not None:
             _class_legend(viz, gj, name)
+        if viz.get("chartField") is not None:
+            _chart_fields(viz, gj)
         add_layer(self._doc, "geojson", {"geojson": gj}, viz=viz, name=name, visible=visible, opacity=opacity)
 
     def addTileLayer(self, url_template, name="Tile Layer", visible=True, opacity=1.0, max_zoom=20, legend=None,

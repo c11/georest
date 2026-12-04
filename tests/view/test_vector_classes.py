@@ -43,3 +43,22 @@ def test_classes_are_checked():
         _layer(_plots(["a"]), {"classProperty": "species", "class_values": ["a", "b"], "class_palette": ["ff0000"]})
     with pytest.raises(ValueError, match="kind"):
         _layer(_plots(["a"]), {"classProperty": "kind", "class_values": ["a"], "class_palette": ["ff0000"]})
+
+
+def test_a_layer_with_a_chart_field_answers_chart_area():
+    viz = {"chartField": "species"}
+    layer = _layer(_plots(["Douglas-fir", "ponderosa pine"]), viz)
+    assert layer["viz"]["canAreaChart"] is True and layer["viz"]["chartField"] == "species"
+    # colored by a property: charted by it, unless asked otherwise
+    colored = _layer(_plots(["a"]), {"classProperty": "species", "class_values": ["a"], "class_palette": ["ff0000"],
+                                      "canAreaChart": True})
+    assert colored["viz"]["canAreaChart"] is True
+    plain = _layer(_plots(["a"]), {})
+    assert not plain["viz"].get("canAreaChart")
+
+
+def test_chart_fields_are_checked():
+    with pytest.raises(ValueError, match="chartField 'kind'"):
+        _layer(_plots(["a"]), {"chartField": "kind"})
+    with pytest.raises(ValueError, match="chartValueField 'ba'"):
+        _layer(_plots(["a"]), {"chartField": "species", "chartStatistic": "sum", "chartValueField": "ba"})

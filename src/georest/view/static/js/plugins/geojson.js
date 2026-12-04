@@ -3,6 +3,7 @@
 // what is drawn (engine/hittest.js).
 import { hitTest } from "../engine/hittest.js";
 import { tableResults } from "../engine/query.js";
+import { featureChart } from "../engine/featurechart.js";
 
 export const geojsonPlugin = {
   kinds: ["geojson"],
@@ -16,5 +17,10 @@ export const geojsonPlugin = {
     const features = hits.map((p) => ({ type: "Feature", properties: p.props, geometry: p.geom }));
     if (features.length && qctx.onVectors) qctx.onVectors({ type: "FeatureCollection", features });
     return Promise.resolve(tableResults(layer, { features }, point, qctx.query && qctx.query.precision));
+  },
+  // Chart area: the layer's features in the area, by viz.chartField
+  // (engine/featurechart.js)
+  chart(layer, area, cctx) {
+    return featureChart(layer, area, cctx);
   },
 };
