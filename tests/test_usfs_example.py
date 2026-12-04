@@ -62,6 +62,17 @@ class ExampleNotebookTest(unittest.TestCase):
         self.assertIn("805", code)   # half a mile, in meters: the circles most plots are within
         self.assertIn("1609", code)  # a mile
 
+    def test_it_shows_estimates_as_charts_tables_and_maps(self):
+        """A full suite: charts with their errors, a series over the
+        evaluations, a ratio (per acre), and each plot's part mapped."""
+        code = "\n".join(_cells("code"))
+        self.assertRegex(code, r"\bfia\.plot_values\(")
+        self.assertGreaterEqual(len(re.findall(r"\bpx\.\w+\(", code)), 4)  # charts
+        self.assertIn("most_recent=False", code)  # every evaluation, for a series over time
+        self.assertIn("sdenom=", code)  # a ratio: per acre
+        self.assertIn("error_x", code)  # errors drawn, not only numbers
+        self.assertGreaterEqual(code.count("Map.view()"), 6)
+
     def test_an_estimate_is_mapped_with_its_uncertainty(self):
         code = "\n".join(_cells("code"))
         self.assertIn("unreliable", code)
