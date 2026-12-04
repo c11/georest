@@ -24,7 +24,8 @@ const viewAround = (p) => ({ bounds: { west: p.lng - 0.01, south: p.lat - 0.01, 
 
 // The row's note for a feature layer, from the tiles at the zoom shown.
 export function noteFor(statuses) {
-  if (statuses.some((s) => s.outOfScale)) return "Zoom in to see this layer.";
+  const out = statuses.find((s) => s.outOfScale);
+  if (out) return out.outOfScale === "out" ? "Zoom out to see this layer." : "Zoom in to see this layer.";
   const capped = statuses.filter((s) => s.capped);
   if (!capped.length) return null;
   const shown = statuses.reduce((n, s) => n + s.shown, 0);
