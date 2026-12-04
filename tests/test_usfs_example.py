@@ -49,6 +49,24 @@ class ExampleNotebookTest(unittest.TestCase):
         self.assertNotIn("import ee", first)
         self.assertNotIn("geeViz", first)
 
+    def test_it_maps_fia_plots_and_says_where_they_really_are(self):
+        """fia.plots on maps, and never without saying the locations are
+        perturbed and partly swapped: a reader must not take a dot for a
+        stand."""
+        code = "\n".join(_cells("code"))
+        md = "\n".join(_cells("markdown"))
+        self.assertRegex(code, r"\bfia\.plots\(")
+        self.assertGreaterEqual(code.count("Map.view()"), 5)  # LCMS's one and FIA's four
+        self.assertIn("perturbed", md)
+        self.assertIn("swapped", md)
+        self.assertIn("805", code)   # half a mile, in meters: the circles most plots are within
+        self.assertIn("1609", code)  # a mile
+
+    def test_an_estimate_is_mapped_with_its_uncertainty(self):
+        code = "\n".join(_cells("code"))
+        self.assertIn("unreliable", code)
+        self.assertRegex(code, r"Too uncertain")
+
 
 if __name__ == "__main__":
     unittest.main()
