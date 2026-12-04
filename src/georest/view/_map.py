@@ -880,6 +880,10 @@ class mapper:
         if show not in ("points", "surface"):
             raise ValueError(f"show: 'points' (the default) or 'surface' (the lidar's surface model, in 3D), "
                              f"not {show!r}")
+        how = v.get("colorSampling", "smooth")
+        if how not in ("smooth", "bilinear", "nearest"):
+            raise ValueError("colorSampling (how a color layer's pixels are read for each point): 'smooth' (the "
+                             f"default, a 3x3 1-2-1 kernel), 'bilinear' or 'nearest', not {how!r}")
         return add_layer(self._doc, "lidar.points", {"id": sid, "bounds": list(src.bbox)}, viz=v, name=name,
                          visible=visible)
 

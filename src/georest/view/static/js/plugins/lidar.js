@@ -196,10 +196,46 @@ export function colorZoom(p) {
   return z;
 }
 
-// Each point's color: the pixel under it in the layer's tile at zoom z
-// (getPixels(url) gives {width, height, data} RGBA, or null); gray where the
-// layer has nothing.
-export async function colorsFromLayer(p, urlFor, z, getPixels) {
+// How a point's color is read from the layer's pixels around it: the pixel
+// under it; the four nearest, weighted by distance (bilinear); or the 3x3
+// around it, weighted 1-2-1 each way (a small Gaussian: smooths the
+// pixel-to-pixel speckle of imagery as each point is drawn a few pixels wide).
+// Each writes its pixels (x, y) and weights into xs, ys, ws, and says how many.
+const SAMPLERS = {
+  nearest: (u, v, xs, ys, ws) => {
+    xs[0] = Math.floor(u);
+    ys[0] = Math.floor(v);
+    ws[0] = 1;
+    return 1;
+  },
+  bilinear: (u, v, xs, ys, ws) => {
+    const x = Math.floor(u - 0.5);
+    const y = Math.floor(v - 0.5);
+    const fx = u - 0.5 - x;
+    const fy = v - 0.5 - y;
+    xs[0] = x; ys[0] = y; ws[0] = (1 - fx) * (1 - fy);
+    xs[1] = x + 1; ys[1] = y; ws[1] = fx * (1 - fy);
+    xs[2] = x; ys[2] = y + 1; ws[2] = (1 - fx) * fy;
+    xs[3] = x + 1; ys[3] = y + 1; ws[3] = fx * fy;
+    return 4;
+  },
+  smooth: (u, v, xs, ys, ws) => {
+    const x = Math.floor(u);
+    const y = Math.floor(v);
+    let k = 0;
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        xs[k] = x + dx;
+        ys[k] = y + dy;
+        ws[k++] = (dx ? 1 : 2) * (dy ? 1 : 2);
+      }
+    }
+    return 9;
+  },
+};
+
+export async function colorsFromLayer(p, urlFor, z, getPixels, sampling = "nearest") {
+  const sample = SAMPLERS[sampling] || SAMPLERS.nearest;
   const out = new Uint8Array(4 * p.n);
   const tiles = new Map();
   await Promise.all(layerTiles(p, z).map(async (t) => {
@@ -212,21 +248,50 @@ export async function colorsFromLayer(p, urlFor, z, getPixels) {
     tiles.set(t.x + "/" + t.y, img);
   }));
   const k = 2 ** z;
+  // the tiles' pixel size (the same for every tile of a layer)
+  const any = [...tiles.values()].find(Boolean);
+  const W = any ? any.width : 256;
+  const H = any ? any.height : 256;
+  const xs = new Int32Array(9);
+  const ys = new Int32Array(9);
+  const ws = new Float64Array(9);
+  let lastX = NaN, lastY = NaN, img = null; // the tile last read, most often the next one's too
   for (let i = 0; i < p.n; i++) {
     const s = Math.sin((Math.max(-85.0511, Math.min(85.0511, p.positions[2 * i + 1])) * Math.PI) / 180);
     const fx = ((p.positions[2 * i] + 180) / 360) * k;
     const fy = (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * k;
-    const x = Math.floor(fx);
-    const y = Math.floor(fy);
-    const img = tiles.get(x + "/" + y);
-    let c = [128, 128, 128, 255];
-    if (img) {
-      const px = Math.min(img.width - 1, Math.floor((fx - x) * img.width));
-      const py = Math.min(img.height - 1, Math.floor((fy - y) * img.height));
-      const j = 4 * (py * img.width + px);
-      if (img.data[j + 3] > 0) c = [img.data[j], img.data[j + 1], img.data[j + 2], 255];
+    // in pixels across all the tiles, so a kernel reads over a tile's edge
+    let r = 0, g = 0, b = 0, w = 0;
+    const m = sample(fx * W, fy * H, xs, ys, ws);
+    for (let q = 0; q < m; q++) {
+      const px = xs[q];
+      const py = ys[q];
+      const tx = Math.floor(px / W);
+      const ty = Math.floor(py / H);
+      if (tx !== lastX || ty !== lastY) {
+        lastX = tx;
+        lastY = ty;
+        img = tiles.get(tx + "/" + ty) || null;
+      }
+      if (!img) continue;
+      const j = 4 * ((py - ty * H) * img.width + (px - tx * W));
+      const d = img.data;
+      if (!(d[j + 3] > 0)) continue;
+      const wt = ws[q];
+      r += wt * d[j];
+      g += wt * d[j + 1];
+      b += wt * d[j + 2];
+      w += wt;
     }
-    out.set(c, 4 * i);
+    const o = 4 * i;
+    if (w) {
+      out[o] = Math.round(r / w);
+      out[o + 1] = Math.round(g / w);
+      out[o + 2] = Math.round(b / w);
+    } else {
+      out[o] = out[o + 1] = out[o + 2] = 128;
+    }
+    out[o + 3] = 255;
   }
   return out;
 }
@@ -244,7 +309,7 @@ export async function drawColors(p, viz, layers, pixels) {
   if (!src || typeof src.item !== "function") return { colors: byHeight(), note: "Its color layer is not a tile layer on this map; colored by elevation" };
   if (!p.n) return { colors: new Uint8Array(0), note: null };
   try {
-    return { colors: await colorsFromLayer(p, src.item, colorZoom(p), pixels || tilePixels), note: null };
+    return { colors: await colorsFromLayer(p, src.item, colorZoom(p), pixels || tilePixels, viz.colorSampling || "smooth"), note: null };
   } catch (e) {
     return { colors: byHeight(), note: "Its color layer could not be read; colored by elevation" };
   }
@@ -300,24 +365,33 @@ const ordinal = (k) => {
   return k + (t > 10 && t < 14 ? "th" : ["th", "st", "nd", "rd"][k % 10] || "th");
 };
 const RAMP_TITLES = { height: "Elevation (m)", height_above_ground: "Height above ground (m)", intensity: "Intensity" };
-// The side view's last choices, kept from one query to the next (and across
-// visits, in this browser)
-const SIDE_KEY = "georest.lidar.side";
-let sideChoice = { color: "map", view: "2d" };
-try {
-  const saved = JSON.parse(globalThis.localStorage.getItem(SIDE_KEY) || "null");
-  if (saved && SIDE_COLORS.some((o) => o.value === saved.color) && (saved.view === "2d" || saved.view === "3d")) sideChoice = saved;
-} catch (e) {
-  // no storage here: the defaults
-}
-const keepChoice = (sel) => {
-  sideChoice = { color: sel.color, view: sel.view };
+// A card's last choices (Color by, Side/3D), kept from one query to the next
+// and, in this browser, across visits. ok(saved) says a stored one is valid.
+function remembered(key, defaults, ok) {
+  let now = { ...defaults };
   try {
-    globalThis.localStorage.setItem(SIDE_KEY, JSON.stringify(sideChoice));
+    const saved = JSON.parse(globalThis.localStorage.getItem(key) || "null");
+    if (saved && ok(saved)) now = { ...defaults, ...saved };
   } catch (e) {
-    // kept for this page only
+    // no storage here: the defaults
   }
-};
+  return {
+    get: () => now,
+    keep(sel) {
+      now = { ...now, ...sel };
+      try {
+        globalThis.localStorage.setItem(key, JSON.stringify(now));
+      } catch (e) {
+        // kept for this page only
+      }
+      return now;
+    },
+  };
+}
+const isView = (v) => v === "2d" || v === "3d";
+const sideChoice = remembered("georest.lidar.side", { color: "map", view: "2d" },
+  (s) => SIDE_COLORS.some((o) => o.value === s.color) && isView(s.view));
+const heatChoice = remembered("georest.lidar.density", { view: "2d" }, (s) => isView(s.view));
 // A point's hover: its class, then the value it is colored by, then the rest
 const HOVER_LINES = [
   ["height", "Elevation %{customdata[0]:.1f} m"],
@@ -401,15 +475,13 @@ export function lidarResults(layer, q, opts = {}) {
   const along = area ? `Distance ${q.axis === "north" ? "north" : "east"} along the area (m)` : "Distance east of the spot (m)";
   const fig = { pts, p, viz, names, along, mapColors };
   const menus = [
-    { name: "color", label: "Color by", value: sideChoice.color, options: SIDE_COLORS },
-    { name: "view", label: "View", value: sideChoice.view, options: [{ value: "2d", label: "Side", title: "Looking north at the points" },
+    { name: "color", label: "Color by", value: sideChoice.get().color, options: SIDE_COLORS },
+    { name: "view", label: "View", value: sideChoice.get().view, options: [{ value: "2d", label: "Side", title: "Looking north at the points" },
       { value: "3d", label: "3D", title: "The points in 3D, at true scale: drag to turn them" }] },
   ];
   // the card's buttons ask for a figure: the choice is kept for the next query
   const figureFor = (sel) => {
-    const chosen = { ...sideChoice, ...sel };
-    keepChoice(chosen);
-    return sideFigure(fig, chosen);
+    return sideFigure(fig, sideChoice.keep(sel));
   };
   const side = {
     ...base,
@@ -419,7 +491,7 @@ export function lidarResults(layer, q, opts = {}) {
     kind: "figure",
     data: {
       ...base.data,
-      ...sideFigure(fig, sideChoice),
+      ...sideFigure(fig, sideChoice.get()),
       menus,
       figureFor,
       csv: csvOf(["distance_m", "east_m", "north_m", "longitude", "latitude", "elevation_m", "height_above_ground_m", "class", "intensity", "return_number"],
@@ -446,6 +518,15 @@ export function lidarResults(layer, q, opts = {}) {
   const out = [side, prof];
   if (q.heatmap) {
     const hm = q.heatmap;
+    // a heatmap, or the same counts as a surface to turn in 3D
+    const heatFor = (sel) => (sel.view === "3d"
+      ? { traces: [{ type: "surface", x: hm.d, y: hm.height_m, z: hm.count, colorscale: "Viridis", showscale: false,
+        hovertemplate: "%{x} m along, %{y} m up: %{z} points<extra></extra>" }],
+      layout: { margin: { l: 0, r: 0, t: 0, b: 0 }, scene: { xaxis: { title: { text: along } },
+        yaxis: { title: { text: "Height above ground (m)" } }, zaxis: { title: { text: "Points" } } } } }
+      : { traces: [{ type: "heatmap", x: hm.d, y: hm.height_m, z: hm.count, colorscale: "Viridis", showscale: false,
+        hovertemplate: "%{x} m along, %{y} m up: %{z} points<extra></extra>" }],
+      layout: { xaxis: { title: { text: along } }, yaxis: { title: { text: "Height above ground (m)" } } } });
     out.push({
       ...base,
       id: layer.id + "-lidar-heat",
@@ -454,9 +535,11 @@ export function lidarResults(layer, q, opts = {}) {
       kind: "figure",
       data: {
         ...base.data,
-        traces: [{ type: "heatmap", x: hm.d, y: hm.height_m, z: hm.count, colorscale: "Viridis", showscale: false,
-          hovertemplate: "%{x} m along, %{y} m up: %{z} points<extra></extra>" }],
-        layout: { xaxis: { title: { text: along } }, yaxis: { title: { text: "Height above ground (m)" } } },
+        ...heatFor(heatChoice.get()),
+        menus: [{ name: "view", label: "View", value: heatChoice.get().view, options: [
+          { value: "2d", label: "2D", title: "Points per cell, by distance along the area and height" },
+          { value: "3d", label: "3D", title: "The same counts as a surface: drag to turn it" }] }],
+        figureFor: (sel) => heatFor(heatChoice.keep(sel)),
         csv: csvOf(["height_above_ground_m", ...hm.d.map((d) => `d_${d}`)], hm.height_m.map((h, i) => [h, ...hm.count[i]])),
       },
     });
@@ -1269,7 +1352,7 @@ async function answerColors(layer, q, ctx = {}) {
   }
   const p = { n, positions };
   try {
-    return await colorsFromLayer(p, src.item, colorZoom(p), ctx.pixels || tilePixels);
+    return await colorsFromLayer(p, src.item, colorZoom(p), ctx.pixels || tilePixels, layer.viz.colorSampling || "smooth");
   } catch (e) {
     return null; // colored by elevation instead
   }

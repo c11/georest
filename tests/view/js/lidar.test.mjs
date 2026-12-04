@@ -619,3 +619,53 @@ test("points in another layer's colors are first drawn in them, never in elevati
   // an attribute: its colors, at once
   assert.deepEqual(Array.from((await drawColors(p, { color: "intensity" }, [], red)).colors), Array.from(pointColors(p, { color: "intensity" })));
 });
+
+// a point at the middle of tile (x, y)'s pixel column/row fraction (fx, fy) at zoom z
+const pointAt = (x, y, z, fx, fy) => {
+  const k = 2 ** z;
+  const lon = ((x + fx) / k) * 360 - 180;
+  const lat = (Math.atan(Math.sinh(Math.PI * (1 - (2 * (y + fy)) / k))) * 180) / Math.PI;
+  return { n: 1, positions: new Float64Array([lon, lat]) };
+};
+
+test("a layer's colors can be sampled nearest, bilinear, or smoothed over a 3x3 1-2-1 kernel", async () => {
+  const { colorsFromLayer } = await import("../../../src/georest/view/static/js/plugins/lidar.js");
+  const url = (c, z) => `${z}/${c.x}/${c.y}`;
+  // three pixels in a row: dark, bright, dark; the point on the bright one
+  const strip = async () => ({ width: 3, height: 1, data: new Uint8Array([0, 0, 0, 255, 200, 200, 200, 255, 0, 0, 0, 255]) });
+  const p = pointAt(100, 200, 18, 0.5, 0.5);
+  assert.equal((await colorsFromLayer(p, url, 18, strip))[0], 200); // nearest, the default
+  assert.equal((await colorsFromLayer(p, url, 18, strip, "smooth"))[0], 100); // (0 + 2 x 200 + 0) / 4
+  // two pixels: dark and bright; a point on their shared edge is halfway, bilinear
+  const pair = async () => ({ width: 2, height: 1, data: new Uint8Array([0, 0, 0, 255, 200, 200, 200, 255]) });
+  assert.equal((await colorsFromLayer(p, url, 18, pair, "bilinear"))[0], 100);
+  // pixels the layer has nothing at (transparent) are left out, not averaged in as black
+  const gap = async () => ({ width: 3, height: 1, data: new Uint8Array([0, 0, 0, 0, 200, 200, 200, 255, 0, 0, 0, 0]) });
+  assert.equal((await colorsFromLayer(p, url, 18, gap, "smooth"))[0], 200);
+});
+
+test("points take a layer's colors smoothed unless the viz asks otherwise", async () => {
+  const { drawColors } = await import("../../../src/georest/view/static/js/plugins/lidar.js");
+  const p = pointAt(100, 200, 18, 0.5, 0.5);
+  const naip = { id: "naip", item: (c, z) => `${z}/${c.x}/${c.y}` };
+  const strip = async () => ({ width: 3, height: 1, data: new Uint8Array([0, 0, 0, 255, 200, 200, 200, 255, 0, 0, 0, 255]) });
+  assert.equal((await drawColors(p, { color: { layer: "naip" } }, [naip], strip)).colors[0], 100);
+  assert.equal((await drawColors(p, { color: { layer: "naip" }, colorSampling: "nearest" }, [naip], strip)).colors[0], 200);
+});
+
+test("the density chart turns into a 3D surface, and the choice is kept", async () => {
+  const { lidarResults } = await import("../../../src/georest/view/static/js/plugins/lidar.js");
+  const area = { ...COLUMN, area_m2: 20000, axis: "east", heatmap: { d: [5, 15], height_m: [0.5, 12.5], count: [[3, 1], [0, 2]] } };
+  const heatOf = (out) => out.find((r) => r.id.endsWith("-lidar-heat"));
+  const heat = heatOf(lidarResults({ id: "l1", name: "Lidar", viz: {} }, area, { label: "A" }));
+  assert.deepEqual(heat.data.menus.map((m) => [m.name, m.value]), [["view", "2d"]]);
+  const f = heat.data.figureFor({ view: "3d" });
+  assert.equal(f.traces[0].type, "surface");
+  assert.deepEqual(f.traces[0].z, [[3, 1], [0, 2]]);
+  assert.match(f.layout.scene.zaxis.title.text, /Points/);
+  assert.match(f.layout.scene.yaxis.title.text, /Height above ground/);
+  const next = heatOf(lidarResults({ id: "l1", name: "Lidar", viz: {} }, area, { label: "A" }));
+  assert.equal(next.data.traces[0].type, "surface");
+  next.data.figureFor({ view: "2d" });
+  assert.equal(heatOf(lidarResults({ id: "l1", name: "Lidar", viz: {} }, area, {})).data.traces[0].type, "heatmap");
+});

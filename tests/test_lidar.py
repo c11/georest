@@ -616,3 +616,16 @@ def test_chart_area_takes_an_uploaded_feature_collection(fixed_scene):
     fc = {"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {}, "geometry": half}]}
     q = lidar.LidarPoints(REGION).within(fc)
     assert q["summary"]["canopy_cover"] == pytest.approx(0.125, abs=0.02)
+
+
+def test_add_layer_checks_how_layer_colors_are_sampled(point_stand_ins):
+    """A layer's colors on the points: "smooth" (a 3x3 1-2-1 kernel, the
+    default in the viewer), "bilinear" or "nearest"."""
+    from georest.view._map import mapper
+    m = mapper()
+    pts = lidar.LidarPoints(REGION)
+    for how in ("nearest", "bilinear", "smooth"):
+        m.addLayer(pts, {"colorSampling": how}, how)
+        assert m.document()["layers"][-1]["viz"]["colorSampling"] == how
+    with pytest.raises(ValueError, match="colorSampling"):
+        m.addLayer(pts, {"colorSampling": "cubic"}, "Q")
