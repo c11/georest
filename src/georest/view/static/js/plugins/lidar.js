@@ -231,6 +231,25 @@ export async function colorsFromLayer(p, urlFor, z, getPixels) {
   return out;
 }
 
+// The colors a view's points are drawn in: an attribute's at once; a color
+// layer's pixels (color: {layer}) once read, or elevation colors with a note
+// when that layer is not a tile layer on the map. pixels stands in for
+// tilePixels. {colors, note}
+export async function drawColors(p, viz, layers, pixels) {
+  viz = viz || {};
+  const color = viz.color;
+  if (!color || typeof color !== "object") return { colors: pointColors(p, viz), note: null };
+  const byHeight = () => pointColors(p, { ...viz, color: "height" });
+  const src = (layers || []).find((l) => l.id === color.layer);
+  if (!src || typeof src.item !== "function") return { colors: byHeight(), note: "Its color layer is not a tile layer on this map; colored by elevation" };
+  if (!p.n) return { colors: new Uint8Array(0), note: null };
+  try {
+    return { colors: await colorsFromLayer(p, src.item, colorZoom(p), pixels || tilePixels), note: null };
+  } catch (e) {
+    return { colors: byHeight(), note: "Its color layer could not be read; colored by elevation" };
+  }
+}
+
 // A tile's RGBA pixels, in the browser.
 async function tilePixels(url) {
   const res = await fetch(url);
@@ -269,8 +288,8 @@ const pctl = (a, q) => {
 // What the side view can be colored by
 const SIDE_COLORS = [
   { value: "map", label: "Map", title: "As the layer is colored on the map" },
-  { value: "height", label: "Elevation", title: "Elevation, in meters" },
-  { value: "height_above_ground", label: "Height", title: "Height above the ground, in meters" },
+  { value: "height", label: "Elevation", title: "Elevation above sea level, in meters" },
+  { value: "height_above_ground", label: "Above ground", title: "Height above the bare ground (the ground returns under it), in meters" },
   { value: "intensity", label: "Intensity", title: "How strongly each point returned the pulse" },
   { value: "classification", label: "Class", title: "ASPRS class (ground, vegetation, building...)" },
   { value: "return_number", label: "Return", title: "First returns are the tops of things; later ones reach down through them" },
@@ -281,6 +300,35 @@ const ordinal = (k) => {
   return k + (t > 10 && t < 14 ? "th" : ["th", "st", "nd", "rd"][k % 10] || "th");
 };
 const RAMP_TITLES = { height: "Elevation (m)", height_above_ground: "Height above ground (m)", intensity: "Intensity" };
+// The side view's last choices, kept from one query to the next (and across
+// visits, in this browser)
+const SIDE_KEY = "georest.lidar.side";
+let sideChoice = { color: "map", view: "2d" };
+try {
+  const saved = JSON.parse(globalThis.localStorage.getItem(SIDE_KEY) || "null");
+  if (saved && SIDE_COLORS.some((o) => o.value === saved.color) && (saved.view === "2d" || saved.view === "3d")) sideChoice = saved;
+} catch (e) {
+  // no storage here: the defaults
+}
+const keepChoice = (sel) => {
+  sideChoice = { color: sel.color, view: sel.view };
+  try {
+    globalThis.localStorage.setItem(SIDE_KEY, JSON.stringify(sideChoice));
+  } catch (e) {
+    // kept for this page only
+  }
+};
+// A point's hover: its class, then the value it is colored by, then the rest
+const HOVER_LINES = [
+  ["height", "Elevation %{customdata[0]:.1f} m"],
+  ["height_above_ground", "Height above ground %{customdata[1]:.1f} m"],
+  ["intensity", "Intensity %{customdata[2]}"],
+  ["return_number", "Return %{customdata[3]}"],
+];
+const hoverFor = (color) => {
+  const first = HOVER_LINES.filter(([k]) => k === color).map(([, t]) => `<b>${t}</b>`);
+  return ["%{text}", ...first, ...HOVER_LINES.filter(([k]) => k !== color).map(([, t]) => t)].join("<br>") + "<extra></extra>";
+};
 
 // The side view's figure for a choice of colors (sel.color: map, an
 // attribute, classification or return_number) and view (sel.view: 2d, a side
@@ -290,9 +338,10 @@ function sideFigure(fig, sel) {
   const three = sel.view === "3d";
   const all = pts.z.map((_, i) => i);
   const at = (a, idx) => idx.map((i) => a[i]);
-  const place = (idx) => (three ? { x: at(pts.e, idx), y: at(pts.n, idx), z: at(pts.z, idx) } : { x: at(pts.d, idx), y: at(pts.z, idx) });
-  const mark = { type: three ? "scatter3d" : "scattergl", mode: "markers",
-    hovertemplate: three ? "%{text}<br>%{z:.1f} m<extra></extra>" : "%{text}<br>%{y:.1f} m<extra></extra>" };
+  const place = (idx) => ({ customdata: at(custom, idx),
+    ...(three ? { x: at(pts.e, idx), y: at(pts.n, idx), z: at(pts.z, idx) } : { x: at(pts.d, idx), y: at(pts.z, idx) }) });
+  const custom = pts.z.map((z, i) => [z, pts.hag[i], pts.intensity[i], pts.return_number ? pts.return_number[i] : null]);
+  const mark = { type: three ? "scatter3d" : "scattergl", mode: "markers", hovertemplate: hoverFor(sel.color) };
   const size = three ? 2 : 3;
   let traces;
   const grouped = sel.color === "classification" || sel.color === "return_number";
@@ -352,11 +401,16 @@ export function lidarResults(layer, q, opts = {}) {
   const along = area ? `Distance ${q.axis === "north" ? "north" : "east"} along the area (m)` : "Distance east of the spot (m)";
   const fig = { pts, p, viz, names, along, mapColors };
   const menus = [
-    { name: "color", label: "Color by", value: "map", options: SIDE_COLORS },
-    { name: "view", label: "View", value: "2d", options: [{ value: "2d", label: "Side", title: "Looking north at the points" },
+    { name: "color", label: "Color by", value: sideChoice.color, options: SIDE_COLORS },
+    { name: "view", label: "View", value: sideChoice.view, options: [{ value: "2d", label: "Side", title: "Looking north at the points" },
       { value: "3d", label: "3D", title: "The points in 3D, at true scale: drag to turn them" }] },
   ];
-  const figureFor = (sel) => sideFigure(fig, { color: "map", view: "2d", ...sel });
+  // the card's buttons ask for a figure: the choice is kept for the next query
+  const figureFor = (sel) => {
+    const chosen = { ...sideChoice, ...sel };
+    keepChoice(chosen);
+    return sideFigure(fig, chosen);
+  };
   const side = {
     ...base,
     id: layer.id + "-lidar-side",
@@ -365,7 +419,7 @@ export function lidarResults(layer, q, opts = {}) {
     kind: "figure",
     data: {
       ...base.data,
-      ...figureFor({}),
+      ...sideFigure(fig, sideChoice),
       menus,
       figureFor,
       csv: csvOf(["distance_m", "east_m", "north_m", "longitude", "latitude", "elevation_m", "height_above_ground_m", "class", "intensity", "return_number"],
@@ -452,11 +506,15 @@ function markLayers(deck, state) {
   const dLat = m.radius / 111320;
   const dLng = m.radius / (111320 * Math.cos((m.lat * Math.PI) / 180));
   const [w, e, so, n] = [m.lng - dLng, m.lng + dLng, m.lat - dLat, m.lat + dLat];
+  // a lidar query's column is a circle; a raster query's box, a square
+  const ring = m.shape === "circle"
+    ? Array.from({ length: 49 }, (_, i) => [m.lng + dLng * Math.cos((i / 48) * 2 * Math.PI), m.lat + dLat * Math.sin((i / 48) * 2 * Math.PI), z])
+    : [[w, so, z], [e, so, z], [e, n, z], [w, n, z], [w, so, z]];
   const top = { depthCompare: "always", depthWriteEnabled: false };
   return [
     new deck.PathLayer({
       id: "query-box",
-      data: [{ path: [[w, so, z], [e, so, z], [e, n, z], [w, n, z], [w, so, z]] }],
+      data: [{ path: ring }],
       getPath: (d) => d.path,
       getColor: rgb(m.boxColor),
       getWidth: 2,
@@ -1221,6 +1279,8 @@ export const lidarPlugin = {
   kinds: ["lidar"],
   needsEE: false,
   ownsViz: true,
+  // the Query tool marks the column a click reads (engine/query.js)
+  markRadius: (layer, point, zoom) => queryRadius(point.lat, zoom || 18),
   // Query: the column of points around the click, about QUERY_PIXELS across
   async query(target, layer, point, qctx) {
     const f = qctx.fetch || fetch;
@@ -1252,18 +1312,7 @@ export const lidarPlugin = {
     let last = null;
     let ctl = null;
     const render = () => tiles.setPoints(last);
-    // points in another layer's colors: that layer's pixel under each point
-    const recolor = async (p, signal) => {
-      const src = (ctx.store.get().layers || []).find((l) => l.id === viz.color.layer);
-      if (!src || typeof src.item !== "function") {
-        if (ctx.setNote) ctx.setNote(r, "Its color layer is not a tile layer on this map; colored by elevation");
-        return;
-      }
-      const colors = await colorsFromLayer(p, src.item, colorZoom(p), tilePixels);
-      if (signal.aborted || last !== p) return;
-      p.colors = colors;
-      render();
-    };
+    let colorNote = null;
     const refresh = async () => {
       if (!on || !r.listener) return;
       const b = gmap.getBounds();
@@ -1281,14 +1330,19 @@ export const lidarPlugin = {
           if (!res.ok) throw new Error(await res.text());
           const p = parsePoints(await res.arrayBuffer());
           if (mine.signal.aborted) return;
-          p.colors = pointColors(p, viz);
+          // drawn once its colors are ready (a color layer's pixels take a
+          // moment): the points before stay up meanwhile
+          const got = await drawColors(p, viz, ctx.store.get().layers || []);
+          if (mine.signal.aborted) return;
+          p.colors = got.colors;
+          colorNote = got.note;
           last = p;
           render();
           const more = i < budgets.length - 1;
           const legend = p.n ? lidarLegend(viz, r.name, p.head) : null;
           if (legend) ctx.setLegend(r, legend);
-          if (p.n && viz.color && typeof viz.color === "object") recolor(p, mine.signal);
-          if (ctx.setNote) ctx.setNote(r, p.n ? `${p.n.toLocaleString("en-US")} points${more ? ", loading more" : p.head.thinned ? " (thinned to fit; zoom in for all)" : ""}` : "No lidar points in this view");
+          const count = p.n ? `${p.n.toLocaleString("en-US")} points${more ? ", loading more" : p.head.thinned ? " (thinned to fit; zoom in for all)" : ""}` : "No lidar points in this view";
+          if (ctx.setNote) ctx.setNote(r, colorNote ? `${count}. ${colorNote}` : count);
           if (!p.n || !p.head.thinned) break; // the preview already has every point
         }
         ctx.setLoading(r, false);

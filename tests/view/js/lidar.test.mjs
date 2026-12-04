@@ -3,7 +3,7 @@
 // becomes a layer the plug-in draws.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parsePoints, pointColors, lidarLegend, pointsUrl, passes, ASPRS_CLASSES, lidarPlugin } from "../../../src/georest/view/static/js/plugins/lidar.js";
+import { parsePoints, pointColors, lidarLegend, pointsUrl, passes, ASPRS_CLASSES, lidarPlugin, queryRadius } from "../../../src/georest/view/static/js/plugins/lidar.js";
 import { pluginFor } from "../../../src/georest/view/static/js/plugins/index.js";
 import { createStore } from "../../../src/georest/view/static/js/state.js";
 import { createMapApi } from "../../../src/georest/view/static/js/api.js";
@@ -523,6 +523,7 @@ test("the side view can be colored six ways: the map's colors, elevation, height
   const ret = side.data.figureFor({ color: "return_number", view: "2d" });
   assert.deepEqual(ret.traces.map((t) => t.name), ["1st return", "2nd return", "3rd return"]);
   assert.deepEqual(ret.traces[0].y, [1712]);
+  side.data.figureFor({ color: "map", view: "2d" }); // the choice is kept: back to the defaults
 });
 
 test("the side view turns into a 3D point cloud at true scale", async () => {
@@ -538,6 +539,7 @@ test("the side view turns into a 3D point cloud at true scale", async () => {
   assert.match(f.layout.scene.zaxis.title.text, /Elevation/);
   // the class legend works in 3D too
   assert.equal(side.data.figureFor({ color: "classification", view: "3d" }).traces[0].type, "scatter3d");
+  side.data.figureFor({ color: "map", view: "2d" });
 });
 
 test("the map's colors are the layer's: a layer colored by another layer gives the points that layer's pixels", async () => {
@@ -559,4 +561,61 @@ test("a query on a layer colored by another layer reads that layer's tiles under
   const [side] = await lidarPlugin.query(null, layer, { lat: 40.002, lng: -105.296 }, { fetch: fakeFetch, zoom: 18, layers: [naip, layer], pixels: red });
   assert.ok(urls.length > 0 && urls.every((u) => u.startsWith("tile/")));
   assert.deepEqual(side.data.traces[0].marker.color, ["rgb(200,0,0)", "rgb(200,0,0)", "rgb(200,0,0)"]);
+});
+
+test("in 3D a lidar query's mark is the circle it reads", () => {
+  const mark = { lat: 40.002, lng: -105.296, radius: 4.6, shape: "circle", boxColor: "#ffff00", pin: "#ff834c", pinEdge: "#ffffff" };
+  const out = layers3d(fakeDeck, { exaggeration: 1, relief: true, base: "imagery", mark, markZ: 1910 }, [], new Map(), 1650);
+  const path = out.find((l) => l.kind === "PathLayer").props.data[0].path;
+  assert.ok(path.length > 24);
+  for (const [lng, lat] of path) {
+    const m = Math.hypot((lng + 105.296) * 111320 * Math.cos((40.002 * Math.PI) / 180), (lat - 40.002) * 111320);
+    assert.ok(Math.abs(m - 4.6) < 0.01, String(m));
+  }
+});
+
+test("the side view's color and view stay chosen from one query to the next", async () => {
+  const { lidarResults } = await import("../../../src/georest/view/static/js/plugins/lidar.js");
+  const layer = { id: "l1", name: "Lidar", viz: {} };
+  const [side] = lidarResults(layer, COLUMN, {});
+  side.data.figureFor({ color: "classification", view: "3d" }); // the buttons ask for a figure
+  const [next] = lidarResults(layer, COLUMN, {});
+  assert.deepEqual(next.data.menus.map((m) => m.value), ["classification", "3d"]);
+  assert.equal(next.data.traces[0].type, "scatter3d");
+  assert.equal(next.data.traces[0].name, "Ground");
+  next.data.figureFor({ color: "map", view: "2d" }); // back to the defaults, for the other tests
+});
+
+test("hovering a point shows its elevation, height above ground, intensity and return, the colored one first", async () => {
+  const { lidarResults } = await import("../../../src/georest/view/static/js/plugins/lidar.js");
+  const [side] = lidarResults({ id: "l1", name: "Lidar", viz: {} }, COLUMN, {});
+  const t = side.data.figureFor({ color: "intensity", view: "2d" }).traces[0];
+  assert.deepEqual(t.customdata[1], [1712, 12, 20, 1]);
+  const lines = t.hovertemplate.split("<br>");
+  assert.match(lines[1], /Intensity/);
+  for (const w of ["Elevation", "Height above ground", "Return"]) assert.ok(t.hovertemplate.includes(w), w);
+  const t3 = side.data.figureFor({ color: "map", view: "3d" }).traces[0];
+  assert.ok(t3.hovertemplate.includes("Height above ground"));
+  side.data.figureFor({ color: "map", view: "2d" });
+});
+
+test("a lidar layer marks its query with the column it reads", () => {
+  assert.equal(lidarPlugin.markRadius({}, { lat: 40.002, lng: -105.296 }, 18), queryRadius(40.002, 18));
+});
+
+test("points in another layer's colors are first drawn in them, never in elevation colors first", async () => {
+  const { drawColors } = await import("../../../src/georest/view/static/js/plugins/lidar.js");
+  const p = parsePoints(encode(HEAD, PTS));
+  const naip = { id: "naip", item: (t, z) => `tile/${z}/${t.x}/${t.y}` };
+  const red = async () => ({ width: 1, height: 1, data: new Uint8Array([200, 0, 0, 255]) });
+  // the colors drawn first are the layer's: draw waits for them
+  const got = await drawColors(p, { color: { layer: "naip" } }, [naip], red);
+  assert.deepEqual(Array.from(got.colors.slice(0, 4)), [200, 0, 0, 255]);
+  assert.equal(got.note, null);
+  // no such tile layer: elevation colors, and a note saying so
+  const none = await drawColors(p, { color: { layer: "gone" } }, [], red);
+  assert.deepEqual(Array.from(none.colors), Array.from(pointColors(p, { color: "height" })));
+  assert.match(none.note, /elevation/);
+  // an attribute: its colors, at once
+  assert.deepEqual(Array.from((await drawColors(p, { color: "intensity" }, [], red)).colors), Array.from(pointColors(p, { color: "intensity" })));
 });

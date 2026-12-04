@@ -586,8 +586,21 @@ export function createQueryTool(engine, store, opts = {}) {
     if (store.get().queryMark) store.set({ queryMark: null }, "query-mark");
   }
 
-  // port of addClickMarker: the query box is the point buffered by plotRadius, bounded.
-  function drawMarks(point, query) {
+  // The circle every queried layer reads, when each one's plug-in says
+  // (lidar's column): the widest of them, in meters; else null.
+  function markCircle(layers, point) {
+    const targets = queryableLayers(layers);
+    if (!targets.length) return null;
+    const radii = targets.map((l) => {
+      const pl = pluginFor(l.kind);
+      return pl && typeof pl.markRadius === "function" ? pl.markRadius(l, point, gmap.getZoom()) : null;
+    });
+    return radii.every((r) => Number.isFinite(r) && r > 0) ? Math.max(...radii) : null;
+  }
+
+  // port of addClickMarker: the query box is the point buffered by plotRadius,
+  // bounded; a circle instead when the layers read one (lidar's column).
+  function drawMarks(point, query, layers) {
     clearMarks();
     const c = colors();
     pin = new g.Marker({
@@ -597,10 +610,13 @@ export function createQueryTool(engine, store, opts = {}) {
       zIndex: 4000,
       icon: { path: g.SymbolPath.CIRCLE, scale: 7, fillColor: c.pin, fillOpacity: 1, strokeColor: c.pinEdge, strokeWeight: 3 },
     });
-    const r = plotRadius(query);
+    const circle = markCircle(layers || [], point);
+    const r = circle || plotRadius(query);
     const dLat = r / 111320;
     const dLng = r / (111320 * Math.cos((point.lat * Math.PI) / 180));
-    box = new g.Rectangle({
+    const style = { map: gmap, clickable: false, strokeColor: query.boxColor || DEFAULT_BOX_COLOR, strokeWeight: 2, fillOpacity: 0, zIndex: 3500 };
+    if (circle) box = new g.Circle({ ...style, center: { lat: point.lat, lng: point.lng }, radius: r });
+    else box = new g.Rectangle({
       map: gmap,
       clickable: false,
       bounds: { north: point.lat + dLat, south: point.lat - dLat, east: point.lng + dLng, west: point.lng - dLng },
@@ -610,7 +626,7 @@ export function createQueryTool(engine, store, opts = {}) {
       zIndex: 3500,
     });
     // the same mark for views other than this map (lidar's 3D view draws it)
-    store.set({ queryMark: { lat: point.lat, lng: point.lng, radius: r, boxColor: query.boxColor || DEFAULT_BOX_COLOR, pin: c.pin, pinEdge: c.pinEdge } }, "query-mark");
+    store.set({ queryMark: { lat: point.lat, lng: point.lng, radius: r, shape: circle ? "circle" : "box", boxColor: query.boxColor || DEFAULT_BOX_COLOR, pin: c.pin, pinEdge: c.pinEdge } }, "query-mark");
   }
 
   function orderedLayers(s) {
@@ -624,8 +640,8 @@ export function createQueryTool(engine, store, opts = {}) {
     const point = toPoint(latLng);
     lastPoint = point;
     const s = store.get();
-    drawMarks(point, s.query);
     const layers = orderedLayers(s);
+    drawMarks(point, s.query, layers);
     const rank = new Map(layers.map((l, i) => [l.id, i]));
     store.set({ results: [], where: formatPoint(point), querying: true }, "query-start");
     if (!queryableLayers(layers).length) {

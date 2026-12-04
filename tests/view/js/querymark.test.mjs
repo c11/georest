@@ -37,3 +37,22 @@ test("a query's pin and box are in the store as queryMark, and cleared with them
   store.set({ tool: null });
   assert.equal(store.get().queryMark, null);
 });
+
+test("a lidar query is marked by the circle it reads, not the raster box", async () => {
+  const { g, made } = fakeGoogle();
+  g.Circle = class { constructor(o) { this.o = o; this.circle = true; made.push(this); } setMap(m) { this.map = m; } };
+  const listeners = {};
+  const gmap = { addListener: (k, fn) => (listeners[k] = fn), getZoom: () => 18, getBounds: () => null, getDiv: () => null };
+  const store = createStore();
+  const lidar = { id: "l1", kind: "lidar", visible: true, queryable: true };
+  store.set({ tool: "query", layers: [lidar], order: ["l1"] });
+  createQueryTool({ gmap, layers: { queryTarget: async () => null } }, store, { google: g, colors: () => ({ pin: "#ff834c", pinEdge: "#fff", selection: "#ff834c" }) });
+  await listeners.click({ latLng: { lat: () => 40.002, lng: () => -105.296 } });
+  const { queryRadius } = await import("../../../src/georest/view/static/js/plugins/lidar.js");
+  const m = store.get().queryMark;
+  assert.equal(m.shape, "circle");
+  assert.equal(m.radius, queryRadius(40.002, 18)); // about 4.6 m, not the 15 m box
+  const circle = made.find((x) => x.circle);
+  assert.ok(circle && circle.o.radius === m.radius && circle.o.center.lat === 40.002);
+  assert.ok(!made.some((x) => x.o && x.o.bounds)); // no box
+});
