@@ -25,12 +25,40 @@ def test_the_lidar_notebook_runs(tmp_path, monkeypatch):
     assert not errors
 
 
-def test_the_notebook_shows_every_coloring_and_both_drapes():
+def _code():
     nb = nbformat.read(str(NOTEBOOK), as_version=4)
-    code = "\n".join(c.source for c in nb.cells if c.cell_type == "code")
+    return "\n".join(c.source for c in nb.cells if c.cell_type == "code")
+
+
+def test_the_notebook_shows_every_coloring_and_both_drapes():
+    code = _code()
     for color in ('"elevation"', '"intensity"', '"classification"', '"height_above_ground"'):
         assert f'"color": {color}' in code, color
-    assert '{"color": naip}' in code and '"show": "surface"' in code
+    assert '{"color": naip_layer}' in code and '"show": "surface"' in code
+    # draped from imagery, land cover, and the lidar's own canopy raster, each sampling
+    assert '{"color": cover_layer}' in code and '{"color": chm_layer}' in code
+    for how in ('"bilinear"', '"nearest"'):
+        assert f'"colorSampling": {how}' in code, how
+
+
+def test_the_notebook_starts_from_stac_and_covers_three_places_with_trees():
+    code = _code()
+    assert code.index("stac.find_collections") < code.index("lidar.rasters")  # discovery first
+    assert "stac.search" in code and "stac.assets" in code
+    for place in ("Hoh Rainforest", "Flagstaff Mountain", "Downtown Denver"):
+        assert place in code, place
+    assert "lidar.trees(" in code and "t.crowns" in code and "t.points" in code
+    assert ".column(" in code and ".within(" in code
+    assert 'collection="CO_DenverDNC_2008"' in code  # choosing a campaign
+
+
+def test_every_notebook_map_has_layers_that_are_not_lidar():
+    """Lidar works with the rest: each map also has imagery or land cover."""
+    nb = nbformat.read(str(NOTEBOOK), as_version=4)
+    maps = [c.source for c in nb.cells if c.cell_type == "code" and "Map.view()" in c.source]
+    assert len(maps) >= 5
+    for src in maps:
+        assert "naip[" in src or "cover[" in src, src[:80]
 
 
 def test_the_notebook_has_no_numbered_sections_or_em_dashes():
