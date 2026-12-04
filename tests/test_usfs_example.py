@@ -82,6 +82,12 @@ class ExampleNotebookTest(unittest.TestCase):
         self.assertIn("'classProperty': 'species'", cell)
         self.assertGreaterEqual(code.count("Map.view()"), 7)
 
+    def test_plots_are_charted_in_a_drawn_area_as_classes_sums_and_numbers(self):
+        cell = next(c for c in _cells("code") if "turnOnUserDefinedAreaCharting" in c and "contribution" in c)
+        self.assertIn("'chartField': 'species'", cell)
+        self.assertIn("'chartStatistic': 'sum', 'chartValueField': 'contribution'", cell)
+        self.assertIn("'chartField': 'short tons of carbon per acre'", cell)
+
     def test_an_estimate_is_mapped_with_its_uncertainty(self):
         code = "\n".join(_cells("code"))
         self.assertIn("unreliable", code)
