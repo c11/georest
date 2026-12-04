@@ -73,6 +73,12 @@ class ExampleNotebookTest(unittest.TestCase):
         self.assertIn("error_x", code)  # errors drawn, not only numbers
         self.assertGreaterEqual(code.count("Map.view()"), 6)
 
+    def test_it_maps_each_plots_dominant_species_in_its_own_color(self):
+        code = "\n".join(_cells("code"))
+        self.assertRegex(code, r"plot_values\([^)]*rselected='Species'")
+        self.assertIn("SPECIES_COLORS", code)
+        self.assertGreaterEqual(code.count("Map.view()"), 7)
+
     def test_an_estimate_is_mapped_with_its_uncertainty(self):
         code = "\n".join(_cells("code"))
         self.assertIn("unreliable", code)
