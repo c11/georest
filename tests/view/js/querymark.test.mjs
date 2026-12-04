@@ -56,3 +56,22 @@ test("a lidar query is marked by the circle it reads, not the raster box", async
   assert.ok(circle && circle.o.radius === m.radius && circle.o.center.lat === 40.002);
   assert.ok(!made.some((x) => x.o && x.o.bounds)); // no box
 });
+
+test("a queried vector feature is marked by a cyan halo, a point by a ring, never Google's default pin", async () => {
+  const { g } = fakeGoogle();
+  const styles = [];
+  const Data = class { constructor() {} setStyle(s) { styles.push(s); } setMap() {} addGeoJson() {} forEach() {} remove() {} };
+  g.Data = Data;
+  const listeners = {};
+  const gmap = { addListener: (k, fn) => (listeners[k] = fn), getZoom: () => 18, getBounds: () => null, getDiv: () => null };
+  const store = createStore();
+  store.set({ tool: "query", layers: [], order: [] });
+  createQueryTool({ gmap, layers: { queryTarget: async () => null } }, store, { google: g, colors: () => ({ pin: "#ff834c", pinEdge: "#fff", selection: "#ff834c" }) });
+  const st = styles.find((s) => s.zIndex === 3000); // the queried features' overlay
+  assert.equal(st.strokeColor.toLowerCase(), "#00ffff");
+  assert.ok(st.strokeWeight >= 3);
+  assert.equal(st.fillOpacity, 0);
+  assert.ok(st.icon && st.icon.path === g.SymbolPath.CIRCLE, "points get a ring, not the default pin");
+  assert.equal(st.icon.strokeColor.toLowerCase(), "#00ffff");
+  assert.equal(st.icon.fillOpacity, 0);
+});

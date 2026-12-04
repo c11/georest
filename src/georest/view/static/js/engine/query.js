@@ -23,6 +23,8 @@ import { pluginFor } from "../plugins/index.js";
 const DEFAULT_PLOT_RADIUS = 15;
 // port of 1variables.js clickBoundsColor
 const DEFAULT_BOX_COLOR = "#FF0";
+//: a queried vector feature's halo
+const SELECTED_HALO = "#00FFFF";
 // port of 1variables.js yLabelMaxTotalLines
 const Y_LABEL_MAX_TOTAL_LINES = 18;
 const VECTOR_TYPES = ["geeVectorImage", "geeVector"];
@@ -572,9 +574,12 @@ export function createQueryTool(engine, store, opts = {}) {
   let pin = null;
   let box = null;
   let lastPoint = null;
-  // port of 4map-manager.js queryGeoJSON (yellow outline of queried features)
+  // port of 4map-manager.js queryGeoJSON: the queried features, marked by a
+  // cyan halo (an outline; a ring around a point, which Google would
+  // otherwise mark with its default pin beside the query's own marker)
   const queried = new g.Data({ map: gmap });
-  queried.setStyle({ strokeColor: DEFAULT_BOX_COLOR, fillOpacity: 0, strokeWeight: 2, clickable: false, zIndex: 3000 });
+  queried.setStyle({ strokeColor: SELECTED_HALO, fillOpacity: 0, strokeWeight: 3, clickable: false, zIndex: 3000,
+    icon: { path: g.SymbolPath.CIRCLE, scale: 8, fillOpacity: 0, strokeColor: SELECTED_HALO, strokeWeight: 3 } });
   const info = new g.InfoWindow({ maxWidth: 350 });
 
   function clearMarks() {

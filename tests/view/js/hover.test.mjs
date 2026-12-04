@@ -54,3 +54,14 @@ test("the Query hint says click, not double-click", () => {
   assert.doesNotMatch(hint, /double/i);
   assert.match(hintFor("query", true), /^Tap the map/);
 });
+
+test("a layer colored by a property names a feature by that property's value (FIA plots: their species)", () => {
+  const plots = flatten({ type: "FeatureCollection", features: [{ type: "Feature", id: 1,
+    geometry: { type: "Point", coordinates: [-122, 44] }, properties: { plot: "p1", species: "Douglas-fir (Pseudotsuga menziesii)" } }] });
+  const layer = { id: "sp", name: "FIA plots by dominant species", viz: { classProperty: "species" } };
+  const hit = topHit([{ layer, parts: plots }], { lng: -122, lat: 44 }, 10);
+  assert.equal(hit.name, "Douglas-fir (Pseudotsuga menziesii)");
+  // a name field still comes first; no class value, the layer name
+  assert.equal(hoverName({ name: "Plot 7", species: "x" }, { classProperty: "species", layerName: "L" }), "Plot 7");
+  assert.equal(hoverName({ plot: "p2" }, { classProperty: "species", layerName: "L" }), "L");
+});
