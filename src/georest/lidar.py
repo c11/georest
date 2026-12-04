@@ -529,6 +529,43 @@ def _flood(height, canopy, rows, cols):
     return labels
 
 
+def _find_trees(chm, cell, min_height, window):
+    """:func:`trees`' two steps on a canopy height grid (meters, no NaN) of
+    ``cell`` meters: the tops' rows, columns and heights, and the crowns'
+    labels (0 where no crown; top i's crown is i + 1)."""
+    import numpy as np
+    from scipy import ndimage
+    k = np.array([[1, 2, 1], [2, 4, 2], [1, 2, 1]], "float32") / 16
+    smooth = ndimage.convolve(chm, k, mode="nearest")
+    # the radius each cell looks around, in half-meter steps, and the
+    # highest smoothed canopy within each radius used
+    radius = np.round(np.asarray(window(smooth), "float64") * 2) / 2
+    if radius.ndim == 0:
+        radius = np.full(chm.shape, float(radius))
+    top = np.zeros(chm.shape, bool)
+    canopy = smooth >= min_height
+    for r in np.unique(radius[canopy]):
+        n = max(1, int(np.ceil(r / cell)))
+        yy, xx = np.mgrid[-n:n + 1, -n:n + 1]
+        disk = np.hypot(xx, yy) * cell <= r
+        here = canopy & (radius == r)
+        top |= here & (smooth >= ndimage.maximum_filter(smooth, footprint=disk, mode="constant", cval=0) - 1e-6)
+    # a flat top is several equal cells: one tree, at its middle
+    groups, n_tops = ndimage.label(top, np.ones((3, 3)))
+    if n_tops:
+        rows, cols = np.array(ndimage.center_of_mass(top, groups, range(1, n_tops + 1))).round().astype(int).T
+    else:
+        rows = cols = np.zeros(0, int)
+    # each top's height: the tallest return around it (the smoothing lowers a peak)
+    tallest = ndimage.maximum_filter(chm, size=3)
+    heights = tallest[rows, cols] if n_tops else np.zeros(0)
+    keep = heights >= min_height
+    rows, cols, heights = rows[keep], cols[keep], heights[keep]
+    # crowns: flood down from the tops over the inverted canopy
+    labels = _flood(smooth, chm >= min_height, rows, cols)
+    return rows, cols, heights, labels
+
+
 def trees(source, min_height=2.0, window=tree_window):
     """Tree tops and crowns from a canopy height model: the lidar's height
     above ground on a grid (``lidar.rasters``).
@@ -573,34 +610,7 @@ def trees(source, min_height=2.0, window=tree_window):
         ground = np.where(np.isfinite(ground), ground, np.nanmedian(ground))
     chm = np.where(np.isfinite(chm), chm, 0).astype("float32")
     cell = abs(transform.a)
-    k = np.array([[1, 2, 1], [2, 4, 2], [1, 2, 1]], "float32") / 16
-    smooth = ndimage.convolve(chm, k, mode="nearest")
-    # the radius each cell looks around, in half-meter steps, and the
-    # highest smoothed canopy within each radius used
-    radius = np.round(np.asarray(window(smooth), "float64") * 2) / 2
-    if radius.ndim == 0:
-        radius = np.full(chm.shape, float(radius))
-    top = np.zeros(chm.shape, bool)
-    canopy = smooth >= min_height
-    for r in np.unique(radius[canopy]):
-        n = max(1, int(np.ceil(r / cell)))
-        yy, xx = np.mgrid[-n:n + 1, -n:n + 1]
-        disk = np.hypot(xx, yy) * cell <= r
-        here = canopy & (radius == r)
-        top |= here & (smooth >= ndimage.maximum_filter(smooth, footprint=disk, mode="constant", cval=0) - 1e-6)
-    # a flat top is several equal cells: one tree, at its middle
-    groups, n_tops = ndimage.label(top, np.ones((3, 3)))
-    if n_tops:
-        rows, cols = np.array(ndimage.center_of_mass(top, groups, range(1, n_tops + 1))).round().astype(int).T
-    else:
-        rows = cols = np.zeros(0, int)
-    # each top's height: the tallest return around it (the smoothing lowers a peak)
-    tallest = ndimage.maximum_filter(chm, size=3)
-    heights = tallest[rows, cols] if n_tops else np.zeros(0)
-    keep = heights >= min_height
-    rows, cols, heights = rows[keep], cols[keep], heights[keep]
-    # crowns: flood down from the tops over the inverted canopy
-    labels = _flood(smooth, chm >= min_height, rows, cols)
+    rows, cols, heights, labels = _find_trees(chm, cell, min_height, window)
     areas = np.bincount(labels.ravel(), minlength=len(rows) + 1)[1:] * cell * cell
     xs, ys = rasterio.transform.xy(transform, rows, cols) if len(rows) else ([], [])
     lon, lat = rasterio.warp.transform(crs, "EPSG:4326", list(np.atleast_1d(xs)), list(np.atleast_1d(ys))) \
@@ -642,6 +652,160 @@ def trees(source, min_height=2.0, window=tree_window):
                                                "coordinates": [float(tops["lon"][i]), float(tops["lat"][i]), *top_z(i)]},
                "properties": props(i)} for i in range(len(tops))]
     return Trees(tops, {"type": "FeatureCollection", "features": crowns}, {"type": "FeatureCollection", "features": points})
+
+
+#: the home ignition zones (NFPA's and CAL FIRE's): 0-5, 5-30 and 30-100 ft
+#: from a structure, with their outer edges in meters
+HOME_ZONES = (("0-5 ft", 1.524), ("5-30 ft", 9.144), ("30-100 ft", 30.48))
+
+
+class Zones:
+    """What :func:`home_ignition_zones` measured.
+
+    Attributes:
+        table: A ``pandas.DataFrame``, one row per structure: its own
+            properties, ``nearest_tree_m``, and for each zone k (0, 1, 2):
+            ``cover_k`` (the share of the zone under canopy), ``tallest_k``
+            (meters) and, when points were given, ``ladder_k``.
+        rings: The zones as GeoJSON polygons, one per structure and zone,
+            with ``zone``, ``canopy_cover``, ``tallest_m`` and ``ladder``.
+        structures: The structures as given, with ``nearest_tree_m`` and the
+            zones' measures added to their properties.
+    """
+
+    def __init__(self, table, rings, structures):
+        self.table, self.rings, self.structures = table, rings, structures
+
+    def __repr__(self):
+        return f"<Zones: {len(self.table)} structures>"
+
+
+def home_ignition_zones(source, structures, points=None, min_height=2.0, ladder=(1.0, 4.0)):
+    """The vegetation around each structure, zone by zone: what wildfire
+    defensible-space guidance asks about, measured from lidar.
+
+    For each structure and each home ignition zone (:data:`HOME_ZONES`: 0-5,
+    5-30 and 30-100 ft from its walls):
+
+    - **canopy cover**: the share of the zone under tree crowns at least
+      ``min_height`` meters tall (found as :func:`trees` finds them), the
+      roofs taken out: footprints, and eaves (within 2 m of a footprint, at
+      its roof's height within 1.5 m);
+    - **tallest**: the tallest vegetation in the zone, meters;
+    - **ladder fuels** (with ``points``): of the returns over ``ladder[0]``
+      meters, the share under ``ladder[1]``: shrubs and low branches that
+      carry a ground fire up into the crowns;
+
+    and the distance from its walls to the nearest tree. Structures are not
+    vegetation: every footprint, to each cell it touches, is left out, so a
+    neighbor's roof does not count as canopy. The measures are what
+    they are; what counts as too much depends on the guidance followed.
+
+    Args:
+        source: A COG from :func:`rasters` (its ``height_above_ground``
+            band), the dict ``rasters`` returns, or ``(heights, transform,
+            crs)``.
+        structures: GeoJSON polygons in degrees (a FeatureCollection), such
+            as building footprints from FEMA's USA Structures.
+        points: A :class:`LidarPoints` over the area, for ladder fuels.
+        min_height: The lowest vegetation counted as canopy, meters.
+        ladder: The ladder fuel layer's bottom and top, meters.
+
+    Returns:
+        :class:`Zones`: ``table`` (a DataFrame), ``rings`` and
+        ``structures`` (GeoJSON).
+    """
+    import copy
+
+    import numpy as np
+    import pandas as pd
+    import rasterio.features
+    import rasterio.warp
+    from rasterio.windows import Window, transform as window_transform
+    from scipy import ndimage
+
+    chm, _, transform, crs = _canopy_grid(source)
+    chm = np.where(np.isfinite(chm), chm, 0).astype("float32")
+    cell = abs(transform.a)
+    feats = structures["features"] if structures.get("type") == "FeatureCollection" else [structures]
+    geoms = [rasterio.warp.transform_geom("EPSG:4326", crs, f["geometry"]) for f in feats]
+    built = rasterio.features.rasterize([(g, i + 1) for i, g in enumerate(geoms)], out_shape=chm.shape,
+                                        transform=transform, fill=0, all_touched=True, dtype="int32") \
+        if geoms else np.zeros(chm.shape, "int32")
+    # vegetation: the crowns of trees (lidar.trees' method), with the roofs
+    # taken out first: the footprints, and their eaves (cells within 2 m of a
+    # footprint at its roof's height, within 1.5 m: eaves past the walls,
+    # footprints drawn small). A tree beside a house stands over its roof;
+    # its branches at roof height by the wall go with the eaves, so zone 0
+    # errs low, not high.
+    footprints = built > 0
+    roofs = footprints
+    ids = np.arange(1, len(geoms) + 1)
+    roof_h = np.concatenate([[np.nan], ndimage.median(chm, built, ids) if len(ids) else []])
+    near = ndimage.grey_dilation(built, size=(2 * int(np.ceil(2 / cell)) + 1,) * 2)
+    eaves = (near > 0) & ~roofs & (np.abs(chm - roof_h[near]) <= 1.5)
+    roofs = roofs | eaves
+    rows_t, cols_t, _, crowns = _find_trees(np.where(roofs, 0, chm).astype("float32"), cell, min_height, tree_window)
+    keep_ids = np.ones(len(rows_t) + 1, bool)
+    keep_ids[0] = False
+    tree = keep_ids[crowns] & ~roofs
+
+    above = low = None
+    if points is not None:  # returns per cell over the ladder's bottom, and within it
+        w, s, e, n = rasterio.warp.transform_bounds(crs, "EPSG:4326", *rasterio.transform.array_bounds(*chm.shape, transform))
+        pts = _points_in(points, (w, s, e, n), max(MIN_SPACING, cell / 2))
+        xs, ys = rasterio.warp.transform("EPSG:4326", crs, list(np.asarray(pts["x"])), list(np.asarray(pts["y"])))
+        c, r = ~transform * (np.asarray(xs), np.asarray(ys))
+        c, r = np.floor(c).astype(int), np.floor(r).astype(int)
+        hag = np.asarray(pts["hag"])
+        inside = (r >= 0) & (r < chm.shape[0]) & (c >= 0) & (c < chm.shape[1]) & (hag > ladder[0])
+        flat = r[inside] * chm.shape[1] + c[inside]
+        above = np.bincount(flat, minlength=chm.size).reshape(chm.shape)
+        low = np.bincount(flat[hag[inside] < ladder[1]], minlength=chm.size).reshape(chm.shape)
+
+    pad = int(np.ceil(HOME_ZONES[-1][1] / cell)) + 1
+    rows, rings = [], []
+    out_structures = copy.deepcopy(structures if structures.get("type") == "FeatureCollection"
+                                   else {"type": "FeatureCollection", "features": [structures]})
+    for i, f in enumerate(feats):
+        rr, cc = np.nonzero(built == i + 1)
+        row = dict(f.get("properties") or {})
+        if not len(rr):  # outside the grid
+            rows.append(row)
+            continue
+        r0, r1 = max(rr.min() - pad, 0), min(rr.max() + pad + 1, chm.shape[0])
+        c0, c1 = max(cc.min() - pad, 0), min(cc.max() + pad + 1, chm.shape[1])
+        sl = (slice(r0, r1), slice(c0, c1))
+        mine = built[sl] == i + 1
+        dist = ndimage.distance_transform_edt(~mine, sampling=cell)  # from its walls, meters
+        trees = tree[sl]
+        row["nearest_tree_m"] = round(float(dist[trees].min()), 2) if trees.any() else float("nan")
+        wt = window_transform(Window(c0, r0, c1 - c0, r1 - r0), transform)
+        lo = 0.0
+        for k, (name, hi) in enumerate(HOME_ZONES):
+            zone = (dist > lo) & (dist <= hi) & ~footprints[sl]  # eaves are in it, as ground
+            cover = float(trees[zone].mean()) if zone.any() else float("nan")
+            tallest = float(chm[sl][zone & trees].max()) if (zone & trees).any() else 0.0
+            lad = float("nan")
+            if above is not None:
+                a = int(above[sl][zone].sum())
+                lad = float(low[sl][zone].sum()) / a if a else float("nan")
+            row[f"cover_{k}"] = round(cover, 4)
+            row[f"tallest_{k}"] = round(tallest, 2)
+            if above is not None:
+                row[f"ladder_{k}"] = round(lad, 4) if lad == lad else lad
+            props = {**(f.get("properties") or {}), "zone": name, "canopy_cover": round(cover, 4),
+                     "tallest_m": round(tallest, 2), **({"ladder": None if lad != lad else round(lad, 4)} if above is not None else {})}
+            for geom, v in rasterio.features.shapes(zone.astype("uint8"), mask=zone, transform=wt):
+                rings.append({"type": "Feature", "geometry": rasterio.warp.transform_geom(crs, "EPSG:4326", geom),
+                              "properties": props})
+            lo = hi
+        out_structures["features"][i]["properties"] = {
+            **(f.get("properties") or {}), **{k: (None if isinstance(v, float) and v != v else v)
+                                               for k, v in row.items() if k not in (f.get("properties") or {})}}
+        rows.append(row)
+    table = pd.DataFrame(rows)
+    return Zones(table, {"type": "FeatureCollection", "features": rings}, out_structures)
 
 
 def _map_tiles(fn, hrefs, workers):

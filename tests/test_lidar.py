@@ -784,3 +784,94 @@ def test_tree_tops_and_crowns_stand_at_their_elevations_when_the_ground_is_known
     # without a ground: plain 2D coordinates
     chm, transform = _canopy()
     assert len(lidar.trees((chm, transform, "EPSG:32613")).points["features"][0]["geometry"]["coordinates"]) == 2
+
+
+# ---------------------------------------------------------------- home ignition zones
+
+def _wui():
+    """A 100 x 100 m canopy in UTM 13N: a 10 x 10 m house in the middle (its
+    roof 6 m up, as lidar sees it), a 15 m tree 5 m east of its wall, and a
+    second 10 m house 40 m west with a tree on its north wall."""
+    import rasterio.warp
+    from rasterio.transform import from_origin
+    yy, xx = np.mgrid[0:100, 0:100] + 0.5
+    chm = np.zeros((100, 100), "float32")
+    chm[45:55, 45:55] = 6  # the house's roof
+    chm = np.maximum(chm, 15 * np.clip(1 - np.hypot(xx - 62, yy - 50) / 3, 0, None))  # crown edge 5 m out from x=55
+    chm[5:15, 5:15] = 6  # the other house, far west and north
+    chm = np.maximum(chm, 10 * np.clip(1 - np.hypot(xx - 10, yy - 3) / 2, 0, None))
+    transform = from_origin(476000, 4430100, 1, 1)
+
+    def footprint(c0, r0, size):
+        xs = [476000 + c0, 476000 + c0 + size]
+        ys = [4430100 - r0, 4430100 - r0 - size]
+        ring = [(xs[0], ys[0]), (xs[1], ys[0]), (xs[1], ys[1]), (xs[0], ys[1]), (xs[0], ys[0])]
+        lon, lat = rasterio.warp.transform("EPSG:32613", "EPSG:4326", [p[0] for p in ring], [p[1] for p in ring])
+        return {"type": "Feature", "properties": {"name": f"house {c0}"},
+                "geometry": {"type": "Polygon", "coordinates": [list(map(list, zip(lon, lat)))]}}
+    homes = {"type": "FeatureCollection", "features": [footprint(45, 45, 10), footprint(5, 5, 10)]}
+    return chm, transform, homes
+
+
+def test_home_ignition_zones_measure_the_canopy_around_each_structure():
+    chm, transform, homes = _wui()
+    z = lidar.home_ignition_zones((chm, transform, "EPSG:32613"), homes)
+    t = z.table
+    assert len(t) == 2 and list(t["name"]) == ["house 45", "house 5"]
+    middle = t.iloc[0]
+    # the tree's crown starts 5 m out: nothing in the first 1.5 m, some of 1.5-9.1 m, less of 9.1-30.5 m
+    assert middle["cover_0"] == 0
+    assert 0 < middle["cover_1"] < 0.5
+    assert 0 < middle["cover_2"] < middle["cover_1"]
+    assert middle["nearest_tree_m"] == pytest.approx(5, abs=1.5)
+    assert middle["tallest_1"] == pytest.approx(13, abs=2.5)  # the tree's top, as the 1 m cells have it
+    # the house's own roof and its neighbor's are not canopy
+    far = t.iloc[1]
+    assert far["cover_0"] > 0  # its tree touches the wall
+    assert far["nearest_tree_m"] < 1.5
+
+
+def test_home_ignition_zones_come_as_rings_to_map():
+    chm, transform, homes = _wui()
+    z = lidar.home_ignition_zones((chm, transform, "EPSG:32613"), homes)
+    assert z.rings["type"] == "FeatureCollection"
+    zones = {f["properties"]["zone"] for f in z.rings["features"]}
+    assert zones == {"0-5 ft", "5-30 ft", "30-100 ft"}
+    f = next(f for f in z.rings["features"] if f["properties"]["zone"] == "5-30 ft" and f["properties"]["name"] == "house 45")
+    assert 0 < f["properties"]["canopy_cover"] < 0.5
+    # each structure, with its measures, for coloring the footprints
+    assert z.structures["features"][0]["properties"]["nearest_tree_m"] == pytest.approx(5, abs=1.5)
+
+
+def test_home_ignition_zones_count_ladder_fuels_from_the_points(point_stand_ins, monkeypatch):
+    """Ladder fuels: of the returns over 1 m in a zone, the share 1 to 4 m up
+    (shrubs and low branches that carry fire into the crowns)."""
+    chm, transform, homes = _wui()
+    import rasterio.warp
+
+    def points(src, box, spacing):
+        # every cell of the middle house's 5-30 ft zone east of it: 3 returns at 2 m, 1 at 12 m
+        xs, ys = np.meshgrid(np.arange(476057.5, 476064.5, 1.0), np.arange(4430045.5, 4430054.5, 1.0))
+        x = np.repeat(xs.ravel(), 4)
+        y = np.repeat(ys.ravel(), 4)
+        hag = np.tile([2.0, 2.0, 2.0, 12.0], xs.size)
+        lon, lat = rasterio.warp.transform("EPSG:32613", "EPSG:4326", list(x), list(y))
+        n = len(hag)
+        return {"x": np.array(lon), "y": np.array(lat), "z": 100 + hag, "hag": hag,
+                "classification": np.full(n, 1, "uint8"), "intensity": np.zeros(n), "return_number": np.ones(n)}
+    monkeypatch.setattr(lidar, "_points_in", points)
+    z = lidar.home_ignition_zones((chm, transform, "EPSG:32613"), homes, points=lidar.LidarPoints(REGION))
+    assert z.table.iloc[0]["ladder_1"] == pytest.approx(0.75, abs=0.01)
+    assert np.isnan(z.table.iloc[1]["ladder_1"])  # no returns over 1 m read there
+
+
+def test_a_roof_wider_than_its_footprint_is_not_a_tree():
+    """Lidar sees eaves past a footprint's walls, and footprints are often
+    drawn a little small: those roof cells are not vegetation. A crown whose
+    top is on a roof is the roof."""
+    chm, transform, homes = _wui()
+    chm[43:57, 43:57] = np.maximum(chm[43:57, 43:57], 6)  # the roof 2 m past the walls all around
+    z = lidar.home_ignition_zones((chm, transform, "EPSG:32613"), homes)
+    middle = z.table.iloc[0]
+    assert middle["cover_0"] == 0
+    assert middle["nearest_tree_m"] == pytest.approx(5, abs=1.5)
