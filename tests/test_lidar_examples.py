@@ -35,6 +35,7 @@ def test_the_notebook_shows_every_coloring_and_both_drapes():
     for color in ('"elevation"', '"intensity"', '"classification"', '"height_above_ground"'):
         assert f'"color": {color}' in code, color
     assert '{"color": naip_layer}' in code and '"show": "surface"' in code
+    assert '"show": "ground"' in code and '"bands": "ground"' in code  # the bare-earth model, in 3D and 2D
     # draped from imagery, land cover, and the lidar's own canopy raster, each sampling
     assert '{"color": cover_layer}' in code and '{"color": chm_layer}' in code
     for how in ('"bilinear"', '"nearest"'):

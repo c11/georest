@@ -203,7 +203,7 @@ test("on relief the camera looks at the ground's height, or it would sit under t
 });
 
 // deck.gl stand-ins that keep what they were made with
-const fakeDeck = Object.fromEntries(["TerrainLayer", "TileLayer", "BitmapLayer", "PointCloudLayer", "_TerrainExtension", "ScatterplotLayer", "PathLayer"].map((name) => [
+const fakeDeck = Object.fromEntries(["TerrainLayer", "TileLayer", "BitmapLayer", "PointCloudLayer", "_TerrainExtension", "ScatterplotLayer", "PathLayer", "GeoJsonLayer"].map((name) => [
   name, class { constructor(props) { this.kind = name; this.props = props; } },
 ]));
 
@@ -663,4 +663,49 @@ test("chart area shows how much of the area is how tall: its canopy heights", as
   assert.ok(out.every((r) => r.title.includes("My area")));
   // a query (a column) has none
   assert.ok(!lidarResults({ id: "l1", name: "Lidar", viz: {} }, COLUMN, {}).some((r) => r.id.endsWith("-lidar-canopy")));
+});
+
+test("in 3D the map's GeoJSON layers are drawn over everything, at their own heights", async () => {
+  const { vectorLayers } = await import("../../../src/georest/view/static/js/plugins/lidar.js");
+  const tops = { id: "tops", name: "Tree tops", kind: "geojson", visible: true, opacity: 1,
+    viz: { strokeColor: "ff3b30", strokeWeight: 2 },
+    item: { type: "FeatureCollection", features: [{ type: "Feature", properties: {}, geometry: { type: "Point", coordinates: [-105.29, 40.0, 1670] } }] } };
+  const crowns = { id: "crowns", name: "Crowns", kind: "geojson", visible: true, opacity: 0.5,
+    viz: { strokeColor: "ffd400", strokeWeight: 1, fillColor: "ffd400", fillOpacity: 0.2 },
+    item: { type: "FeatureCollection", features: [{ type: "Feature", properties: {}, geometry: { type: "Polygon",
+      coordinates: [[[-105.29, 40.0], [-105.289, 40.0], [-105.289, 40.001], [-105.29, 40.0]]] } }] } };
+  const hidden = { ...crowns, id: "h", visible: false };
+  const byUrl = { id: "u", kind: "geojson", visible: true, viz: {}, item: { geojsonUrl: "x.geojson" } };
+  const layers = [crowns, tops, hidden, byUrl];
+  assert.deepEqual(vectorLayers(layers, ["tops", "crowns", "h", "u"]).map((v) => v.id), ["crowns", "tops"]); // bottom first
+  const out = layers3d(fakeDeck, { exaggeration: 2, relief: true, base: "imagery", vectors: vectorLayers(layers, ["tops", "crowns", "h", "u"]) }, [], new Map(), 1650);
+  const geo = out.filter((l) => l.kind === "GeoJsonLayer");
+  assert.equal(geo.length, 2);
+  const [c, t] = geo;
+  // a tree top at its top, exaggerated about the ground as the points are; an outline with no height on the ground
+  assert.deepEqual(t.props.data.features[0].geometry.coordinates, [-105.29, 40.0, 1650 + 20 * 2]);
+  assert.ok(c.props.data.features[0].geometry.coordinates[0].every((q) => q[2] === 1650));
+  assert.equal(t.props.parameters.depthCompare, "always"); // seen through the trees and terrain, as on the 2D map
+  assert.deepEqual(t.props.getLineColor, [255, 59, 48, 255]);
+  assert.deepEqual(c.props.getFillColor, [255, 212, 0, 51]);
+  assert.equal(c.props.opacity, 0.5);
+  assert.equal(c.props.lineWidthMinPixels, 1);
+  // they sit over the points and under the labels and query mark
+  const kinds = out.map((l) => l.kind);
+  assert.ok(kinds.lastIndexOf("GeoJsonLayer") > kinds.indexOf("TerrainLayer"));
+  // without relief, heights are above the view's lowest ground, as the points are
+  const flat = layers3d(fakeDeck, { exaggeration: 1, relief: false, base: "imagery", vectors: vectorLayers(layers, ["tops", "crowns", "h", "u"]) }, [], new Map(), 1650)
+    .filter((l) => l.kind === "GeoJsonLayer");
+  assert.equal(flat[1].props.data.features[0].geometry.coordinates[2], 20);
+  assert.equal(flat[0].props.data.features[0].geometry.coordinates[0][0][2], 0);
+});
+
+test("a lidar layer shown as its bare-earth model in 3D reads the ground tiles", () => {
+  const p = parsePoints(encode(HEAD, PTS));
+  p.colors = pointColors(p, {});
+  const lidar = { base: "http://x", id: "abc", bounds: [-105.3, 40, -105.2, 40.1] };
+  const active = new Map([["l1", { viz: { show: "ground" }, lidar, last: () => p }]]);
+  const out = layers3d(fakeDeck, { exaggeration: 1, relief: true, base: "imagery" }, [], active, 1650);
+  const ground = out.find((l) => String(l.props.elevationData || "").includes("/cog/lidar/"));
+  assert.ok(ground && ground.props.elevationData.includes("/ground/{z}/{x}/{y}.png"));
 });

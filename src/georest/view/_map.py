@@ -877,9 +877,9 @@ class mapper:
         v = {"color": "height", "pointSize": 2, "maxPoints": 300_000, **viz, "collection": src.collection}
         v["color"] = self._lidar_color(v["color"])
         show = v.setdefault("show", "points")
-        if show not in ("points", "surface"):
-            raise ValueError(f"show: 'points' (the default) or 'surface' (the lidar's surface model, in 3D), "
-                             f"not {show!r}")
+        if show not in ("points", "surface", "ground"):
+            raise ValueError(f"show: 'points' (the default), 'surface' (the lidar's surface model: tree tops and "
+                             f"roofs, in 3D) or 'ground' (its bare-earth model, in 3D), not {show!r}")
         how = v.get("colorSampling", "smooth")
         if how not in ("smooth", "bilinear", "nearest"):
             raise ValueError("colorSampling (how a color layer's pixels are read for each point): 'smooth' (the "

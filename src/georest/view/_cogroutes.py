@@ -118,14 +118,15 @@ def lidar_query(sid, what, q, body):
     return _json(src.within(geometry))
 
 
-def lidar_surface(sid, z, x, y):
-    """The lidar's surface model on one web map tile, as Terrarium heights
+def lidar_surface(sid, z, x, y, band="surface"):
+    """The lidar's surface model (``band`` "surface": the highest returns)
+    or bare-earth model ("ground") on one web map tile, as Terrarium heights
     (what a 3D view lays imagery on)."""
     from ..lidar import surface_tile, terrarium_png
     src = LIDAR.get(sid)
     if src is None:
         raise NotFound()
-    png = terrarium_png(surface_tile(src, int(z), int(x), int(y)))
+    png = terrarium_png(surface_tile(src, int(z), int(x), int(y), band=band))
     return 200, png, "image/png", {**CORS, "Cache-Control": TILE_CACHE}
 
 
@@ -271,8 +272,8 @@ def handle(method, path, query, body=None):
             return lidar_points(parts[2], q)
         if len(parts) == 4 and parts[:2] == ["cog", "lidar"] and (method, parts[3]) in (("GET", "column"), ("POST", "area")):
             return lidar_query(parts[2], parts[3], q, body)
-        if method == "GET" and len(parts) == 7 and parts[:2] == ["cog", "lidar"] and parts[3] == "surface":
-            return lidar_surface(parts[2], parts[4], parts[5], parts[6].removesuffix(".png"))
+        if method == "GET" and len(parts) == 7 and parts[:2] == ["cog", "lidar"] and parts[3] in ("surface", "ground"):
+            return lidar_surface(parts[2], parts[4], parts[5], parts[6].removesuffix(".png"), band=parts[3])
         if method == "GET" and parts == ["cog", "point"]:
             return point(q)
         if method == "POST" and parts == ["cog", "stats"]:

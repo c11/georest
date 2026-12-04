@@ -451,11 +451,15 @@ class Trees:
 
     Attributes:
         tops: A ``pandas.DataFrame``, one row per tree: ``lon``, ``lat``,
-            ``height_m`` (the tallest return at its top), ``crown_area_m2``
-            and ``crown_diameter_m`` (the diameter of a circle of that area).
+            ``height_m`` (the tallest return at its top), ``crown_area_m2``,
+            ``crown_diameter_m`` (the diameter of a circle of that area) and,
+            when the ground is known, ``ground_m`` (its elevation).
         crowns: The crowns, a GeoJSON FeatureCollection of polygons with the
-            same properties, for ``Map.addLayer``.
-        points: The tops, a GeoJSON FeatureCollection of points.
+            same properties, for ``Map.addLayer``; their outlines at the
+            ground's elevation when it is known.
+        points: The tops, a GeoJSON FeatureCollection of points; at the top
+            of each tree (ground plus height) when the ground is known, so a
+            3D view draws them there.
     """
 
     def __init__(self, tops, crowns, points):
@@ -466,13 +470,13 @@ class Trees:
 
 
 def _canopy_grid(source):
-    """(canopy heights, transform, crs) from a lidar.rasters COG (its
-    height_above_ground band), rasters' dict of them (the newest), or a
-    ``(array, transform, crs)`` tuple."""
+    """(canopy heights, ground elevations or None, transform, crs) from a
+    lidar.rasters COG (its height_above_ground and ground bands), rasters'
+    dict of them (the newest), or a ``(array, transform, crs)`` tuple."""
     import numpy as np
     if isinstance(source, tuple) and len(source) == 3:
         chm, transform, crs = source
-        return np.asarray(chm, "float32"), transform, crs
+        return np.asarray(chm, "float32"), None, transform, crs
     if isinstance(source, dict):
         source = list(source.values())[-1]
     import rasterio
@@ -482,7 +486,12 @@ def _canopy_grid(source):
             if "height_above_ground" not in names:
                 raise ValueError("no height_above_ground band")
             band = d.read(names.index("height_above_ground") + 1, masked=True)
-            return np.ma.filled(band.astype("float32"), np.nan), d.transform, d.crs
+            ground = None
+            if "ground" in names:
+                ground = np.ma.filled(d.read(names.index("ground") + 1, masked=True).astype("float32"), np.nan)
+                if not np.isfinite(ground).any():
+                    ground = None
+            return np.ma.filled(band.astype("float32"), np.nan), ground, d.transform, d.crs
     except (rasterio.errors.RasterioIOError, ValueError) as e:
         raise ValueError(f"trees: a COG from lidar.rasters (with a height_above_ground band), its dict, or an "
                          f"(array, transform, crs) tuple; {source!r} gave: {e}") from None
@@ -559,7 +568,9 @@ def trees(source, min_height=2.0, window=tree_window):
     import rasterio.warp
     from scipy import ndimage
 
-    chm, transform, crs = _canopy_grid(source)
+    chm, ground, transform, crs = _canopy_grid(source)
+    if ground is not None:  # every cell a ground elevation, for the 3D coordinates
+        ground = np.where(np.isfinite(ground), ground, np.nanmedian(ground))
     chm = np.where(np.isfinite(chm), chm, 0).astype("float32")
     cell = abs(transform.a)
     k = np.array([[1, 2, 1], [2, 4, 2], [1, 2, 1]], "float32") / 16
@@ -597,6 +608,24 @@ def trees(source, min_height=2.0, window=tree_window):
     tops = pd.DataFrame({"lon": np.round(lon, 7), "lat": np.round(lat, 7), "height_m": np.round(heights, 2),
                          "crown_area_m2": np.round(areas, 1),
                          "crown_diameter_m": np.round(2 * np.sqrt(areas / np.pi), 2)})
+    if ground is not None:
+        tops["ground_m"] = np.round(ground[rows, cols], 2) if len(rows) else []
+
+    def ground_at(x, y):  # a CRS position's ground elevation (its cell's)
+        c, r = ~transform * (x, y)
+        return float(ground[min(max(int(r), 0), ground.shape[0] - 1), min(max(int(c), 0), ground.shape[1] - 1)])
+
+    def on_ground(geom):  # the crown's outline at the ground's elevation, in degrees
+        out = rasterio.warp.transform_geom(crs, "EPSG:4326", geom)
+        if ground is None:
+            return out
+        def rings(src, dst):
+            return [[[*d[:2], round(ground_at(*s_[:2]), 2)] for s_, d in zip(rs, rd)] for rs, rd in zip(src, dst)]
+        if geom["type"] == "Polygon":
+            out["coordinates"] = rings(geom["coordinates"], out["coordinates"])
+        else:
+            out["coordinates"] = [rings(ps, pd_) for ps, pd_ in zip(geom["coordinates"], out["coordinates"])]
+        return out
     props = lambda i: {"tree": i + 1, "height_m": float(tops["height_m"][i]),  # noqa: E731
                        "crown_area_m2": float(tops["crown_area_m2"][i]),
                        "crown_diameter_m": float(tops["crown_diameter_m"][i])}
@@ -606,9 +635,11 @@ def trees(source, min_height=2.0, window=tree_window):
     crowns = []
     for v, polys in sorted(shapes.items()):
         geom = {"type": "Polygon", "coordinates": polys[0]} if len(polys) == 1 else {"type": "MultiPolygon", "coordinates": polys}
-        crowns.append({"type": "Feature", "geometry": rasterio.warp.transform_geom(crs, "EPSG:4326", geom),
-                       "properties": props(v - 1)})
-    points = [{"type": "Feature", "geometry": {"type": "Point", "coordinates": [float(tops["lon"][i]), float(tops["lat"][i])]},
+        crowns.append({"type": "Feature", "geometry": on_ground(geom), "properties": props(v - 1)})
+    # a top's point at the top of its tree, when the ground is known
+    top_z = (lambda i: [round(float(tops["ground_m"][i] + tops["height_m"][i]), 2)]) if ground is not None         else (lambda i: [])
+    points = [{"type": "Feature", "geometry": {"type": "Point",
+                                               "coordinates": [float(tops["lon"][i]), float(tops["lat"][i]), *top_z(i)]},
                "properties": props(i)} for i in range(len(tops))]
     return Trees(tops, {"type": "FeatureCollection", "features": crowns}, {"type": "FeatureCollection", "features": points})
 
@@ -656,7 +687,9 @@ def _height_above_ground(lon, lat, z, cls, cell_m):
     """Each point's height over the ground under it: the ground is the mean
     of the ground returns (class 2) in cells ``cell_m`` across, gaps filled
     from their neighbors; without ground returns, the lowest point of each
-    cell. Returns ``(heights, what the ground was)``."""
+    cell. Under each point the ground is interpolated between the four
+    nearest cells' centers (bilinear), so it follows a slope instead of
+    stepping cell to cell. Returns ``(heights, what the ground was)``."""
     import numpy as np
     if not len(z):
         return np.zeros(0, "float32"), "ground returns"
@@ -673,14 +706,35 @@ def _height_above_ground(lon, lat, z, cls, cell_m):
         total = np.bincount(flat[ground], z[ground], minlength=grid.size)
         count = np.bincount(flat[ground], minlength=grid.size)
         grid = np.where(count > 0, total / np.maximum(count, 1), np.nan)
+        # where in its cell the ground returns fall, on average (cells from
+        # the center: -0.5 to 0.5), to move each cell's mean to its center
+        # along the slope; else a slope biases the cells
+        ox = np.bincount(flat[ground], (lon[ground] - lon.min()) / dx - col[ground] - 0.5, minlength=grid.size)
+        oy = np.bincount(flat[ground], (lat[ground] - lat.min()) / dy - row[ground] - 0.5, minlength=grid.size)
+        ox, oy = ox / np.maximum(count, 1), oy / np.maximum(count, 1)
         what = "ground returns"
     else:
         lows = np.full(grid.size, np.inf)
         np.minimum.at(lows, flat, z)
         grid = np.where(np.isfinite(lows), lows, np.nan)
+        ox = oy = np.zeros(grid.size)
         what = "lowest points"
-    grid = _fill_gaps(grid.reshape(shape)).ravel()
-    return (z - grid[flat]).astype("float32"), what
+    grid = _fill_gaps(grid.reshape(shape))
+    if shape[0] > 1 and shape[1] > 1:
+        gy, gx = np.gradient(grid)  # meters of rise per cell
+        grid = grid - gx * ox.reshape(shape) - gy * oy.reshape(shape)
+    # bilinear between cell centers, carried on along the slope past the
+    # edge cells' centers
+    fx = (lon - lon.min()) / dx - 0.5
+    fy = (lat - lat.min()) / dy - 0.5
+    x0 = np.clip(np.floor(fx).astype(int), 0, max(shape[1] - 2, 0))
+    y0 = np.clip(np.floor(fy).astype(int), 0, max(shape[0] - 2, 0))
+    x1 = np.minimum(x0 + 1, shape[1] - 1)
+    y1 = np.minimum(y0 + 1, shape[0] - 1)
+    tx, ty = fx - x0, fy - y0
+    under = (grid[y0, x0] * (1 - tx) * (1 - ty) + grid[y0, x1] * tx * (1 - ty)
+             + grid[y1, x0] * (1 - tx) * ty + grid[y1, x1] * tx * ty)
+    return (z - under).astype("float32"), what
 
 
 class LidarPoints:
@@ -966,10 +1020,11 @@ def _surface_cog(points):
     return _SURFACE_COGS[key]
 
 
-def surface_tile(points, z, x, y, size=256):
-    """The lidar's surface model (the highest return in each cell: tree
-    tops, roofs, open ground) on web map tile ``z/x/y``, in meters, NaN
-    where there is no lidar."""
+def surface_tile(points, z, x, y, size=256, band="surface"):
+    """The lidar's surface model (``band`` "surface": the highest return in
+    each cell: tree tops, roofs, open ground) or its bare-earth model
+    ("ground": the ground returns, gaps filled) on web map tile ``z/x/y``,
+    in meters, NaN where there is no lidar."""
     import numpy as np
     from rio_tiler.errors import TileOutsideBounds
     from rio_tiler.io import Reader
@@ -980,7 +1035,7 @@ def surface_tile(points, z, x, y, size=256):
     path = _surface_cog(points)
     try:
         with Reader(str(path)) as r:
-            img = r.tile(x, y, z, tilesize=size, indexes=PRODUCTS.index("surface") + 1, resampling_method="bilinear")
+            img = r.tile(x, y, z, tilesize=size, indexes=PRODUCTS.index(band) + 1, resampling_method="bilinear")
     except TileOutsideBounds:
         return np.full((size, size), np.nan)
     h = img.data[0].astype("float64")

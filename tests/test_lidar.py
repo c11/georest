@@ -469,6 +469,11 @@ def test_the_surface_model_is_served_as_terrain_tiles(point_stand_ins, monkeypat
     # a tile away from the lidar is all buried
     _, far, _, _ = _cogroutes.handle("GET", f"/cog/lidar/{sid}/surface/{z}/{x + 5}/{y}.png", "")
     assert _terrarium(far).max() < -100
+    # the bare-earth model: the ground under the tree, not its top
+    status, body, _, _ = _cogroutes.handle("GET", f"/cog/lidar/{sid}/ground/{z}/{x}/{y}.png", "")
+    assert status == 200
+    g = _terrarium(body)
+    assert g[g > 0].min() == pytest.approx(100, abs=0.5) and g[g > 0].max() == pytest.approx(100, abs=0.5)
 
 
 # ---------------------------------------------------------------- Map.addLayer with lidar
@@ -730,3 +735,52 @@ def test_points_read_for_one_campaign_are_not_another_campaigns(monkeypatch):
     a, _ = source(2008).read(REGION, 1000)
     b, _ = source(2013).read(REGION, 1000)
     assert set(a["z"]) == {2008.0} and set(b["z"]) == {2013.0}
+
+
+def test_height_above_ground_follows_a_slope_between_cells():
+    """The ground under each point is interpolated between the cells'
+    centers (bilinear), not flat across a cell: on a 50% slope a 10 m tree
+    measures 10 m wherever it stands in its cell."""
+    rng = np.random.default_rng(1)
+    lat0 = 40.0
+    mx = rng.uniform(0, 60, 6000)
+    my = rng.uniform(0, 60, 6000)
+    ground_z = 100 + 0.5 * mx
+    lon = -105 + mx / (111_320 * np.cos(np.radians(lat0)))
+    lat = lat0 + my / 110_540
+    tree = rng.uniform(5, 55, (300, 2))
+    tlon = -105 + tree[:, 0] / (111_320 * np.cos(np.radians(lat0)))
+    tlat = lat0 + tree[:, 1] / 110_540
+    tz = 100 + 0.5 * tree[:, 0] + 10
+    hag, what = lidar._height_above_ground(np.r_[lon, tlon], np.r_[lat, tlat], np.r_[ground_z, tz],
+                                           np.r_[np.full(6000, 2), np.full(300, 5)], 3.0)
+    assert what == "ground returns"
+    assert np.abs(hag[6000:] - 10).max() < 0.2  # flat 3 m cells were off by up to 0.75 m
+    assert np.abs(hag[:6000]).max() < 0.3
+
+
+def test_a_lidar_layer_can_show_its_bare_earth_model_in_3d(point_stand_ins):
+    from georest.view._map import mapper
+    m = mapper()
+    m.addLayer(lidar.LidarPoints(REGION), {"show": "ground"}, "Bare earth (3D)")
+    assert m.document()["layers"][-1]["viz"]["show"] == "ground"
+
+
+def test_tree_tops_and_crowns_stand_at_their_elevations_when_the_ground_is_known(tmp_path):
+    """From lidar.rasters' file (which has the ground): a top's point is at
+    the ground plus its height, a crown's outline on the ground, so a 3D view
+    draws them where they are."""
+    import rasterio
+    path = _canopy(tmp_path)
+    with rasterio.open(path, "r+") as d:
+        d.write(np.full((80, 80), 1650, "float32"), lidar.PRODUCTS.index("ground") + 1)
+    t = lidar.trees(path)
+    top = max(t.points["features"], key=lambda f: f["properties"]["height_m"])
+    assert top["geometry"]["coordinates"][2] == pytest.approx(1650 + 20, abs=0.5)
+    crown = max(t.crowns["features"], key=lambda f: f["properties"]["height_m"])
+    ring = crown["geometry"]["coordinates"][0]
+    assert all(len(c) == 3 and c[2] == pytest.approx(1650, abs=0.5) for c in ring)
+    assert t.tops["ground_m"].max() == pytest.approx(1650, abs=0.5)
+    # without a ground: plain 2D coordinates
+    chm, transform = _canopy()
+    assert len(lidar.trees((chm, transform, "EPSG:32613")).points["features"][0]["geometry"]["coordinates"]) == 2

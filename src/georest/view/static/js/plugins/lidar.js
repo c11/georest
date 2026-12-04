@@ -6,6 +6,7 @@
 
 import { LABELS_STYLE, mapStylesFor, SATELLITE_LABELS_STYLE, TERRAIN_URL, terrariumMeters as terrariumOf } from "../engine/maps.js";
 import { cursorFor } from "../engine/cursor.js";
+import { normVecStyle } from "../engine/viz.js";
 
 //: deck.gl's standalone build, for the 3D view, pinned.
 export const DECK_URL = "https://cdn.jsdelivr.net/npm/deck.gl@9.1.14/dist.min.js";
@@ -817,6 +818,68 @@ export function drapeLayers(layers, orderTopFirst) {
     .map((l) => ({ id: l.id, name: l.name, urlFor: l.item, opacity: l.opacity === undefined || l.opacity === null ? 1 : l.opacity }));
 }
 
+// The visible GeoJSON layers (Map.addLayer with GeoJSON data: tree crowns
+// and tops, boundaries), bottom first, for the 3D view.
+export function vectorLayers(layers, orderTopFirst) {
+  const byId = new Map(layers.map((l) => [l.id, l]));
+  const ids = (orderTopFirst && orderTopFirst.length ? orderTopFirst : layers.map((l) => l.id)).slice().reverse();
+  return ids
+    .map((id) => byId.get(id))
+    .filter((l) => l && l.visible && l.kind === "geojson" && l.item && typeof l.item.type === "string")
+    .map((l) => ({ id: l.id, name: l.name, geojson: l.item, viz: l.viz || {}, opacity: l.opacity === undefined || l.opacity === null ? 1 : l.opacity }));
+}
+
+// A GeoJSON's coordinates for the 3D view: a height (a third coordinate)
+// exaggerated about the ground as the points are; none, on the ground.
+const LIFTED = new WeakMap();
+function lifted(geojson, state, ground) {
+  const key = `${state.exaggeration}|${!!state.relief}|${ground}`;
+  const hit = LIFTED.get(geojson);
+  if (hit && hit.key === key) return hit.data;
+  const z = (h) => (state.relief ? ground + (h === undefined ? 0 : (h - ground) * state.exaggeration)
+    : h === undefined ? 0 : (h - ground) * state.exaggeration);
+  const walk = (c) => (typeof c[0] === "number" ? [c[0], c[1], z(c[2])] : c.map(walk));
+  const geom = (g) => (!g ? g : g.type === "GeometryCollection" ? { ...g, geometries: g.geometries.map(geom) } : { ...g, coordinates: walk(g.coordinates) });
+  const feats = geojson.type === "FeatureCollection" ? geojson.features : geojson.type === "Feature" ? [geojson] : [{ type: "Feature", properties: {}, geometry: geojson }];
+  const data = { type: "FeatureCollection", features: feats.map((f) => ({ ...f, geometry: geom(f.geometry) })) };
+  LIFTED.set(geojson, { key, data });
+  return data;
+}
+
+const colorOf = (c, alpha) => {
+  const hex = String(c || "").replace(/^#/, "");
+  return /^[0-9a-f]{3}([0-9a-f]{3})?$/i.test(hex) ? [...rgb(hex), Math.round(alpha * 255)] : [0, 0, 0, Math.round(alpha * 255)];
+};
+
+// The GeoJSON layers in 3D, styled as on the 2D map (engine/viz.js
+// normVecStyle) and drawn over the terrain and points, as the 2D map draws
+// vectors over its tiles.
+function vectorLayers3d(deck, vectors, state, ground) {
+  if (!deck.GeoJsonLayer) return [];
+  return (vectors || []).map((v) => {
+    const st = normVecStyle(v.viz);
+    const data = lifted(v.geojson, state, ground);
+    const polygons = data.features.some((f) => f.geometry && /Polygon/.test(f.geometry.type));
+    return new deck.GeoJsonLayer({
+      id: "vector-" + v.id,
+      data,
+      stroked: true,
+      filled: true,
+      getLineColor: colorOf(st.strokeColor, st.strokeOpacity),
+      // polygons in their fill; points (drawn as dots) in their stroke color
+      getFillColor: polygons ? colorOf(st.fillColor || st.strokeColor, st.fillOpacity) : colorOf(st.strokeColor, 1),
+      lineWidthUnits: "pixels",
+      getLineWidth: st.strokeWeight,
+      lineWidthMinPixels: st.strokeWeight,
+      pointType: "circle",
+      pointRadiusUnits: "pixels",
+      getPointRadius: 4 + st.strokeWeight / 2, // as engine/vectortiles.js draws a point
+      opacity: v.opacity,
+      parameters: { depthCompare: "always", depthWriteEnabled: false },
+    });
+  });
+}
+
 // lidar layers drawn now: rec id -> {name, viz, last()}
 const ACTIVE = new Map();
 
@@ -937,7 +1000,7 @@ export function layers3d(deck, state, drapes, active, ground) {
         : tileLayer(deck, "drape-" + it.id + (prm ? "-over" : ""), it.drape.urlFor, it.drape.opacity, 22, prm);
     }
     abovePoints = true;
-    if (it.a.viz && it.a.viz.show === "surface") return surfaceLayer(deck, it, state, ground, baseUrl);
+    if (it.a.viz && (it.a.viz.show === "surface" || it.a.viz.show === "ground")) return surfaceLayer(deck, it, state, ground, baseUrl);
     return new deck.PointCloudLayer({
       id: "points-" + it.id,
       data: { length: it.p.n, attributes: { getPosition: { value: positions3d(it.p, state.exaggeration, state.relief, ground), size: 3 }, getColor: { value: it.p.colors, size: 4, normalized: true } } },
@@ -947,7 +1010,8 @@ export function layers3d(deck, state, drapes, active, ground) {
       pickable: true,
     });
   });
-  return [floor, ...drawn, labelsLayer(deck, state, ground), ...markLayers(deck, state)].filter(Boolean); // no labels, or a drape without a tile template
+  return [floor, ...drawn, ...vectorLayers3d(deck, state.vectors, state, ground), labelsLayer(deck, state, ground),
+    ...markLayers(deck, state)].filter(Boolean); // no labels, or a drape without a tile template
 }
 
 //: how far the lidar surface is lifted over the terrain, in meters: the
@@ -1009,12 +1073,13 @@ function surfaceLayer(deck, it, state, ground, baseUrl) {
   const Surface = seededTerrain(deck);
   return new Surface({
     zRange: [drawn(zlo) - 20, drawn(zhi) + 20],
-    id: "surface-" + it.id + "-" + texture + "-" + state.exaggeration + (state.relief ? "" : "-flat"),
+    id: "surface-" + it.a.viz.show + "-" + it.id + "-" + texture + "-" + state.exaggeration + (state.relief ? "" : "-flat"),
     minZoom: 12,
     maxZoom: 16, // about 2 m a pixel: crowns and roofs; finer asks for far more tiles
     // only the tiles over the lidar: a tilted view would ask for hundreds
     ...(Array.isArray(lidar.bounds) ? { extent: lidar.bounds } : {}),
-    elevationData: `${base}/cog/lidar/${encodeURIComponent(lidar.id)}/surface/{z}/{x}/{y}.png`,
+    // the surface model (tree tops, roofs) or the bare-earth model
+    elevationData: `${base}/cog/lidar/${encodeURIComponent(lidar.id)}/${it.a.viz.show === "ground" ? "ground" : "surface"}/{z}/{x}/{y}.png`,
     texture,
     elevationDecoder: { ...dec, offset: dec.offset + SURFACE_LIFT_M },
     meshMaxError: 0.5, // fine enough for roofs and crowns
@@ -1080,7 +1145,12 @@ async function open3d(ctx, opts) {
     const z = m && lastHit && lastHit.lat === m.lat && lastHit.lng === m.lng ? lastHit.z : state.relief ? ground : 0;
     return { mark: m, markZ: z };
   };
-  const layers = () => layers3d(deck, { ...state, order: ctx.store.get().order, templateFor, ...markNow() }, drapesNow(), ACTIVE, ground);
+  const vectorsNow = () => {
+    const st = ctx.store.get();
+    return vectorLayers(st.layers || [], st.order || (st.layers || []).map((l) => l.id));
+  };
+  const layers = () => layers3d(deck, { ...state, order: ctx.store.get().order, templateFor, vectors: vectorsNow(), ...markNow() },
+    drapesNow(), ACTIVE, ground);
   const groundZ = () => (state.relief ? ground : 0);
   let current = viewState3d(gmap, groundZ());
   const view = new deck.Deck({
