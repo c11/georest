@@ -402,7 +402,8 @@ test("every terrain layer starts knowing the ground's height, so the tiles under
 // what /cog/lidar/<id>/column answers (georest.lidar.LidarPoints.column)
 const COLUMN = {
   n: 3, lon: -105.296, lat: 40.002, radius_m: 8,
-  points: { d: [-2, 0, 3], z: [1700, 1712, 1715], hag: [0, 12, 15], classification: [2, 5, 5], intensity: [10, 20, 30] },
+  points: { d: [-2, 0, 3], e: [-2, 0, 3], n: [1, -4, 2], lon: [-105.29602, -105.296, -105.29596], lat: [40.00201, 40.00196, 40.00202],
+    z: [1700, 1712, 1715], hag: [0, 12, 15], classification: [2, 5, 5], intensity: [10, 20, 30], return_number: [3, 1, 2] },
   profile: { height_m: [0.5, 12.5, 15.5], count: [1, 1, 1], by_class: { Ground: [1, 0, 0], "High vegetation": [0, 1, 1] } },
   summary: { points: 3, first_returns: 2, max_height_m: 15, mean_height_m: 13.5, p95_height_m: 14.85, canopy_cover: 1, ground_elevation_m: 1700, classes: { Ground: 1, "High vegetation": 2 } },
 };
@@ -417,7 +418,7 @@ test("a lidar query shows the column's side view, its profile by height, and a s
   assert.deepEqual(t.y, [1700, 1712, 1715]);
   assert.equal(t.marker.color.length, 3); // colored as the layer is
   assert.match(side.data.layout.xaxis.title.text, /east/);
-  assert.match(side.data.csv, /^distance_m,elevation_m,height_above_ground_m,class,intensity\n-2,1700,0,Ground,10/);
+  assert.match(side.data.csv, /\n-2,-2,1,-105.29602,40.00201,1700,0,Ground,10,3\n/);
   // the profile: one bar trace per class, in the class's color, stacked
   assert.deepEqual(prof.data.traces.map((x) => x.name), ["Ground", "High vegetation"]);
   assert.equal(prof.data.traces[1].marker.color, ASPRS_CLASSES[5].color);
@@ -496,4 +497,66 @@ test("in 3D the query is marked as on the 2D map: the pin and the box, over ever
   // the 2D map follows the 3D camera (deck.gl's zoom is one less than Google's), so a
   // query reads the column the 3D view is zoomed to
   assert.deepEqual(mapViewOf({ longitude: -105.29, latitude: 40.0, zoom: 16.6 }), { center: { lat: 40.0, lng: -105.29 }, zoom: 18 });
+});
+
+test("the side view can be colored six ways: the map's colors, elevation, height, intensity, class, return", async () => {
+  const { lidarResults } = await import("../../../src/georest/view/static/js/plugins/lidar.js");
+  const [side] = lidarResults({ id: "l1", name: "Lidar", viz: { color: "intensity" } }, COLUMN, {});
+  const [color, view] = side.data.menus;
+  assert.deepEqual(color.options.map((o) => o.value), ["map", "height", "height_above_ground", "intensity", "classification", "return_number"]);
+  assert.equal(color.value, "map");
+  assert.deepEqual(view.options.map((o) => o.value), ["2d", "3d"]);
+  assert.equal(view.value, "2d");
+  // a ramp: the values themselves along the palette, with a color bar titled in its unit
+  const hag = side.data.figureFor({ color: "height_above_ground", view: "2d" });
+  assert.deepEqual(hag.traces[0].marker.color, [0, 12, 15]);
+  assert.ok(Array.isArray(hag.traces[0].marker.colorscale));
+  assert.equal(hag.traces[0].marker.showscale, true);
+  assert.match(hag.traces[0].marker.colorbar.title.text, /\(m\)/);
+  // classes: a trace per class, named, in the class's color, with a legend
+  const cls = side.data.figureFor({ color: "classification", view: "2d" });
+  assert.deepEqual(cls.traces.map((t) => t.name), ["Ground", "High vegetation"]);
+  assert.equal(cls.traces[1].marker.color, ASPRS_CLASSES[5].color);
+  assert.deepEqual(cls.traces[1].x, [0, 3]);
+  assert.equal(cls.layout.showlegend, true);
+  // returns: first, second, third... as classes are
+  const ret = side.data.figureFor({ color: "return_number", view: "2d" });
+  assert.deepEqual(ret.traces.map((t) => t.name), ["1st return", "2nd return", "3rd return"]);
+  assert.deepEqual(ret.traces[0].y, [1712]);
+});
+
+test("the side view turns into a 3D point cloud at true scale", async () => {
+  const { lidarResults } = await import("../../../src/georest/view/static/js/plugins/lidar.js");
+  const [side] = lidarResults({ id: "l1", name: "Lidar", viz: {} }, COLUMN, {});
+  const f = side.data.figureFor({ color: "height", view: "3d" });
+  const t = f.traces[0];
+  assert.equal(t.type, "scatter3d");
+  assert.deepEqual(t.x, [-2, 0, 3]); // east
+  assert.deepEqual(t.y, [1, -4, 2]); // north
+  assert.deepEqual(t.z, [1700, 1712, 1715]);
+  assert.equal(f.layout.scene.aspectmode, "data"); // a meter is a meter on every axis
+  assert.match(f.layout.scene.zaxis.title.text, /Elevation/);
+  // the class legend works in 3D too
+  assert.equal(side.data.figureFor({ color: "classification", view: "3d" }).traces[0].type, "scatter3d");
+});
+
+test("the map's colors are the layer's: a layer colored by another layer gives the points that layer's pixels", async () => {
+  const { lidarResults } = await import("../../../src/georest/view/static/js/plugins/lidar.js");
+  const rgba = new Uint8Array([10, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 255]);
+  const [side] = lidarResults({ id: "l1", name: "Lidar", viz: { color: { layer: "naip" } } }, COLUMN, { colors: rgba });
+  assert.deepEqual(side.data.traces[0].marker.color, ["rgb(10,20,30)", "rgb(40,50,60)", "rgb(70,80,90)"]);
+  assert.deepEqual(side.data.figureFor({ color: "map", view: "3d" }).traces[0].marker.color, side.data.traces[0].marker.color);
+  // the csv has every point's attributes, whatever the coloring
+  assert.match(side.data.csv, /^distance_m,east_m,north_m,longitude,latitude,elevation_m,height_above_ground_m,class,intensity,return_number\n-2,-2,1,-105.29602,40.00201,1700,0,Ground,10,3/);
+});
+
+test("a query on a layer colored by another layer reads that layer's tiles under the points", async () => {
+  const urls = [];
+  const fakeFetch = async () => ({ ok: true, json: async () => COLUMN });
+  const naip = { id: "naip", item: (t, z) => `tile/${z}/${t.x}/${t.y}` };
+  const layer = { id: "l1", name: "Lidar", viz: { color: { layer: "naip" } }, item: { lidar: { base: "http://x", id: "abc" } } };
+  const red = async (url) => (urls.push(url), { width: 1, height: 1, data: new Uint8Array([200, 0, 0, 255]) });
+  const [side] = await lidarPlugin.query(null, layer, { lat: 40.002, lng: -105.296 }, { fetch: fakeFetch, zoom: 18, layers: [naip, layer], pixels: red });
+  assert.ok(urls.length > 0 && urls.every((u) => u.startsWith("tile/")));
+  assert.deepEqual(side.data.traces[0].marker.color, ["rgb(200,0,0)", "rgb(200,0,0)", "rgb(200,0,0)"]);
 });

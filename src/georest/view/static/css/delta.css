@@ -180,6 +180,12 @@ table.kv tr + tr { border-top: 1px solid var(--dz-line); }
 /* Chart area results: Plotly charts with a legend, d3 Sankey (port of the mockup's .sankey-wrap, .tip, .legend-mini) */
 .achart { width: 100%; margin-top: 6px; }
 .achart-plot { width: 100%; min-height: 240px; }
+/* a figure's choices (lidar's side view: color by, side or 3D): a label and its buttons per row */
+.fig-menus { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
+.fig-menu { display: flex; align-items: center; gap: 8px; }
+.fig-menu-l { width: 56px; flex: none; font-size: 12px; color: var(--dz-mute); }
+.fig-menu .seg { margin: 0; flex: 1; flex-wrap: wrap; }
+.fig-menu .seg button { padding: 3px 6px; flex: 1 0 auto; }
 .achart.big .achart-plot { min-height: 520px; }
 .legend-mini { display: flex; flex-wrap: wrap; gap: 3px 10px; font-size: 11px; color: var(--dz-mute); margin-top: 6px; }
 .legend-mini span { display: flex; align-items: center; gap: 4px; overflow-wrap: anywhere; }

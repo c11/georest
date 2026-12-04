@@ -266,6 +266,64 @@ const pctl = (a, q) => {
   return s[Math.min(s.length - 1, Math.floor(q * (s.length - 1)))];
 };
 
+// What the side view can be colored by
+const SIDE_COLORS = [
+  { value: "map", label: "Map", title: "As the layer is colored on the map" },
+  { value: "height", label: "Elevation", title: "Elevation, in meters" },
+  { value: "height_above_ground", label: "Height", title: "Height above the ground, in meters" },
+  { value: "intensity", label: "Intensity", title: "How strongly each point returned the pulse" },
+  { value: "classification", label: "Class", title: "ASPRS class (ground, vegetation, building...)" },
+  { value: "return_number", label: "Return", title: "First returns are the tops of things; later ones reach down through them" },
+];
+const RETURN_COLORS = ["#1B9E77", "#D95F02", "#7570B3", "#E7298A", "#66A61E", "#E6AB02", "#A6761D"];
+const ordinal = (k) => {
+  const t = k % 100;
+  return k + (t > 10 && t < 14 ? "th" : ["th", "st", "nd", "rd"][k % 10] || "th");
+};
+const RAMP_TITLES = { height: "Elevation (m)", height_above_ground: "Height above ground (m)", intensity: "Intensity" };
+
+// The side view's figure for a choice of colors (sel.color: map, an
+// attribute, classification or return_number) and view (sel.view: 2d, a side
+// view looking north or along the area; 3d, a point cloud at true scale).
+function sideFigure(fig, sel) {
+  const { pts, p, viz, names, along, mapColors } = fig;
+  const three = sel.view === "3d";
+  const all = pts.z.map((_, i) => i);
+  const at = (a, idx) => idx.map((i) => a[i]);
+  const place = (idx) => (three ? { x: at(pts.e, idx), y: at(pts.n, idx), z: at(pts.z, idx) } : { x: at(pts.d, idx), y: at(pts.z, idx) });
+  const mark = { type: three ? "scatter3d" : "scattergl", mode: "markers",
+    hovertemplate: three ? "%{text}<br>%{z:.1f} m<extra></extra>" : "%{text}<br>%{y:.1f} m<extra></extra>" };
+  const size = three ? 2 : 3;
+  let traces;
+  const grouped = sel.color === "classification" || sel.color === "return_number";
+  if (grouped) {
+    const cls = sel.color === "classification";
+    const keys = cls ? pts.classification : pts.return_number;
+    const groups = new Map();
+    keys.forEach((k, i) => (groups.get(k) || groups.set(k, []).get(k)).push(i));
+    traces = [...groups.keys()].sort((a, b) => a - b).map((k) => {
+      const idx = groups.get(k);
+      const color = cls ? (ASPRS_CLASSES[k] || OTHER_CLASS).color : RETURN_COLORS[(k - 1) % RETURN_COLORS.length] || OTHER_CLASS.color;
+      return { ...mark, ...place(idx), name: cls ? classLabel(k) : `${ordinal(k)} return`, text: at(names, idx), marker: { color, size } };
+    });
+  } else if (sel.color === "map") {
+    traces = [{ ...mark, ...place(all), text: names, marker: { color: mapColors, size } }];
+  } else {
+    const a = ATTRIBUTES[sel.color];
+    const [lo, hi] = rangeOf(viz.color === sel.color ? viz : {}, p.head, a.range, a.floor);
+    const palette = (viz.color === sel.color && viz.palette) || a.palette;
+    const colorscale = palette.map((c, i) => [palette.length > 1 ? i / (palette.length - 1) : 0, "#" + String(c).replace(/^#/, "")]);
+    traces = [{ ...mark, ...place(all), text: names, marker: { color: Array.from(p[a.key]), colorscale, cmin: lo, cmax: hi, size,
+      showscale: true, colorbar: { title: { text: RAMP_TITLES[sel.color], side: "right" }, thickness: 10, outlinewidth: 0 } } }];
+  }
+  const layout = three
+    ? { scene: { aspectmode: "data", xaxis: { title: { text: "East (m)" } }, yaxis: { title: { text: "North (m)" } },
+      zaxis: { title: { text: "Elevation (m)" } } }, margin: { l: 0, r: 0, t: grouped ? 28 : 0, b: 0 } }
+    : { xaxis: { title: { text: along } }, yaxis: { title: { text: "Elevation (m)" } }, margin: { l: 48, r: 12, t: grouped ? 28 : 8, b: 40 } };
+  if (grouped) Object.assign(layout, { showlegend: true, legend: { orientation: "h", x: 0, y: 1.02, yanchor: "bottom", itemsizing: "constant" } });
+  return { traces, layout };
+}
+
 // The cards for a Query (a column around the click) or Chart area (the
 // points in a polygon) answer from the view server (georest.lidar's
 // column and within): the side view colored as the layer is, the counts by
@@ -279,17 +337,26 @@ export function lidarResults(layer, q, opts = {}) {
   const meta = area ? `${Math.round(q.area_m2).toLocaleString("en-US")} m\u00b2, ${q.n.toLocaleString("en-US")} points`
     : `${q.radius_m} m around the spot, ${q.n.toLocaleString("en-US")} points`;
   const base = { layerId: layer.id, actions: ["csv", "png", "expand"], data: { point: opts.point || null } };
-  // the side view, in the layer's colors (a layer's colors: by elevation)
   const p = { n, z: Float32Array.from(pts.z), hag: Float32Array.from(pts.hag), intensity: Uint16Array.from(pts.intensity),
     classification: Uint8Array.from(pts.classification),
     head: { z: [pctl(pts.z, 0.02), pctl(pts.z, 0.98)], height_above_ground: [pctl(pts.hag, 0.02), pctl(pts.hag, 0.98)],
       intensity: [pctl(pts.intensity, 0.02), pctl(pts.intensity, 0.98)] } };
-  const viz = layer.viz && typeof layer.viz.color === "object" ? { ...layer.viz, color: "height" } : layer.viz || {};
-  const rgba = pointColors(p, viz);
-  const colors = [];
-  for (let i = 0; i < n; i++) colors.push(`rgb(${rgba[4 * i]},${rgba[4 * i + 1]},${rgba[4 * i + 2]})`);
+  // the map's colors: the layer's own, or its color layer's pixels (opts.colors);
+  // a color layer not read yet, by elevation
+  const viz = layer.viz || {};
+  const byLayer = typeof viz.color === "object" && viz.color !== null;
+  const rgba = byLayer && opts.colors ? opts.colors : pointColors(p, byLayer ? { ...viz, color: "height" } : viz);
+  const mapColors = [];
+  for (let i = 0; i < n; i++) mapColors.push(`rgb(${rgba[4 * i]},${rgba[4 * i + 1]},${rgba[4 * i + 2]})`);
   const names = pts.classification.map(classLabel);
   const along = area ? `Distance ${q.axis === "north" ? "north" : "east"} along the area (m)` : "Distance east of the spot (m)";
+  const fig = { pts, p, viz, names, along, mapColors };
+  const menus = [
+    { name: "color", label: "Color by", value: "map", options: SIDE_COLORS },
+    { name: "view", label: "View", value: "2d", options: [{ value: "2d", label: "Side", title: "Looking north at the points" },
+      { value: "3d", label: "3D", title: "The points in 3D, at true scale: drag to turn them" }] },
+  ];
+  const figureFor = (sel) => sideFigure(fig, { color: "map", view: "2d", ...sel });
   const side = {
     ...base,
     id: layer.id + "-lidar-side",
@@ -298,11 +365,11 @@ export function lidarResults(layer, q, opts = {}) {
     kind: "figure",
     data: {
       ...base.data,
-      traces: [{ type: "scattergl", mode: "markers", x: pts.d, y: pts.z, text: names, marker: { color: colors, size: 3 },
-        hovertemplate: "%{text}<br>%{y:.1f} m<extra></extra>" }],
-      layout: { xaxis: { title: { text: along } }, yaxis: { title: { text: "Elevation (m)" } } },
-      csv: csvOf(["distance_m", "elevation_m", "height_above_ground_m", "class", "intensity"],
-        pts.d.map((d, i) => [d, pts.z[i], pts.hag[i], names[i], pts.intensity[i]])),
+      ...figureFor({}),
+      menus,
+      figureFor,
+      csv: csvOf(["distance_m", "east_m", "north_m", "longitude", "latitude", "elevation_m", "height_above_ground_m", "class", "intensity", "return_number"],
+        pts.d.map((d, i) => [d, pts.e[i], pts.n[i], pts.lon[i], pts.lat[i], pts.z[i], pts.hag[i], names[i], pts.intensity[i], pts.return_number[i]])),
     },
   };
   const classes = Object.keys(q.profile.by_class);
@@ -1125,6 +1192,31 @@ function pointsMapType(g, side) {
   };
 }
 
+// The map's layers, for a query's colors (set when a lidar layer is drawn)
+let mapLayers = () => [];
+
+// A query's or chart's points in their color layer's colors, when the lidar
+// layer is colored by another layer (its pixel under each point); else null.
+// ctx.layers and ctx.pixels stand in for the map's layers and tilePixels.
+async function answerColors(layer, q, ctx = {}) {
+  const color = layer.viz && layer.viz.color;
+  if (!color || typeof color !== "object" || !q.points || !q.points.lon) return null;
+  const src = (ctx.layers || mapLayers()).find((l) => l.id === color.layer);
+  if (!src || typeof src.item !== "function") return null;
+  const n = q.points.lon.length;
+  const positions = new Float64Array(2 * n);
+  for (let i = 0; i < n; i++) {
+    positions[2 * i] = q.points.lon[i];
+    positions[2 * i + 1] = q.points.lat[i];
+  }
+  const p = { n, positions };
+  try {
+    return await colorsFromLayer(p, src.item, colorZoom(p), ctx.pixels || tilePixels);
+  } catch (e) {
+    return null; // colored by elevation instead
+  }
+}
+
 export const lidarPlugin = {
   kinds: ["lidar"],
   needsEE: false,
@@ -1135,7 +1227,8 @@ export const lidarPlugin = {
     const radius = queryRadius(point.lat, qctx.zoom || 18);
     const res = await f(`${serverOf(layer)}/column?lon=${point.lng}&lat=${point.lat}&radius=${radius}`);
     if (!res.ok) throw new Error(await res.text());
-    return lidarResults(layer, await res.json(), { point });
+    const q = await res.json();
+    return lidarResults(layer, q, { point, colors: await answerColors(layer, q, qctx) });
   },
   // Chart area: the points inside the area
   async chart(layer, area, cctx) {
@@ -1144,13 +1237,15 @@ export const lidarPlugin = {
       body: JSON.stringify({ geometry: area.geojson }) });
     if (!res.ok) throw new Error(await res.text());
     const q = await res.json();
-    return { results: () => lidarResults(layer, q, { label: area.label }) };
+    const colors = await answerColors(layer, q, cctx);
+    return { results: () => lidarResults(layer, q, { label: area.label, colors }) };
   },
   async draw(r, item, ctx) {
     const lidar = item && item.lidar;
     if (!lidar || !lidar.base) throw new Error("Lidar points are read from the view server; an exported page cannot draw them.");
     const viz = r.viz || {};
     const gmap = ctx.gmap;
+    mapLayers = () => ctx.store.get().layers || [];
     const tiles = pointsMapType(ctx.g, 2 * (viz.pointSize || 2)); // as wide as deck.gl's radius-2 dots were
     let on = !!r.visible;
     let opacity = r.opacity === undefined || r.opacity === null ? 1 : r.opacity;

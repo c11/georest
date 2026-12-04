@@ -560,6 +560,25 @@ def test_a_column_is_every_point_within_a_radius_with_its_profile(fixed_scene):
     assert set(prof["by_class"]) == {"Unclassified", "Ground"}
 
 
+def test_query_points_carry_where_they_are_and_their_return_number(fixed_scene):
+    """For the side view in 3D (east and north of the spot), colors from
+    another layer (lon, lat), and coloring by return number."""
+    lon, lat = fixed_scene
+    q = lidar.LidarPoints(REGION).column(lon, lat, radius=15)
+    p = q["points"]
+    n = len(p["z"])
+    for k in ("e", "n", "lon", "lat", "return_number"):
+        assert len(p[k]) == n, k
+    assert p["e"] == p["d"]  # a column's side view looks north: its distance is east
+    assert all(e ** 2 + no ** 2 <= 15 ** 2 + 0.1 for e, no in zip(p["e"], p["n"]))
+    assert all(abs(x - lon) < 0.001 and abs(y - lat) < 0.001 for x, y in zip(p["lon"], p["lat"]))
+    assert set(p["return_number"]) <= {1, 2, 3, 4, 5, 6, 7}
+    w, s, e, nn = REGION
+    a = lidar.LidarPoints(REGION).within({"type": "Polygon", "coordinates": [[[w, s], [e, s], [e, nn], [w, nn], [w, s]]]})
+    assert len(a["points"]["e"]) == len(a["points"]["return_number"]) == len(a["points"]["z"])
+    assert min(a["points"]["e"]) >= -0.5 and min(a["points"]["n"]) >= -0.5  # from the area's southwest corner
+
+
 def test_chart_area_profiles_the_points_inside_a_polygon(fixed_scene):
     w, s, e, n = REGION
     ring = [[w, s], [e, s], [e, n], [w, n], [w, s]]

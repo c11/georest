@@ -546,7 +546,8 @@ class LidarPoints:
         pts = _points_in(self, (lon - dlon, lat - dlat, lon + dlon, lat + dlat), MIN_SPACING)
         dx, dy = _meters(pts["x"], pts["y"], lon, lat)
         inside = dx ** 2 + dy ** 2 <= radius ** 2
-        out = _profile({k: v[inside] for k, v in pts.items()}, np.asarray(dx)[inside])
+        out = _profile({k: v[inside] for k, v in pts.items()}, np.asarray(dx)[inside],
+                       (np.asarray(dx)[inside], np.asarray(dy)[inside]))
         return {**out, "lon": lon, "lat": lat, "radius_m": radius}
 
     def within(self, geometry, max_points=500_000):
@@ -575,7 +576,7 @@ class LidarPoints:
         wide, tall = _meters([min(xs), max(xs)], [min(ys), max(ys)], min(xs), min(ys))
         ex, ny = _meters(pts["x"], pts["y"], min(xs), min(ys))
         d = np.asarray(ex if wide[1] >= tall[1] else ny, "float64")
-        out = _profile(pts, d)
+        out = _profile(pts, d, (ex, ny))
         edges, step = _height_bins(pts["hag"])
         span = float(max(wide[1], tall[1])) or 1.0
         nd = 50
@@ -692,10 +693,12 @@ def _height_bins(hag):
     return np.arange(lo, hi + step / 2, step), step
 
 
-def _profile(pts, d):
+def _profile(pts, d, en):
     """What query and chart area show for some points: the side view
-    (distance ``d`` along it, elevation, height above ground, class), counts
-    by height above ground (per class), and summary numbers."""
+    (distance ``d`` along it, elevation, height above ground, class,
+    intensity, return number; ``en``, meters east and north, for a 3D view;
+    lon and lat, for colors from another layer), counts by height above
+    ground (per class), and summary numbers."""
     import numpy as np
     hag, z, cls = pts["hag"], pts["z"], pts["classification"]
     n = int(len(z))
@@ -713,7 +716,10 @@ def _profile(pts, d):
     return {
         "n": n,
         "points": {"d": r2(d[pick]), "z": r2(z[pick]), "hag": r2(hag[pick]),
-                   "classification": [int(c) for c in cls[pick]], "intensity": [int(v) for v in pts["intensity"][pick]]},
+                   "classification": [int(c) for c in cls[pick]], "intensity": [int(v) for v in pts["intensity"][pick]],
+                   "return_number": [int(v) for v in pts["return_number"][pick]],
+                   "e": r2(np.asarray(en[0])[pick]), "n": r2(np.asarray(en[1])[pick]),
+                   "lon": [round(float(v), 7) for v in pts["x"][pick]], "lat": [round(float(v), 7) for v in pts["y"][pick]]},
         "profile": {"height_m": r2(centers), "count": np.bincount(which, minlength=len(centers)).tolist(),
                     "by_class": by_class},
         "summary": {

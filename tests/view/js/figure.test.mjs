@@ -15,3 +15,11 @@ test("a figure takes the viewer's theme, keeping its own titles and settings", (
   assert.equal(l.font.color, "#111");
   assert.equal(l.paper_bgcolor, "rgba(0,0,0,0)");
 });
+
+test("a 3D figure's axes take the theme too", () => {
+  const l = figureLayout({ scene: { aspectmode: "data", zaxis: { title: { text: "Elevation (m)" } } } }, THEME);
+  assert.equal(l.scene.aspectmode, "data");
+  assert.equal(l.scene.zaxis.title.text, "Elevation (m)");
+  for (const a of ["xaxis", "yaxis", "zaxis"]) assert.equal(l.scene[a].gridcolor, "#ddd", a);
+  assert.equal(l.scene.bgcolor, "rgba(0,0,0,0)");
+});

@@ -204,7 +204,7 @@ export function figureLayout(layout, theme) {
   const axis = (a) => ({ gridcolor: theme.line, zerolinecolor: theme.line, linecolor: theme.line, automargin: true,
     tickfont: { size: 10, color: theme.mute }, ...(a || {}),
     title: { font: { size: 11, color: theme.mute }, ...((a && a.title) || {}) } });
-  return {
+  const out = {
     margin: { l: 48, r: 12, t: 8, b: 40 },
     showlegend: false,
     ...layout,
@@ -214,6 +214,13 @@ export function figureLayout(layout, theme) {
     xaxis: axis(layout.xaxis),
     yaxis: axis(layout.yaxis),
   };
+  // a 3D figure's axes: the same, with no panes filled behind them
+  if (layout.scene) {
+    const s = layout.scene;
+    const axis3 = (a) => ({ ...axis(a), showbackground: false, color: theme.mute });
+    out.scene = { ...s, bgcolor: "rgba(0,0,0,0)", xaxis: axis3(s.xaxis), yaxis: axis3(s.yaxis), zaxis: axis3(s.zaxis) };
+  }
+  return out;
 }
 
 // Draw a figure result (r.data.traces, r.data.layout) into el.

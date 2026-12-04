@@ -258,6 +258,39 @@ function areaChartBody(r, settings) {
 // and heatmap), drawn at the card's width.
 function figureBody(r) {
   const b = el("div", "qa");
+  const d = r.data;
+  // a figure with choices (lidar's side view: what to color by, side or 3D):
+  // a row of buttons per choice, redrawing the figure as they change
+  if (Array.isArray(d.menus) && typeof d.figureFor === "function") {
+    const bar = el("div", "fig-menus");
+    d.menus.forEach((m) => {
+      const seg = el("div", "seg");
+      seg.setAttribute("role", "group");
+      seg.setAttribute("aria-label", m.label);
+      const buttons = m.options.map((o) => {
+        const btn = el("button", null, o.label);
+        btn.type = "button";
+        if (o.title) btn.title = o.title;
+        btn.addEventListener("click", () => {
+          m.value = o.value;
+          Object.assign(d, d.figureFor(Object.fromEntries(d.menus.map((x) => [x.name, x.value]))));
+          mark();
+          if (b._plot) b._plot();
+        });
+        return [o.value, btn];
+      });
+      const mark = () => buttons.forEach(([v, btn]) => {
+        btn.classList.toggle("on", v === m.value);
+        btn.setAttribute("aria-pressed", String(v === m.value));
+      });
+      mark();
+      seg.append(...buttons.map(([, btn]) => btn));
+      const row = el("div", "fig-menu");
+      row.append(el("span", "fig-menu-l", m.label), seg);
+      bar.appendChild(row);
+    });
+    b.appendChild(bar);
+  }
   const chart = el("div", "achart");
   const plotEl = el("div", "achart-plot");
   chart.appendChild(plotEl);
