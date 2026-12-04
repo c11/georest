@@ -291,7 +291,7 @@ function figureBody(r) {
     });
     b.appendChild(bar);
   }
-  const chart = el("div", "achart");
+  const chart = el("div", "achart fig");
   const plotEl = el("div", "achart-plot");
   chart.appendChild(plotEl);
   b.appendChild(chart);

@@ -566,10 +566,10 @@ class LidarPoints:
         for ring in rings:
             mx, my = _meters([p[0] for p in ring], [p[1] for p in ring], lon0, lat0)
             area += abs(float(np.dot(mx, np.roll(my, -1)) - np.dot(my, np.roll(mx, -1)))) / 2
+        spacing = max(MIN_SPACING, (area / max_points) ** 0.5)
         if box[2] <= box[0] or box[3] <= box[1]:
             pts = {k: np.zeros(0) for k in ("x", "y", "z", "hag", "classification", "intensity", "return_number")}
         else:
-            spacing = max(MIN_SPACING, (area / max_points) ** 0.5)
             pts = _points_in(self, box, spacing * POINT_READ_FACTOR)
             inside = _inside(pts["x"], pts["y"], rings)
             pts = {k: v[inside] for k, v in pts.items()}
@@ -577,15 +577,8 @@ class LidarPoints:
         ex, ny = _meters(pts["x"], pts["y"], min(xs), min(ys))
         d = np.asarray(ex if wide[1] >= tall[1] else ny, "float64")
         out = _profile(pts, d, (ex, ny))
-        edges, step = _height_bins(pts["hag"])
-        span = float(max(wide[1], tall[1])) or 1.0
-        nd = 50
-        di = np.clip((d / span * nd).astype(int), 0, nd - 1)
-        hi = np.clip(((pts["hag"] - edges[0]) / step).astype(int), 0, len(edges) - 2)
-        grid = np.zeros((len(edges) - 1, nd), int)
-        np.add.at(grid, (hi, di), 1)
-        out["heatmap"] = {"d": [round(span * (i + 0.5) / nd, 2) for i in range(nd)],
-                          "height_m": [round(float(v), 2) for v in edges[:-1] + step / 2], "count": grid.tolist()}
+        out["canopy"] = _canopy_heights(np.asarray(ex, "float64"), np.asarray(ny, "float64"), pts["hag"],
+                                        max(1.0, 2 * spacing * POINT_READ_FACTOR))
         return {**out, "area_m2": round(area, 1), "axis": "east" if wide[1] >= tall[1] else "north"}
 
     def read(self, view, max_points=300_000, workers=4):
@@ -733,6 +726,25 @@ def _profile(pts, d, en):
             "classes": {str(k): int(v) for k, v in zip(*np.unique(names, return_counts=True))} if n else {},
         },
     }
+
+
+def _canopy_heights(x, y, hag, cell):
+    """The percent of an area by canopy height: each ``cell`` (meters) of
+    the points' x, y (meters) takes its tallest return above ground, as a
+    canopy height model does; cells with no points are left out."""
+    import numpy as np
+    if not len(hag):
+        return {"cell_m": cell, "height_m": [], "percent": []}
+    ix = np.floor((x - x.min()) / cell).astype(np.int64)
+    iy = np.floor((y - y.min()) / cell).astype(np.int64)
+    flat = iy * (int(ix.max()) + 1) + ix
+    tops = np.full(int(flat.max()) + 1, -np.inf)
+    np.maximum.at(tops, flat, np.asarray(hag, "float64"))
+    tops = np.clip(tops[np.isfinite(tops)], 0, None)
+    edges, step = _height_bins(tops)
+    counts = np.bincount(np.clip(((tops - edges[0]) / step).astype(int), 0, len(edges) - 2), minlength=len(edges) - 1)
+    return {"cell_m": round(float(cell), 2), "height_m": [round(float(v), 2) for v in edges[:-1] + step / 2],
+            "percent": [round(float(v), 3) for v in counts / len(tops) * 100]}
 
 
 def _points_in(src, box, spacing):

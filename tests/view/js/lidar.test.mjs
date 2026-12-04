@@ -430,16 +430,6 @@ test("a lidar query shows the column's side view, its profile by height, and a s
   assert.match(table.meta, /8 m/); // the radius read
 });
 
-test("chart area adds a heatmap of point density by distance and height", async () => {
-  const { lidarResults } = await import("../../../src/georest/view/static/js/plugins/lidar.js");
-  const area = { ...COLUMN, area_m2: 20000, axis: "north", heatmap: { d: [5, 15], height_m: [0.5, 12.5], count: [[3, 1], [0, 2]] } };
-  const out = lidarResults({ id: "l1", name: "Lidar", viz: {} }, area, { label: "My area" });
-  const heat = out.find((r) => r.data && r.data.traces && r.data.traces[0].type === "heatmap");
-  assert.ok(heat);
-  assert.deepEqual(heat.data.traces[0].z, [[3, 1], [0, 2]]);
-  assert.match(out[0].data.layout.xaxis.title.text, /north/);
-  assert.ok(out.every((r) => r.title.includes("My area")));
-});
 
 test("the query reads a column about 20 pixels across, whatever the zoom", async () => {
   const { queryRadius } = await import("../../../src/georest/view/static/js/plugins/lidar.js");
@@ -653,19 +643,24 @@ test("points take a layer's colors smoothed unless the viz asks otherwise", asyn
   assert.equal((await drawColors(p, { color: { layer: "naip" }, colorSampling: "nearest" }, [naip], strip)).colors[0], 200);
 });
 
-test("the density chart turns into a 3D surface, and the choice is kept", async () => {
+
+test("chart area shows how much of the area is how tall: its canopy heights", async () => {
   const { lidarResults } = await import("../../../src/georest/view/static/js/plugins/lidar.js");
-  const area = { ...COLUMN, area_m2: 20000, axis: "east", heatmap: { d: [5, 15], height_m: [0.5, 12.5], count: [[3, 1], [0, 2]] } };
-  const heatOf = (out) => out.find((r) => r.id.endsWith("-lidar-heat"));
-  const heat = heatOf(lidarResults({ id: "l1", name: "Lidar", viz: {} }, area, { label: "A" }));
-  assert.deepEqual(heat.data.menus.map((m) => [m.name, m.value]), [["view", "2d"]]);
-  const f = heat.data.figureFor({ view: "3d" });
-  assert.equal(f.traces[0].type, "surface");
-  assert.deepEqual(f.traces[0].z, [[3, 1], [0, 2]]);
-  assert.match(f.layout.scene.zaxis.title.text, /Points/);
-  assert.match(f.layout.scene.yaxis.title.text, /Height above ground/);
-  const next = heatOf(lidarResults({ id: "l1", name: "Lidar", viz: {} }, area, { label: "A" }));
-  assert.equal(next.data.traces[0].type, "surface");
-  next.data.figureFor({ view: "2d" });
-  assert.equal(heatOf(lidarResults({ id: "l1", name: "Lidar", viz: {} }, area, {})).data.traces[0].type, "heatmap");
+  const area = { ...COLUMN, area_m2: 20000, axis: "north", canopy: { cell_m: 1, height_m: [0.5, 12.5, 15.5], percent: [70, 20, 10] } };
+  const out = lidarResults({ id: "l1", name: "Lidar", viz: {} }, area, { label: "My area" });
+  const can = out.find((r) => r.id.endsWith("-lidar-canopy"));
+  assert.ok(can);
+  assert.match(can.title, /canopy heights/);
+  const t = can.data.traces[0];
+  assert.equal(t.type, "bar");
+  assert.equal(t.orientation, "h");
+  assert.deepEqual(t.y, [0.5, 12.5, 15.5]);
+  assert.deepEqual(t.x, [70, 20, 10]);
+  assert.match(can.data.layout.xaxis.title.text, /Percent of the area/);
+  assert.match(can.data.csv, /^height_above_ground_m,percent_of_area\n0.5,70/);
+  assert.ok(!out.some((r) => r.id.endsWith("-lidar-heat")));
+  assert.match(out[0].data.layout.xaxis.title.text, /north/);
+  assert.ok(out.every((r) => r.title.includes("My area")));
+  // a query (a column) has none
+  assert.ok(!lidarResults({ id: "l1", name: "Lidar", viz: {} }, COLUMN, {}).some((r) => r.id.endsWith("-lidar-canopy")));
 });

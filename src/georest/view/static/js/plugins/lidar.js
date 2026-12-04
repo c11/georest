@@ -391,7 +391,6 @@ function remembered(key, defaults, ok) {
 const isView = (v) => v === "2d" || v === "3d";
 const sideChoice = remembered("georest.lidar.side", { color: "map", view: "2d" },
   (s) => SIDE_COLORS.some((o) => o.value === s.color) && isView(s.view));
-const heatChoice = remembered("georest.lidar.density", { view: "2d" }, (s) => isView(s.view));
 // A point's hover: its class, then the value it is colored by, then the rest
 const HOVER_LINES = [
   ["height", "Elevation %{customdata[0]:.1f} m"],
@@ -450,7 +449,7 @@ function sideFigure(fig, sel) {
 // The cards for a Query (a column around the click) or Chart area (the
 // points in a polygon) answer from the view server (georest.lidar's
 // column and within): the side view colored as the layer is, the counts by
-// height above ground per class, a heatmap of density (areas), and the
+// height above ground per class, the canopy heights (areas), and the
 // summary numbers. opts: point (Query) or label (Chart area).
 export function lidarResults(layer, q, opts = {}) {
   const pts = q.points;
@@ -516,31 +515,23 @@ export function lidarResults(layer, q, opts = {}) {
     },
   };
   const out = [side, prof];
-  if (q.heatmap) {
-    const hm = q.heatmap;
-    // a heatmap, or the same counts as a surface to turn in 3D
-    const heatFor = (sel) => (sel.view === "3d"
-      ? { traces: [{ type: "surface", x: hm.d, y: hm.height_m, z: hm.count, colorscale: "Viridis", showscale: false,
-        hovertemplate: "%{x} m along, %{y} m up: %{z} points<extra></extra>" }],
-      layout: { margin: { l: 0, r: 0, t: 0, b: 0 }, scene: { xaxis: { title: { text: along } },
-        yaxis: { title: { text: "Height above ground (m)" } }, zaxis: { title: { text: "Points" } } } } }
-      : { traces: [{ type: "heatmap", x: hm.d, y: hm.height_m, z: hm.count, colorscale: "Viridis", showscale: false,
-        hovertemplate: "%{x} m along, %{y} m up: %{z} points<extra></extra>" }],
-      layout: { xaxis: { title: { text: along } }, yaxis: { title: { text: "Height above ground (m)" } } } });
+  if (q.canopy && q.canopy.height_m.length) {
+    // Chart area: how much of the area is how tall (each cell's tallest
+    // return, a canopy height model), unlike the profile's point counts
+    const c = q.canopy;
     out.push({
       ...base,
-      id: layer.id + "-lidar-heat",
-      title: `${layer.name}: point density${where}`,
-      meta,
+      id: layer.id + "-lidar-canopy",
+      title: `${layer.name}: canopy heights${where}`,
+      meta: `${meta}, ${c.cell_m} m cells`,
       kind: "figure",
       data: {
         ...base.data,
-        ...heatFor(heatChoice.get()),
-        menus: [{ name: "view", label: "View", value: heatChoice.get().view, options: [
-          { value: "2d", label: "2D", title: "Points per cell, by distance along the area and height" },
-          { value: "3d", label: "3D", title: "The same counts as a surface: drag to turn it" }] }],
-        figureFor: (sel) => heatFor(heatChoice.keep(sel)),
-        csv: csvOf(["height_above_ground_m", ...hm.d.map((d) => `d_${d}`)], hm.height_m.map((h, i) => [h, ...hm.count[i]])),
+        traces: [{ type: "bar", orientation: "h", y: c.height_m, x: c.percent, marker: { color: "#238B45" },
+          hovertemplate: "%{y} m: %{x:.1f}% of the area<extra></extra>" }],
+        layout: { bargap: 0.05, xaxis: { title: { text: "Percent of the area" } },
+          yaxis: { title: { text: "Canopy height: tallest return above ground (m)" } } },
+        csv: csvOf(["height_above_ground_m", "percent_of_area"], c.height_m.map((h, i) => [h, c.percent[i]])),
       },
     });
   }

@@ -187,6 +187,8 @@ table.kv tr + tr { border-top: 1px solid var(--dz-line); }
 .fig-menu .seg { margin: 0; flex: 1; flex-wrap: wrap; }
 .fig-menu .seg button { padding: 3px 6px; flex: 1 0 auto; }
 .achart.big .achart-plot { min-height: 520px; }
+/* a plug-in's figure (lidar's side view, profile, canopy heights): room to read points and bars */
+.achart.fig .achart-plot { min-height: 320px; }
 .legend-mini { display: flex; flex-wrap: wrap; gap: 3px 10px; font-size: 11px; color: var(--dz-mute); margin-top: 6px; }
 .legend-mini span { display: flex; align-items: center; gap: 4px; overflow-wrap: anywhere; }
 .legend-mini i { width: 9px; height: 9px; border-radius: 2px; display: inline-block; flex: none; box-shadow: inset 0 0 0 1px var(--dz-swatch-edge); }

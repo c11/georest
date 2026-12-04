@@ -587,8 +587,6 @@ def test_chart_area_profiles_the_points_inside_a_polygon(fixed_scene):
     assert sm["max_height_m"] == pytest.approx(10, abs=0.5)
     assert sm["canopy_cover"] == pytest.approx(0.0625, abs=0.01)  # the tree covers a sixteenth of the area
     assert q["area_m2"] == pytest.approx(lidar._area_m2(REGION), rel=0.01)
-    hm = q["heatmap"]  # point density by distance along the area and height above ground
-    assert len(hm["count"]) == len(hm["height_m"]) and len(hm["count"][0]) == len(hm["d"])
     # half the region: only the tree's half is inside
     half = [[w, s], [w + (e - w) / 2, s], [w + (e - w) / 2, n], [w, n], [w, s]]
     q2 = lidar.LidarPoints(REGION).within({"type": "Polygon", "coordinates": [half]})
@@ -629,3 +627,16 @@ def test_add_layer_checks_how_layer_colors_are_sampled(point_stand_ins):
         assert m.document()["layers"][-1]["viz"]["colorSampling"] == how
     with pytest.raises(ValueError, match="colorSampling"):
         m.addLayer(pts, {"colorSampling": "cubic"}, "Q")
+
+
+def test_chart_area_maps_canopy_heights_by_area(fixed_scene):
+    """How much of the area is how tall: each cell's tallest return above
+    ground (a canopy height model), as percent of the area by height."""
+    w, s, e, n = REGION
+    q = lidar.LidarPoints(REGION).within({"type": "Polygon", "coordinates": [[[w, s], [e, s], [e, n], [w, n], [w, s]]]})
+    c = q["canopy"]
+    assert c["cell_m"] >= 1 and len(c["height_m"]) == len(c["percent"])
+    assert sum(c["percent"]) == pytest.approx(100, abs=0.5)
+    tall = sum(p for h, p in zip(c["height_m"], c["percent"]) if h >= 9)
+    assert tall == pytest.approx(100 / 16, abs=2.5)  # the tree's sixteenth of the area
+    assert "heatmap" not in q

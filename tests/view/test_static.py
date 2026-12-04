@@ -107,3 +107,15 @@ def test_the_lidar_toggle_looks_like_the_rest_of_the_viewer():
     assert re.search(r"\.lidar-3d-toggle button\.on\s*\{[^}]*var\(--dz-teal\)", css)
     js = (static / "js" / "plugins" / "lidar.js").read_text(encoding="utf-8")
     assert "#2dd4bf" not in js and "system-ui" not in js  # no colors or fonts of its own
+
+
+def test_figure_cards_are_taller_than_area_charts():
+    """A figure (lidar's side view, profile, canopy heights) has room to read:
+    320 px on its card, where an area chart keeps 240."""
+    import re
+    static = pathlib.Path(__file__).resolve().parents[2] / "src" / "georest" / "view" / "static"
+    css = (static / "css" / "delta.css").read_text(encoding="utf-8")
+    m = re.search(r"\.achart\.fig \.achart-plot\s*\{[^}]*min-height:\s*(\d+)px", css)
+    assert m and int(m.group(1)) >= 320
+    js = (static / "js" / "ui" / "output.js").read_text(encoding="utf-8")
+    assert 'el("div", "achart fig")' in js
