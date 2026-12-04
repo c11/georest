@@ -539,6 +539,21 @@ test("the side view turns into a 3D point cloud at true scale", async () => {
   side.data.figureFor({ color: "map", view: "2d" });
 });
 
+test("heights above the ground lay the ground flat: the side view and 3D plot height above ground, not elevation", async () => {
+  const { lidarResults } = await import("../../../src/georest/view/static/js/plugins/lidar.js");
+  const [side] = lidarResults({ id: "l1", name: "Lidar", viz: {} }, COLUMN, {});
+  const heights = side.data.menus.find((m) => m.name === "heights");
+  assert.deepEqual(heights.options.map((o) => o.value), ["elevation", "ground"]);
+  assert.equal(heights.value, "elevation");
+  const flat = side.data.figureFor({ color: "map", view: "2d", heights: "ground" });
+  assert.deepEqual(flat.traces[0].y, [0, 12, 15]);
+  assert.match(flat.layout.yaxis.title.text, /above ground/);
+  const flat3d = side.data.figureFor({ color: "classification", view: "3d", heights: "ground" });
+  assert.deepEqual(flat3d.traces[0].z, [0]);
+  assert.match(flat3d.layout.scene.zaxis.title.text, /above ground/);
+  side.data.figureFor({ color: "map", view: "2d", heights: "elevation" }); // back to the defaults
+});
+
 test("the map's colors are the layer's: a layer colored by another layer gives the points that layer's pixels", async () => {
   const { lidarResults } = await import("../../../src/georest/view/static/js/plugins/lidar.js");
   const rgba = new Uint8Array([10, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 255]);
@@ -575,12 +590,12 @@ test("the side view's color and view stay chosen from one query to the next", as
   const { lidarResults } = await import("../../../src/georest/view/static/js/plugins/lidar.js");
   const layer = { id: "l1", name: "Lidar", viz: {} };
   const [side] = lidarResults(layer, COLUMN, {});
-  side.data.figureFor({ color: "classification", view: "3d" }); // the buttons ask for a figure
+  side.data.figureFor({ color: "classification", view: "3d", heights: "ground" }); // the buttons ask for a figure
   const [next] = lidarResults(layer, COLUMN, {});
-  assert.deepEqual(next.data.menus.map((m) => m.value), ["classification", "3d"]);
+  assert.deepEqual(next.data.menus.map((m) => m.value), ["classification", "3d", "ground"]);
   assert.equal(next.data.traces[0].type, "scatter3d");
   assert.equal(next.data.traces[0].name, "Ground");
-  next.data.figureFor({ color: "map", view: "2d" }); // back to the defaults, for the other tests
+  next.data.figureFor({ color: "map", view: "2d", heights: "elevation" }); // back to the defaults, for the other tests
 });
 
 test("hovering a point shows its elevation, height above ground, intensity and return, the colored one first", async () => {
@@ -788,4 +803,15 @@ test("in 3D a GeoJSON layer colored by a property draws each feature in its clas
   assert.deepEqual(layer.props.getFillColor(df), [27, 158, 119, 255]); // points are filled in their color
   assert.deepEqual(layer.props.getLineColor(df), [27, 158, 119, 255]);
   assert.deepEqual(layer.props.getFillColor(gf), [158, 158, 158, 255]); // of no class: the layer's color
+});
+
+test("in 3D a GeoJSON layer colored by a number draws each feature along its ramp", async () => {
+  const { vectorLayers } = await import("../../../src/georest/view/static/js/plugins/lidar.js");
+  const plots = { id: "c", name: "Carbon", kind: "geojson", visible: true, opacity: 1,
+    viz: { strokeColor: "9e9e9e", strokeWeight: 1, colorProperty: "tons", min: 0, max: 100, palette: ["000000", "ffffff"] },
+    item: { type: "FeatureCollection", features: [
+      { type: "Feature", properties: { tons: 100 }, geometry: { type: "Point", coordinates: [-122, 44, 300] } }] } };
+  const [layer] = layers3d(fakeDeck, { exaggeration: 1, relief: true, base: "imagery", vectors: vectorLayers([plots]) }, [], new Map(), 100)
+    .filter((l) => l.kind === "GeoJsonLayer");
+  assert.deepEqual(layer.props.getFillColor(layer.props.data.features[0]), [255, 255, 255, 255]);
 });

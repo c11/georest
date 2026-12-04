@@ -71,6 +71,16 @@ export function readShowAsParam(urlParams) {
   return null;
 }
 
+// Chart area's Show as: areas or percents of the area. Vector layers
+// follow it as counts or percents of their features, so with only vectors
+// charted it says so.
+const VECTOR_KINDS = ["geojson", "esri.feature"];
+export function showAsChoices(s) {
+  const charted = (s.layers || []).filter((l) => l.chartable && l.visible && l.kind !== "select");
+  if (charted.length && charted.every((l) => VECTOR_KINDS.includes(l.kind))) return [["area", "Features"], ["pct", "% of features"]];
+  return [["area", s.units === "imperial" ? "Acres" : "Hectares"], ["pct", "% of area"]];
+}
+
 export function hintFor(tool, phone) {
   if (!tool) return "";
   return (phone && PHONE_HINTS[tool]) || HINTS[tool] || "";
@@ -403,7 +413,7 @@ export function mountTools(store, { optionsEl, unitsEl, toolsEl, chart, measure,
     // Select only when there is a select layer to pick from
     const sources = SOURCES.filter(([v]) => v !== "select" || hasSelectLayers(s));
     nodes.push(seg("src", "Area from", sources, s.areaFrom, (v) => store.set({ areaFrom: v }, "areaFrom")));
-    const show = seg("showas", "Show as", [["area", s.units === "imperial" ? "Acres" : "Hectares"], ["pct", "% of area"]], s.showAs, (v) => store.set({ showAs: v }, "showAs"));
+    const show = seg("showas", "Show as", showAsChoices(s), s.showAs, (v) => store.set({ showAs: v }, "showAs"));
     // transition years matter only when a layer charts as a Sankey
     const hasSankey = sankeyLayers(s).length > 0;
     const gear = el("button", "ib" + (settingsOpen ? " on" : ""));

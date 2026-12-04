@@ -33,3 +33,21 @@ test("in 3D a feature's color is its class's, as deck.gl takes it", () => {
   assert.deepEqual(classColor(VIZ, { properties: { species: "ponderosa pine" } }), [217, 95, 2]);
   assert.equal(classColor(VIZ, { properties: { species: "grand fir" } }), null);
 });
+
+test("colorProperty colors each feature by a number along a palette (carbon per acre), like a raster's min, max and palette", () => {
+  const viz = { colorProperty: "tons", min: 0, max: 100, palette: ["000000", "#ffffff"] };
+  const styleFor = classStyler(viz);
+  const base = { strokeColor: "#9e9e9e", strokeWeight: 1 };
+  assert.equal(styleFor({ props: { tons: 0 } }, 8, base).strokeColor, "#000000");
+  assert.equal(styleFor({ props: { tons: 100 } }, 8, base).fillColor, "#ffffff");
+  assert.equal(styleFor({ props: { tons: 250 } }, 8, base).strokeColor, "#ffffff"); // past max: the last color
+  const mid = styleFor({ props: { tons: 50 } }, 8, base).strokeColor;
+  assert.ok(["#7f7f7f", "#808080"].includes(mid), mid);
+  assert.equal(styleFor({ props: { tons: 50.2 } }, 8, base), styleFor({ props: { tons: 50.2 } }, 9, base)); // cached
+  assert.equal(styleFor({ props: { tons: null } }, 8, base), base); // no value: the layer's own style
+  assert.equal(styleFor({ props: { tons: "n/a" } }, 8, base), base);
+  assert.deepEqual(classColor(viz, { properties: { tons: 100 } }), [255, 255, 255]);
+  assert.equal(classColor(viz, { properties: {} }), null);
+  // a comma-separated palette, as geeViz takes it
+  assert.equal(classStyler({ colorProperty: "t", min: 0, max: 1, palette: "ff0000,0000ff" })({ props: { t: 1 } }, 8, {}).strokeColor, "#0000ff");
+});

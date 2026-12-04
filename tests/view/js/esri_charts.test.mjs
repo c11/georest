@@ -120,6 +120,12 @@ test("features counted by a field within the area, colored as drawn", async () =
   const want = response("mtbs63_outstatistics").features.find((f) => f.attributes.fire_type === r.data.columns[0]).attributes.v;
   assert.equal(r.data.rows[0].values[0], want);
   assert.equal(r.data.yLabel, "Features");
+  // Show as %: a percent of the features
+  const [pct] = entry.results({ ...CTX, showAs: "pct" });
+  const sum = r.data.rows[0].values.reduce((x, y) => x + y, 0);
+  assert.ok(Math.abs(pct.data.rows[0].values.reduce((x, y) => x + y, 0) - 100) < 1e-9);
+  assert.ok(Math.abs(pct.data.rows[0].values[0] - (100 * want) / sum) < 1e-9);
+  assert.equal(pct.data.yLabel, "% of features");
 });
 
 test("a timelapse's histograms go a few at a time, and a refused one is asked again", async () => {

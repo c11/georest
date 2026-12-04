@@ -234,6 +234,43 @@ def _class_legend(viz, gj, name):
     viz.setdefault("legend", {"type": "classes", "title": name, "items": items})
 
 
+#: a GeoJSON layer's ramp when colorProperty is given without a palette (viridis)
+NUMBER_PALETTE = ["440154", "3b528b", "21918c", "5ec962", "fde725"]
+
+
+def _ramp_legend(viz, gj, name):
+    """A GeoJSON layer colored by a number (``colorProperty``, stretched from
+    ``min`` to ``max`` over ``palette``, as for a raster; the min and max
+    default to the values' range, the palette to viridis): checked, and
+    given a ramp legend. Features with no number keep ``strokeColor``."""
+    prop = viz["colorProperty"]
+    feats = gj.get("features") or [gj] if isinstance(gj, dict) else []
+    if feats and all(prop not in (f.get("properties") or {}) for f in feats):
+        have = sorted({k for f in feats for k in (f.get("properties") or {})})
+        raise ValueError(f"colorProperty {prop!r} is not a property of these features; they have {', '.join(have)}")
+    values = [(f.get("properties") or {}).get(prop) for f in feats]
+    numbers = []
+    for v in values:
+        if _missing(v):
+            continue
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            raise ValueError(f"colorProperty {prop!r} colors by numbers; {v!r} is not one. "
+                             "Color by classes with classProperty, class_values and class_palette.")
+        numbers.append(float(v))
+    palette = viz.get("palette") or NUMBER_PALETTE
+    if isinstance(palette, str):
+        palette = palette.split(",")
+    viz["palette"] = [str(c).strip().lstrip("#") for c in palette]
+    if viz.get("min") is None:
+        viz["min"] = min(numbers) if numbers else 0
+    if viz.get("max") is None:
+        viz["max"] = max(numbers) if numbers else 1
+    label = lambda x: f"{x:g}" if isinstance(x, (int, float)) else str(x)  # noqa: E731
+    viz.setdefault("legend", {"type": "ramp", "title": name, "min": viz["min"], "max": viz["max"],
+                              "palette": ["#" + c for c in viz["palette"]],
+                              "labels": [label(viz["min"]), label(viz["max"])]})
+
+
 def _missing(v) -> bool:
     """A table's missing value: None, NaN, or pandas' NA and NaT."""
     if v is None:
@@ -651,6 +688,8 @@ class mapper:
             raise TypeError("addLayer takes " + ACCEPTED)
         if viz.get("classProperty") is not None:
             _class_legend(viz, gj, name)
+        elif viz.get("colorProperty") is not None:
+            _ramp_legend(viz, gj, name)
         if viz.get("chartField") is not None:
             _chart_fields(viz, gj)
         add_layer(self._doc, "geojson", {"geojson": gj}, viz=viz, name=name, visible=visible, opacity=opacity)

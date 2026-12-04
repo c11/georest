@@ -75,3 +75,33 @@ test("no features in the area says so; a GeoJSON layer answers Chart area", asyn
   assert.equal(typeof geojsonPlugin.chart, "function");
   await assert.rejects(featureChart({ id: "p", name: "Plots", item: PLOTS, viz: {} }, AREA, { params: {} }), /chartField/);
 });
+
+test("Show as % gives a percent of the features (or of the sum), as % of area does for rasters", async () => {
+  const layer = { id: "p", name: "FIA plots", item: PLOTS, viz: { chartField: "species" } };
+  const pct = { ...CTX, showAs: "pct" };
+  const [bar] = (await featureChart(layer, AREA, { params: {} })).results(pct);
+  assert.deepEqual(bar.data.rows[0].values.map((v) => Math.round(v * 100) / 100), [66.67, 33.33]);
+  assert.match(bar.data.yLabel, /% of features/);
+  const sums = { ...layer, viz: { chartField: "species", chartStatistic: "sum", chartValueField: "ba" } };
+  const [s] = (await featureChart(sums, AREA, { params: {} })).results(pct);
+  assert.deepEqual(s.data.rows[0].values, [80, 20]);
+  assert.match(s.data.yLabel, /% of the sum of ba/);
+  const [hist] = (await featureChart({ ...layer, viz: { chartField: "tons" } }, AREA, { params: {} })).results(pct);
+  assert.equal(hist.data.traces[0].histnorm, "percent");
+  assert.equal(hist.data.layout.yaxis.title.text, "% of features");
+});
+
+test("a class bar chart names its classes on the axis, so it has no legend under it; a series does", async () => {
+  const { needsLegend } = await import("../../../src/georest/view/static/js/charts/plotly.js");
+  assert.equal(needsLegend({ data: { isCollection: false, columns: ["a", "b"] } }), false);
+  assert.equal(needsLegend({ data: { isCollection: true, columns: ["a", "b"] } }), true);
+});
+
+test("Show as reads Features | % of features when every layer charted is a vector", async () => {
+  const { showAsChoices } = await import("../../../src/georest/view/static/js/ui/tools.js");
+  const vec = { chartable: true, visible: true, kind: "geojson" };
+  const img = { chartable: true, visible: true, kind: "cog" };
+  assert.deepEqual(showAsChoices({ units: "metric", layers: [vec] }), [["area", "Features"], ["pct", "% of features"]]);
+  assert.deepEqual(showAsChoices({ units: "imperial", layers: [vec, img] }), [["area", "Acres"], ["pct", "% of area"]]);
+  assert.deepEqual(showAsChoices({ units: "metric", layers: [vec, { ...img, visible: false }] })[1], ["pct", "% of features"]);
+});

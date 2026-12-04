@@ -8,7 +8,8 @@
 // and summary numbers). viz.thematic (or areaChartParams.thematic) says
 // which; by default text is thematic and numbers continuous. Computed in
 // the browser from the layer's own features: a point counts when it is in
-// the area, a line or polygon when its center is.
+// the area, a line or polygon when its center is. Chart area's Show as
+// chooses counts (or sums) or percents of the features (or of the sum).
 import { lineResult } from "./areachart.js";
 
 // ---- which features are in the area ----
@@ -127,12 +128,20 @@ function thematic(layer, viz, field, inside, params, meta) {
   }
   const order = [...classColors.keys()].filter((k) => totals.has(k))
     .concat([...totals.keys()].filter((k) => !classColors.has(k)).sort((a, b) => totals.get(b) - totals.get(a)));
-  const raw = Object.fromEntries(order.map((k) => [k, totals.get(k)]));
+  const whole = [...totals.values()].reduce((a, b) => a + b, 0);
   const colors = order.map((k) => classColors.get(k) || null);
-  const entry = { raw, objInfo: { objType: "Image", bandNames: order }, labels: null, isHistogram: false,
-    reducerLabel: sum ? `Sum of ${viz.chartValueField}` : "Features" };
   const palette = colors.some(Boolean) ? colors.map((c) => c || "#9e9e9e") : params.palette;
-  return { results: (ctx) => [{ ...lineResult(layer, { ...params, palette }, entry, { ...ctx, nominalScale: 0 }), meta }] };
+  return {
+    // Show as: counts (or sums), or "% of area": a percent of the features (or of the sum)
+    results: (ctx = {}) => {
+      const pct = ctx.showAs === "pct";
+      const raw = Object.fromEntries(order.map((k) => [k, pct ? (whole ? (100 * totals.get(k)) / whole : 0) : totals.get(k)]));
+      const reducerLabel = pct ? (sum ? `% of the sum of ${viz.chartValueField}` : "% of features")
+        : sum ? `Sum of ${viz.chartValueField}` : "Features";
+      const entry = { raw, objInfo: { objType: "Image", bandNames: order }, labels: null, isHistogram: false, reducerLabel };
+      return [{ ...lineResult(layer, { ...params, palette }, entry, { ...ctx, nominalScale: 0 }), meta }];
+    },
+  };
 }
 
 // A histogram of a numeric field, and its summary numbers
@@ -145,19 +154,20 @@ function continuous(layer, field, values, where, meta) {
   const median = !n ? NaN : n % 2 ? sorted[(n - 1) / 2] : (sorted[n / 2 - 1] + sorted[n / 2]) / 2;
   const sd = n > 1 ? Math.sqrt(sorted.reduce((a, v) => a + (v - mean) ** 2, 0) / (n - 1)) : NaN;
   const base = { layerId: layer.id, meta, actions: ["csv", "png", "expand"] };
-  const hist = {
+  const histFor = (pct) => ({
     ...base,
     id: `${layer.id}:chart`,
     title: `${layer.name}: ${field}${where}`,
     kind: "figure",
     data: {
-      traces: [{ type: "histogram", x: nums, marker: { color: "#41b6c4" }, hovertemplate: "%{x}: %{y} features<extra></extra>" }],
-      layout: { bargap: 0.05, xaxis: { title: { text: field } }, yaxis: { title: { text: "Features" } } },
+      traces: [{ type: "histogram", x: nums, marker: { color: "#41b6c4" }, ...(pct ? { histnorm: "percent" } : {}),
+        hovertemplate: pct ? "%{x}: %{y:.1f}% of features<extra></extra>" : "%{x}: %{y} features<extra></extra>" }],
+      layout: { bargap: 0.05, xaxis: { title: { text: field } }, yaxis: { title: { text: pct ? "% of features" : "Features" } } },
       csv: [field, ...nums.map(String)].join("\n"),
     },
-  };
+  });
   const rows = [["Features", String(n)], ["Mean", nice(mean)], ["Median", nice(median)], ["Minimum", nice(sorted[0])],
     ["Maximum", nice(sorted[n - 1])], ["Sum", nice(total)], ["Standard deviation", Number.isFinite(sd) ? nice(sd) : "None"]];
   const table = { ...base, id: `${layer.id}:summary`, title: `${layer.name}: ${field}, summary${where}`, kind: "table", actions: ["copy", "csv"], data: { rows } };
-  return { results: () => [hist, table] };
+  return { results: (ctx = {}) => [histFor(ctx.showAs === "pct"), table] };
 }

@@ -118,6 +118,10 @@ export function chartFigure(r, theme, chartSettings = {}, opts = {}) {
 }
 
 // The legend under a chart: a swatch and the class name (text) per series.
+// A legend under the chart names a series' lines. A single date's bar chart
+// names its classes on its axis: no legend.
+export const needsLegend = (r) => !!(r && r.data && r.data.isCollection);
+
 function legendEl(r, theme) {
   const d = r.data;
   const names = d.isCollection ? d.columns : barData(r).rawNames;
@@ -146,6 +150,10 @@ export function renderChart(el, r, theme, chartSettings = {}, opts = {}) {
   const { traces, layout, config } = chartFigure(r, theme, chartSettings, opts);
   window.Plotly.react(plotEl, traces, layout, config);
   const old = el.querySelector(".legend-mini");
+  if (!needsLegend(r)) {
+    if (old) old.remove();
+    return plotEl;
+  }
   const leg = legendEl(r, theme);
   if (old) old.replaceWith(leg);
   else el.appendChild(leg);

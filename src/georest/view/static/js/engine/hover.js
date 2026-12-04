@@ -15,7 +15,7 @@ const present = (v) => v !== undefined && v !== null && String(v).trim() !== "";
 // The feature's name for the tooltip: a name, NAME, title or label field (any
 // case), else the layer's display field, else the property the layer is
 // colored by (viz.classProperty: FIA plots by species), else the layer name.
-export function hoverName(props, { displayField, classProperty, layerName } = {}) {
+export function hoverName(props, { displayField, classProperty, colorProperty, layerName } = {}) {
   const p = props || {};
   const keys = Object.keys(p);
   for (const want of NAME_KEYS) {
@@ -25,6 +25,8 @@ export function hoverName(props, { displayField, classProperty, layerName } = {}
   }
   if (displayField && present(p[displayField])) return String(p[displayField]);
   if (classProperty && present(p[classProperty])) return String(p[classProperty]);
+  // colored by a number: the number, named (carbon per acre: "tons: 51.4")
+  if (colorProperty && present(p[colorProperty])) return `${colorProperty}: ${p[colorProperty]}`;
   return layerName ? String(layerName) : "";
 }
 
@@ -44,6 +46,7 @@ export function topHit(sources, at, zoom) {
       layer: s.layer,
       key: s.layer.id + ":" + p.fid,
       name: hoverName(p.props, { displayField: s.displayField, classProperty: s.layer.viz && s.layer.viz.classProperty,
+        colorProperty: s.layer.viz && s.layer.viz.colorProperty,
         layerName: s.layer.name }),
       feature: { type: "Feature", properties: {}, geometry: p.geom },
     };

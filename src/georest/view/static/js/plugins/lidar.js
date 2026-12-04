@@ -424,8 +424,14 @@ function remembered(key, defaults, ok) {
   };
 }
 const isView = (v) => v === "2d" || v === "3d";
-const sideChoice = remembered("georest.lidar.side", { color: "map", view: "2d" },
-  (s) => SIDE_COLORS.some((o) => o.value === s.color) && isView(s.view));
+// Heights: elevation (the ground follows the terrain) or above ground (the
+// ground laid flat at 0, so trees and roofs stand on the same line)
+const HEIGHTS = [
+  { value: "elevation", label: "Elevation", title: "Points at their elevation above sea level: the ground follows the terrain" },
+  { value: "ground", label: "Above ground", title: "Points at their height above the bare ground: the ground is flat at 0" },
+];
+const sideChoice = remembered("georest.lidar.side", { color: "map", view: "2d", heights: "elevation" },
+  (s) => SIDE_COLORS.some((o) => o.value === s.color) && isView(s.view) && (s.heights === undefined || HEIGHTS.some((o) => o.value === s.heights)));
 // A point's hover: its class, then the value it is colored by, then the rest
 const HOVER_LINES = [
   ["height", "Elevation %{customdata[0]:.1f} m"],
@@ -444,10 +450,13 @@ const hoverFor = (color) => {
 function sideFigure(fig, sel) {
   const { pts, p, viz, names, along, mapColors } = fig;
   const three = sel.view === "3d";
+  const flat = sel.heights === "ground";
+  const up = flat ? pts.hag : pts.z;
+  const upTitle = flat ? "Height above ground (m)" : "Elevation (m)";
   const all = pts.z.map((_, i) => i);
   const at = (a, idx) => idx.map((i) => a[i]);
   const place = (idx) => ({ customdata: at(custom, idx),
-    ...(three ? { x: at(pts.e, idx), y: at(pts.n, idx), z: at(pts.z, idx) } : { x: at(pts.d, idx), y: at(pts.z, idx) }) });
+    ...(three ? { x: at(pts.e, idx), y: at(pts.n, idx), z: at(up, idx) } : { x: at(pts.d, idx), y: at(up, idx) }) });
   const custom = pts.z.map((z, i) => [z, pts.hag[i], pts.intensity[i], pts.return_number ? pts.return_number[i] : null]);
   const mark = { type: three ? "scatter3d" : "scattergl", mode: "markers", hovertemplate: hoverFor(sel.color) };
   const size = three ? 2 : 3;
@@ -475,8 +484,8 @@ function sideFigure(fig, sel) {
   }
   const layout = three
     ? { scene: { aspectmode: "data", xaxis: { title: { text: "East (m)" } }, yaxis: { title: { text: "North (m)" } },
-      zaxis: { title: { text: "Elevation (m)" } } }, margin: { l: 0, r: 0, t: grouped ? 28 : 0, b: 0 } }
-    : { xaxis: { title: { text: along } }, yaxis: { title: { text: "Elevation (m)" } }, margin: { l: 48, r: 12, t: grouped ? 28 : 8, b: 40 } };
+      zaxis: { title: { text: upTitle } } }, margin: { l: 0, r: 0, t: grouped ? 28 : 0, b: 0 } }
+    : { xaxis: { title: { text: along } }, yaxis: { title: { text: upTitle } }, margin: { l: 48, r: 12, t: grouped ? 28 : 8, b: 40 } };
   if (grouped) Object.assign(layout, { showlegend: true, legend: { orientation: "h", x: 0, y: 1.02, yanchor: "bottom", itemsizing: "constant" } });
   return { traces, layout };
 }
@@ -512,6 +521,7 @@ export function lidarResults(layer, q, opts = {}) {
     { name: "color", label: "Color by", value: sideChoice.get().color, options: SIDE_COLORS },
     { name: "view", label: "View", value: sideChoice.get().view, options: [{ value: "2d", label: "Side", title: "Looking north at the points" },
       { value: "3d", label: "3D", title: "The points in 3D, at true scale: drag to turn them" }] },
+    { name: "heights", label: "Heights", value: sideChoice.get().heights || "elevation", options: HEIGHTS },
   ];
   // the card's buttons ask for a figure: the choice is kept for the next query
   const figureFor = (sel) => {
@@ -931,7 +941,7 @@ function hasHeights(geojson) {
   }
   return HAS_Z.get(geojson);
 }
-
+// A layer colored by a property (viz.classProperty, or a number: colorProperty): each feature's line
 // A layer colored by a property (viz.classProperty): each feature's line
 // and fill color, else the layer's; the same functions every redraw for a
 // viz, as deck.gl recolors every feature when an accessor changes.
@@ -962,7 +972,8 @@ function vectorLayers3d(deck, vectors, state, ground) {
     const line = colorOf(st.strokeColor, st.strokeOpacity);
     // polygons in their fill; points (drawn as dots) in their stroke color
     const fill = polygons ? colorOf(st.fillColor || st.strokeColor, st.fillOpacity) : colorOf(st.strokeColor, 1);
-    const byClass = v.viz && v.viz.classProperty !== undefined && v.viz.classProperty !== null
+    const colored = (k) => v.viz && v.viz[k] !== undefined && v.viz[k] !== null;
+    const byClass = colored("classProperty") || colored("colorProperty")
       ? classAccessors(v.viz, line, fill) : null;
     return new deck.GeoJsonLayer({
       id: "vector-" + v.id,

@@ -65,3 +65,7 @@ test("a layer colored by a property names a feature by that property's value (FI
   assert.equal(hoverName({ name: "Plot 7", species: "x" }, { classProperty: "species", layerName: "L" }), "Plot 7");
   assert.equal(hoverName({ plot: "p2" }, { classProperty: "species", layerName: "L" }), "L");
 });
+
+test("a layer colored by a number names a feature by it, with the property's name", () => {
+  assert.equal(hoverName({ plot: "p1", tons: 51.4 }, { colorProperty: "tons", layerName: "L" }), "tons: 51.4");
+});

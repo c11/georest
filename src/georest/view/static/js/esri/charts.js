@@ -216,12 +216,18 @@ async function featureCounts(url, info, viz, area, req) {
   return { columns: ["Features"], values: [Number(((out.features || [])[0] || { attributes: {} }).attributes.v) || 0], colors: [null] };
 }
 
+// Show as: counts (or sums), or "% of area": a percent of the features (or of the sum)
 function barResult(layer, params, counts, label, sum, viz) {
-  const raw = {};
-  counts.columns.forEach((c, i) => (raw[c] = counts.values[i]));
-  const entry = { raw, objInfo: { objType: "Image", bandNames: counts.columns }, labels: null, isHistogram: false, reducerLabel: sum ? `Sum of ${viz.chartValueField}` : "Features" };
+  const whole = counts.values.reduce((a, b) => a + b, 0);
   const palette = counts.colors.every(Boolean) ? counts.colors : params.palette;
-  return (ctx) => lineResult({ ...layer, name: label }, { ...params, palette }, entry, { ...ctx, nominalScale: 0 });
+  return (ctx = {}) => {
+    const pct = ctx.showAs === "pct";
+    const raw = {};
+    counts.columns.forEach((c, i) => (raw[c] = pct ? (whole ? (100 * counts.values[i]) / whole : 0) : counts.values[i]));
+    const reducerLabel = pct ? (sum ? `% of the sum of ${viz.chartValueField}` : "% of features") : sum ? `Sum of ${viz.chartValueField}` : "Features";
+    const entry = { raw, objInfo: { objType: "Image", bandNames: counts.columns }, labels: null, isHistogram: false, reducerLabel };
+    return lineResult({ ...layer, name: label }, { ...params, palette }, entry, { ...ctx, nominalScale: 0 });
+  };
 }
 
 // featureChart(layer, area, {fetch, params}) -> {results(ctx)}: a feature

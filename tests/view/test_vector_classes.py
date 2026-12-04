@@ -62,3 +62,32 @@ def test_chart_fields_are_checked():
         _layer(_plots(["a"]), {"chartField": "kind"})
     with pytest.raises(ValueError, match="chartValueField 'ba'"):
         _layer(_plots(["a"]), {"chartField": "species", "chartStatistic": "sum", "chartValueField": "ba"})
+
+
+def _carbon(values):
+    return pd.DataFrame({"tons": values,
+                         "geometry": [{"type": "Point", "coordinates": [-120 - i, 44]} for i in range(len(values))]})
+
+
+def test_a_layer_colored_by_a_number_has_a_ramp_legend():
+    layer = _layer(_carbon([5.0, 50.0, 140.0]), {"colorProperty": "tons", "min": 0, "max": 150,
+                                                "palette": ["ffffcc", "#41b6c4", "225ea8"]})
+    legend = layer["viz"]["legend"]
+    assert legend == {"type": "ramp", "title": "Plots by species", "min": 0, "max": 150,
+                      "palette": ["#ffffcc", "#41b6c4", "#225ea8"], "labels": ["0", "150"]}
+    assert layer["viz"]["palette"] == ["ffffcc", "41b6c4", "225ea8"]
+
+
+def test_a_number_ramp_defaults_to_the_values_range_and_a_palette():
+    viz = _layer(_carbon([5.0, 50.0, 140.0, None]), {"colorProperty": "tons"})["viz"]
+    assert (viz["min"], viz["max"]) == (5.0, 140.0)
+    assert len(viz["palette"]) >= 2 and viz["legend"]["labels"] == ["5", "140"]
+    viz = _layer(_carbon([1.0]), {"colorProperty": "tons", "palette": "000000,ffffff", "min": 0, "max": 2})["viz"]
+    assert viz["palette"] == ["000000", "ffffff"]
+
+
+def test_a_number_ramp_is_checked():
+    with pytest.raises(ValueError, match="colorProperty 'kind'"):
+        _layer(_carbon([1.0]), {"colorProperty": "kind"})
+    with pytest.raises(ValueError, match="numbers"):
+        _layer(_plots(["a", "b"]), {"colorProperty": "species"})
