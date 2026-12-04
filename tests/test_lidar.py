@@ -706,3 +706,27 @@ def test_trees_take_a_grid_and_a_window_of_their_own():
     assert len(lidar.trees((chm, transform, "EPSG:32613"), window=lambda h: 40).tops) < 3
     with pytest.raises(ValueError, match="height_above_ground"):
         lidar.trees("not a file.tif")
+
+
+def test_points_read_for_one_campaign_are_not_another_campaigns(monkeypatch):
+    """The view's point cache is per source: two campaigns over the same box
+    (Denver, 2008 and 2013) each get their own points."""
+    import pandas as pd
+    lidar._POINT_CACHE.clear()
+
+    def read(href, bbox, crs, spacing):
+        z = 2008.0 if "2008" in href else 2013.0
+        n = 50
+        return {"x": np.linspace(bbox[0], bbox[2], n), "y": np.linspace(bbox[1], bbox[3], n), "z": np.full(n, z),
+                "classification": np.full(n, 2, "uint8"), "intensity": np.zeros(n, "uint16"),
+                "return_number": np.ones(n, "uint8")}
+    monkeypatch.setattr(lidar, "_read_tile", read)
+
+    def source(year):
+        p = lidar.LidarPoints.__new__(lidar.LidarPoints)
+        p.bbox, p.collection = tuple(REGION), f"campaign {year}"
+        p.tiles = pd.DataFrame({"href": [f"https://example.test/{year}/tile.copc.laz"]})
+        return p
+    a, _ = source(2008).read(REGION, 1000)
+    b, _ = source(2013).read(REGION, 1000)
+    assert set(a["z"]) == {2008.0} and set(b["z"]) == {2013.0}

@@ -772,7 +772,8 @@ class LidarPoints:
             return empty, {"n": 0, "spacing": None, "thinned": False}
         box = (w, s, e, n)
         spacing = max(MIN_SPACING, (_area_m2(box) / max_points) ** 0.5)
-        key = (tuple(round(v, 6) for v in box), max_points)
+        # per source: two campaigns over one box are different points
+        key = (tuple(self.tiles["href"]), tuple(round(v, 6) for v in box), max_points)
         if key in _POINT_CACHE:
             return _POINT_CACHE[key]
         read_at = spacing * POINT_READ_FACTOR
