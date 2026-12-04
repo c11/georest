@@ -785,3 +785,118 @@ def plots(state, *, evaluation=None, refresh: bool = False):
     out.attrs["state"] = st
     out.attrs["evaluation"] = evaluation
     return out
+
+
+# ---------------------------------------------------------------- each plot's part of an estimate
+
+#: What plot_values' rows are, and are not
+PLOT_VALUES_NOTE = (
+    "Each plot's part of the estimate: its value per acre it stands for (adjusted, as FIA adjusts, for the part "
+    "of the plot not sampled) times the acres each plot of its stratum stands for. They add up to fia.estimate's "
+    "total, for any group of plots. They do not give a standard error: that needs each stratum's weight, which is "
+    "not here, so take errors from fia.estimate. Locations are FIA's public ones, perturbed (up to a mile, most "
+    "within half) and on private land partly swapped."
+)
+
+
+def plot_values(wc: Union[int, Sequence[int]], snum: int, *,
+                rselected: str = "",
+                cselected: str = "",
+                pselected: str = "",
+                forest_definition: str = "FIADEF",
+                str_filter: str = "",
+                per: str = "plot",
+                validate_first: bool = True) -> Any:
+    """Each plot's part of an FIA estimate: the plots behind the number,
+    with their values and where they are (perturbed).
+
+    The same request as :func:`estimate` (any of FIA's attributes, groupings
+    and filters), with FIADB-API's ``plotData=T``: instead of the totals it
+    returns every plot condition that went into them. ``value`` is the
+    plot's value per acre it stands for (for forest land, the share of the
+    plot in forest; for carbon, tons per acre), ``acres_per_plot`` how many
+    acres each plot in its stratum stands for, and ``contribution`` their
+    product. The contributions add up to the estimate, for the whole and for
+    any group of plots; a sampling error cannot be rebuilt from them (see
+    :data:`PLOT_VALUES_NOTE`).
+
+    Args:
+        wc, snum, rselected, cselected, pselected, forest_definition,
+            str_filter, validate_first: As for :func:`estimate`.
+        per: ``"plot"`` (the default) adds up each plot's conditions within
+            each group, one row per plot and group; ``"condition"`` keeps
+            each condition a row.
+
+    Returns:
+        A ``pandas.DataFrame``: ``plot``, ``condition`` (per condition) or
+        ``conditions`` (how many, per plot), ``previous_plot``, ``lat``,
+        ``lon`` (perturbed), ``value``, ``acres_per_plot``,
+        ``contribution``, ``stratum``, ``estimation_unit``, the groupings
+        asked for as ``row``, ``column`` and ``page`` (labeled as
+        :func:`estimate` labels them), and ``geometry`` (a GeoJSON point,
+        for ``Map.addLayer``). ``df.attrs``: ``units``, ``snum``, ``wc``,
+        ``note``.
+
+    Example::
+
+        from georest.usfs import fia
+
+        oregon = int(fia.find_evaluations("Oregon")["wc"].iloc[0])
+        carbon = fia.find_attributes("aboveground carbon in live trees", limit=1)["snum"].iloc[0]
+        plots = fia.plot_values(oregon, carbon)          # tons per acre at each plot
+        plots.nlargest(5, "value")[["plot", "lat", "lon", "value"]]
+    """
+    import pandas as pd
+
+    if per not in ("plot", "condition"):
+        raise ValueError(f"per: 'plot' (each plot's conditions added up) or 'condition', not {per!r}")
+    if validate_first:
+        validate(wc, snum)
+        for _which, _label in (("rselected", rselected), ("cselected", cselected), ("pselected", pselected)):
+            if _label:
+                _check_grouping(_which, _label)
+    fd = str(forest_definition).upper()
+    if fd not in FOREST_DEFINITIONS:
+        raise FIAValidationError(f"forest_definition must be one of {FOREST_DEFINITIONS}, got {forest_definition!r}")
+    params: dict[str, Any] = {"wc": ",".join(str(w) for w in _as_list(wc)), "snum": snum,
+                              "outputFormat": "NJSON", "FIAorRPA": fd, "plotData": "T"}
+    if rselected:
+        params["rselected"] = rselected
+    if cselected:
+        params["cselected"] = cselected
+    if pselected:
+        params["pselected"] = pselected
+    if str_filter:
+        params["strFilter"] = str_filter
+    method = "POST" if len(str_filter) > _POST_FILTER_CHARS else "GET"
+    payload = get_json(f"{FIA_BASE}/fullreport", params=params, method=method)
+    rows = (payload or {}).get("estimates") or []
+    grp = _grp_assignment((bool(pselected), bool(rselected), bool(cselected)))
+
+    df = pd.DataFrame({
+        "plot": [r.get("PLOT_CN") for r in rows],
+        "condition": [r.get("COND_CN") for r in rows],
+        "previous_plot": [r.get("PREV_PLT_CN") for r in rows],
+        "lat": [r.get("LAT") for r in rows],
+        "lon": [r.get("LON") for r in rows],
+        "value": [r.get("PLOT_VALUE") for r in rows],
+        "acres_per_plot": [r.get("EXPNS") for r in rows],
+        "stratum": [r.get("STRATACN") for r in rows],
+        "estimation_unit": [r.get("ESTN_UNIT_CN") for r in rows],
+    }, columns=["plot", "condition", "previous_plot", "lat", "lon", "value", "acres_per_plot", "stratum",
+                "estimation_unit"])
+    for name in ("page", "row", "column"):
+        if grp[name]:
+            df[name] = [r.get(grp[name]) for r in rows]
+    df["contribution"] = df["value"].astype(float) * df["acres_per_plot"].astype(float)
+    groups = [g for g in ("page", "row", "column") if g in df.columns]
+    if per == "plot" and len(df):
+        keys = ["plot", *groups]
+        firsts = df.groupby(keys, sort=False, dropna=False).first()
+        sums = df.groupby(keys, sort=False, dropna=False)[["value", "contribution"]].sum()
+        firsts[["value", "contribution"]] = sums
+        firsts["conditions"] = df.groupby(keys, sort=False, dropna=False).size()
+        df = firsts.reset_index().drop(columns=["condition"])
+    df["geometry"] = [{"type": "Point", "coordinates": [lon, lat]} for lon, lat in zip(df["lon"], df["lat"])]
+    df.attrs.update({"units": _units_for(snum), "snum": snum, "wc": params["wc"], "note": PLOT_VALUES_NOTE})
+    return df
