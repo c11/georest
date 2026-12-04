@@ -338,7 +338,8 @@ def estimate(wc: Union[int, Sequence[int]], snum: int, *,
     return _to_frame(payload, max_se_pct=max_se_pct, min_plots=min_plots,
                      snum_hint=snum,
                      selections=(bool(pselected), bool(rselected),
-                                 bool(cselected)))
+                                 bool(cselected)),
+                     sdenom_hint=sdenom)
 
 
 def _reason(se_pct, plots, max_se_pct, min_plots) -> str:
@@ -388,9 +389,32 @@ def _grp_assignment(selections: tuple | None) -> dict[str, str | None]:
     return out
 
 
+def _cell(rec: dict) -> tuple:
+    """An NJSON cell's (estimate, se_pct, plots, extra). A ratio estimate
+    (``sdenom``) names its fields RATIO_*, NUMERATOR_* and DENOMINATOR_*:
+    its estimate is the ratio, with the ratio's own error, on the
+    numerator's plots, and extra carries the numerator's and denominator's
+    totals."""
+    def num(v, kind=float):
+        return kind(v) if v is not None else None
+    if "RATIO_ESTIMATE" in rec:
+        return (num(rec.get("RATIO_ESTIMATE")), num(rec.get("RATIO_SE_PERCENT")),
+                num(rec.get("NUMERATOR_PLOT_COUNT"), int),
+                {"numerator": num(rec.get("NUMERATOR_ESTIMATE")), "denominator": num(rec.get("DENOMINATOR_ESTIMATE"))})
+    return num(rec.get("ESTIMATE")), num(rec.get("SE_PERCENT")), num(rec.get("PLOT_COUNT"), int), {}
+
+
+def _ratio_units(num_units: str, den_units: str) -> str:
+    """'short tons' over 'acres' -> 'short tons per acre'."""
+    den = str(den_units or "").strip()
+    one = den[:-1] if den.endswith("s") else den
+    return f"{num_units} per {one}" if num_units and one else num_units or ""
+
+
 def _to_frame(payload: Any, *, max_se_pct: float, min_plots: int,
               snum_hint: Any = None,
-              selections: tuple | None = None) -> Any:
+              selections: tuple | None = None,
+              sdenom_hint: Any = None) -> Any:
     """Flatten an FIA report into tidy rows.
 
     Handles both response shapes:
@@ -437,6 +461,8 @@ def _to_frame(payload: Any, *, max_se_pct: float, min_plots: int,
     # it, rather than depending on the caller's memory.
     fd_echo = str(out.get("FIAorRPAfilter") or "")
     units = _units_for(attr_nbr)
+    if sdenom_hint is not None:
+        units = _ratio_units(units, _units_for(sdenom_hint))
     warnings = _api_warnings(meta_early)
 
     records: list[dict] = []
@@ -471,15 +497,10 @@ def _to_frame(payload: Any, *, max_se_pct: float, min_plots: int,
         for r in estimates:
             if not isinstance(r, dict):
                 continue
-            est = r.get("ESTIMATE")
             # SE_PERCENT is already a percentage -- the reliability floors
             # compare against max_se_pct, so do NOT substitute the
             # absolute SE field here.
-            se = r.get("SE_PERCENT")
-            plots = r.get("PLOT_COUNT")
-            est = float(est) if est is not None else None
-            se = float(se) if se is not None else None
-            plots = int(plots) if plots is not None else None
+            est, se, plots, extra = _cell(r)
             reason = _reason(se, plots, max_se_pct, min_plots)
             records.append({
                 "row": r.get(grp_for["row"]) if grp_for["row"] else None,
@@ -495,6 +516,7 @@ def _to_frame(payload: Any, *, max_se_pct: float, min_plots: int,
                 "snum": attr_nbr,
                 "evaluation": eval_label,
                 "forest_definition": fd_echo,
+                **extra,
             })
 
         # ── Totals and marginals ────────────────────────────────────────
@@ -506,12 +528,7 @@ def _to_frame(payload: Any, *, max_se_pct: float, min_plots: int,
         def _add(row_label, col_label, rec):
             if not isinstance(rec, dict):
                 return
-            e = rec.get("ESTIMATE")
-            s_ = rec.get("SE_PERCENT")
-            p_ = rec.get("PLOT_COUNT")
-            e = float(e) if e is not None else None
-            s_ = float(s_) if s_ is not None else None
-            p_ = int(p_) if p_ is not None else None
+            e, s_, p_, extra = _cell(rec)
             why = _reason(s_, p_, max_se_pct, min_plots)
             records.append({
                 "row": row_label, "column": col_label, "page": None,
@@ -519,6 +536,7 @@ def _to_frame(payload: Any, *, max_se_pct: float, min_plots: int,
                 "unreliable": bool(why), "unreliable_reason": why,
                 "attribute": attr_name, "snum": attr_nbr,
                 "evaluation": eval_label, "forest_definition": fd_echo,
+                **extra,
             })
 
         subs = out.get("subtotals")
