@@ -36,6 +36,14 @@ def test_every_fullreport_option_is_shown():
         assert option in code, option
 
 
+def test_it_shows_attributes_beyond_area_and_carbon():
+    code = _code()
+    # basal area, volume, sawlog board feet, biomass, seedlings, timberland, and the five carbon pools
+    for snum in (1004, 574171, 20, 10, 45, 3, 98, 99, 100, 101, 102):
+        assert re.search(rf"\b{snum}\b", code), snum
+    assert "Diameter class" in code and "Species group (seedling)" in code
+
+
 def test_it_has_tables_charts_animations_maps_and_time_lapses():
     code = _code()
     assert code.count(".style.format(") >= 5
