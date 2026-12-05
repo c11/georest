@@ -62,7 +62,7 @@ function chartFigure(r, settings, big) {
       x: d.x,
       y,
       customdata: s.labels.map((l) => (l === null ? "" : l)),
-      hovertemplate: s.labels.some((l) => l !== null) ? "%{x}<br>%{customdata} (%{y})<extra></extra>" : "%{x}<br>%{y}<extra></extra>",
+      hovertemplate: s.labels.some((l) => l !== null) ? (d.classAxis ? "%{x}<br>%{customdata}<extra></extra>" : "%{x}<br>%{customdata} (%{y})<extra></extra>") : "%{x}<br>%{y}<extra></extra>",
       name,
     };
     if (!s.classColors) {
@@ -181,7 +181,9 @@ function seriesBody(r, settings) {
     row.appendChild(el("span", "val-main", shown));
     // say which value this is: the map draws a collection with its reducer
     const how = last.how && last.how !== "latest" ? last.how + ", " : "";
-    row.appendChild(el("span", "val-code mono", how + (last.label !== null ? "value " + last.value + ", " : "") + last.x));
+    // a class charted by its code (a vector time lapse's classes) is named, never numbered
+    const code = last.label !== null && !r.data.classAxis ? "value " + last.value + ", " : "";
+    row.appendChild(el("span", "val-code mono", how + code + last.x));
     row.title = last.how === "latest" ? "The latest value, as the map shows this layer" : "The " + last.how + " over the series, as the map shows this layer";
     b.appendChild(row);
   } else {

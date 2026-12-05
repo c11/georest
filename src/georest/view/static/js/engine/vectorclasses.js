@@ -31,9 +31,10 @@ function coloringOf(viz) {
 }
 
 // A number's color along the viz's palette from min to max, in 256 steps
-// (so a few hundred styles at most, however many features)
+// (so a few hundred styles at most, however many features). Charts color
+// classes ranked by the number with it too (engine/featurechart.js).
 const STEPS = 256;
-function rampColors(viz) {
+export function rampColors(viz) {
   const pal = (Array.isArray(viz.palette) ? viz.palette : String(viz.palette || "").split(","))
     .map((c) => String(c).trim().replace(/^#/, "")).filter(Boolean);
   const rgb = (pal.length ? pal : ["000000", "ffffff"]).map((h) => [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16)));

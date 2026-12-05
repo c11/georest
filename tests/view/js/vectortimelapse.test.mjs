@@ -70,22 +70,18 @@ test("Query charts what was clicked over the frames: chartField's values, a line
   // a frame with nothing at the point is a gap
   const r2 = await p.query(await loader.queryTarget(), l, { lat: 5, lng: 5 }, { zoom: 10 });
   assert.deepEqual(r2.find((r) => r.kind === "series").data.series[0].y, [null, 90]);
-  // a class chartField (no numbers) charts the number the map colors by
-  const byColor = layer({ chartField: "species", colorProperty: "tons" });
-  const c = await p.query(await loader.queryTarget(), byColor, { lat: 0.5, lng: 0.5 }, { zoom: 10 });
-  assert.deepEqual(c.find((r) => r.kind === "series").data.series.map((t) => [t.name, t.y]), [["tons", [40, 60]]]);
-  // no number to chart, or nothing hit in any frame: the table alone
-  const cls = await p.query(await loader.queryTarget(), layer(), { lat: 0.5, lng: 0.5 }, { zoom: 10 });
-  assert.equal(cls.some((r) => r.kind === "series"), false);
+  // nothing hit in any frame: the table alone
   const none = await p.query(await loader.queryTarget(), l, { lat: -40, lng: 100 }, { zoom: 10 });
   assert.equal(none.some((r) => r.kind === "series"), false);
 });
 
-test("without chartField, the property the map colors by is charted", async () => {
+test("without chartField or classes, the property the map colors by is charted, by Query and Chart area alike", async () => {
   const store = { get: () => ({ layers: [{ id: "tl", timelapse: { frame: 0 } }] }) };
   const l = layer({ chartField: undefined, colorProperty: "tons" });
   const rs = await pluginFor("geojson.timelapse").query(await vectorFrameLoader({ store }, l).queryTarget(), l, { lat: 0.5, lng: 0.5 }, { zoom: 10 });
   assert.deepEqual(rs.find((r) => r.kind === "series").data.series[0].y, [40, 60]);
+  const [line] = (await featureChart(l, AREA, {})).results(CTX);
+  assert.match(JSON.stringify(line.data), /Mean of tons/);
 });
 
 test("Chart area charts each frame's classes over time, one line a class", async () => {
@@ -117,4 +113,57 @@ test("a number field charts each frame's mean over time, with a table of frames"
 test("Show as names features for a vector time lapse", () => {
   const l = { chartable: true, visible: true, kind: "geojson.timelapse" };
   assert.deepEqual(showAsChoices({ units: "metric", layers: [l] }), [["area", "Features"], ["pct", "% of features"]]);
+});
+
+// Classes, in an order: the map's classes, else by the number the map colors by
+const BANDS = [
+  { label: "2015", geojson: fc(pt(0.5, 0.5, { band: "high", tons: 40 }), pt(0.6, 0.4, { band: "low", tons: 5 }), pt(0.7, 0.3, { band: "low", tons: 8 }),
+    pt(0.8, 0.2, { band: "low", tons: 9 }), pt(0.3, 0.3, { band: "mid", tons: 20 })) },
+  { label: "2020", geojson: fc(pt(0.5, 0.5, { band: "mid", tons: 25 }), pt(0.6, 0.4, { band: "low", tons: 6 })) },
+  // more "high" than "mid": by size the order would be low, high, mid
+  { label: "2025", geojson: fc(pt(0.6, 0.4, { band: "low", tons: 7 }), pt(0.2, 0.8, { band: "high", tons: 45 }),
+    pt(0.25, 0.85, { band: "high", tons: 42 }), pt(0.15, 0.9, { band: "high", tons: 41 })) },
+];
+const banded = (viz = {}) => ({ id: "b", name: "Banded", kind: "geojson.timelapse", item: { frames: BANDS },
+  viz: { canAreaChart: true, chartField: "band", colorProperty: "tons", ...viz } });
+const queryAt = async (l, at, frame = 0) => {
+  const store = { get: () => ({ layers: [{ id: l.id, timelapse: { frame } }] }) };
+  return pluginFor("geojson.timelapse").query(await vectorFrameLoader({ store }, l).queryTarget(), l, at, { zoom: 10 });
+};
+
+test("Query charts the field Chart area charts, classes too: a step between classes, named on the axis", async () => {
+  const rs = await queryAt(banded(), { lat: 0.5, lng: 0.5 });
+  const s = rs.find((r) => r.kind === "series");
+  assert.ok(s, "a series result for a class field");
+  assert.deepEqual(s.data.series[0].name, "band");
+  // low, mid, high: ranked by the mean of tons, the number the map colors by
+  assert.deepEqual(s.data.queryDict, { 0: "low", 1: "mid", 2: "high" });
+  assert.deepEqual(s.data.series[0].y, [2, 1, null]);
+  assert.deepEqual(s.data.series[0].labels, ["high", "mid", null]);
+});
+
+test("the map's own classes set the order and the colors", async () => {
+  const l = banded({ classProperty: "band", class_values: ["high", "mid", "low"], class_palette: ["ff0000", "00ff00", "0000ff"] });
+  const s = (await queryAt(l, { lat: 0.5, lng: 0.5 })).find((r) => r.kind === "series");
+  assert.deepEqual(s.data.queryDict, { 0: "high", 1: "mid", 2: "low" });
+  assert.deepEqual(s.data.series[0].y, [0, 1, null]);
+  assert.deepEqual(s.data.series[0].classColors, ["#ff0000", "#00ff00", null]);
+});
+
+test("Chart area lists the classes in the same order", async () => {
+  const [r] = (await featureChart(banded(), AREA, {})).results(CTX);
+  assert.deepEqual(r.data.columns, ["low", "mid", "high"]);
+});
+
+test("classes ranked by the map's number take the map's color at their mean, in Chart area and Query", async () => {
+  const l = banded({ min: 0, max: 50, palette: ["000000", "ffffff"] });
+  // means of tons: low 7, mid 22.5, high 42
+  const [r] = (await featureChart(l, AREA, {})).results(CTX);
+  assert.deepEqual(r.data.columns, ["low", "mid", "high"]);
+  assert.deepEqual(r.data.colors, ["#242424", "#737373", "#d6d6d6"]);
+  const s = (await queryAt(l, { lat: 0.5, lng: 0.5 })).find((x) => x.kind === "series");
+  assert.deepEqual(s.data.series[0].classColors, ["#d6d6d6", "#737373", null]);
+  // the class is named, never its code
+  assert.equal(s.data.classAxis, true);
+  assert.equal(s.data.latest.label, "mid");
 });

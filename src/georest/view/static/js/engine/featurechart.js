@@ -2,7 +2,7 @@
 // FIA plots): the features in the area, by a field.
 //
 // viz.chartField names the field (default: the property the layer is
-// colored by, viz.classProperty). Its values are charted as classes
+// colored by, viz.classProperty or viz.colorProperty). Its values are charted as classes
 // (thematic: a bar of features per class, or of chartValueField summed per
 // class with chartStatistic "sum") or as numbers (continuous: a histogram
 // and summary numbers). viz.thematic (or areaChartParams.thematic) says
@@ -13,6 +13,7 @@
 import { lineResult } from "./areachart.js";
 import { SPLIT_STR } from "./charts.js";
 import { vectorFramesOf } from "./vectorframes.js";
+import { rampColors } from "./vectorclasses.js";
 
 // ---- which features are in the area ----
 
@@ -87,12 +88,76 @@ export function isThematic(viz, values) {
 
 const nice = (v) => String(Number(Number(v).toFixed(2)));
 
+// The map's classes and colors for a field ({class: "#rrggbb"}), when the
+// map is classed by it (viz.classProperty with class_values and class_palette).
+export function mapClassColors(viz, field) {
+  const colors = new Map();
+  if (viz.classProperty === field) {
+    (viz.class_values || []).forEach((v, i) => given((viz.class_palette || [])[i]) && colors.set(String(v), "#" + String(viz.class_palette[i]).replace(/^#/, "")));
+  }
+  return colors;
+}
+
+// The mean of the number the map colors by (viz.colorProperty), in each
+// class of field: Map of class -> mean. Empty when the map colors by none.
+function classMeans(viz, field, features) {
+  const means = new Map();
+  const by = viz.colorProperty && viz.colorProperty !== field ? viz.colorProperty : null;
+  if (!by) return means;
+  const acc = new Map();
+  features.forEach((f) => {
+    const p = f.properties || {};
+    const v = Number(p[by]);
+    if (!given(p[by]) || !Number.isFinite(v)) return;
+    const k = given(p[field]) ? String(p[field]) : "(none)";
+    const a = acc.get(k) || [0, 0];
+    acc.set(k, [a[0] + v, a[1] + 1]);
+  });
+  acc.forEach(([t, n], k) => means.set(k, t / n));
+  return means;
+}
+
+// The order classes are charted in, Chart area and Query alike: the map's
+// classes first, in their order; then, when the map colors by a number
+// (viz.colorProperty), the rest ranked by its mean in each class (so
+// "under 10", "10 to 15", ... read in order); the rest by size.
+// totals: Map of class -> features (or sum) charted.
+export function classOrder(viz, field, features, totals) {
+  const mapped = [...mapClassColors(viz, field).keys()].filter((k) => totals.has(k));
+  const rest = [...totals.keys()].filter((k) => mapped.indexOf(k) === -1);
+  const means = classMeans(viz, field, features);
+  rest.sort((a, b) => {
+    const ma = means.has(a);
+    const mb = means.has(b);
+    if (ma && mb && means.get(a) !== means.get(b)) return means.get(a) - means.get(b);
+    if (ma !== mb) return ma ? -1 : 1;
+    return totals.get(b) - totals.get(a);
+  });
+  return mapped.concat(rest);
+}
+
+// Each class's color, as the map shows it: the map's class colors, else,
+// when the map colors by a number, the ramp's color at the class's mean.
+export function classColorsOf(viz, field, features) {
+  const mapped = mapClassColors(viz, field);
+  if (mapped.size) return mapped;
+  const means = classMeans(viz, field, features);
+  const out = new Map();
+  if (!means.size || !given(viz.min) || !given(viz.max)) return out;
+  const ramp = rampColors(viz);
+  means.forEach((m, k) => {
+    const c = ramp(m);
+    if (c) out.set(k, c);
+  });
+  return out;
+}
+
 // ---- the charts ----
 
 // featureChart(layer, area, {fetch, params}) -> {results(ctx)}
 export async function featureChart(layer, area, cctx = {}) {
   const viz = layer.viz || {};
-  const field = viz.chartField || viz.classProperty;
+  const field = viz.chartField || viz.classProperty || viz.colorProperty;
   if (!field) throw new Error(`${layer.name}: set chartField in its viz (the property to chart) to chart it by area.`);
   if (layer.kind === "geojson.timelapse") return overTime(layer, viz, field, area, cctx.params || {});
   let data = layer.item;
@@ -125,12 +190,8 @@ function thematic(layer, viz, field, inside, params, meta) {
   }
   // the map's classes first, in their order and colors (viz.classProperty),
   // then the rest by size
-  const classColors = new Map();
-  if (viz.classProperty === field) {
-    (viz.class_values || []).forEach((v, i) => given((viz.class_palette || [])[i]) && classColors.set(String(v), "#" + String(viz.class_palette[i]).replace(/^#/, "")));
-  }
-  const order = [...classColors.keys()].filter((k) => totals.has(k))
-    .concat([...totals.keys()].filter((k) => !classColors.has(k)).sort((a, b) => totals.get(b) - totals.get(a)));
+  const classColors = classColorsOf(viz, field, inside);
+  const order = classOrder(viz, field, inside, totals);
   const whole = [...totals.values()].reduce((a, b) => a + b, 0);
   const colors = order.map((k) => classColors.get(k) || null);
   const palette = colors.some(Boolean) ? colors.map((c) => c || "#9e9e9e") : params.palette;
@@ -228,12 +289,8 @@ function overTime(layer, viz, field, area, params) {
   });
   const totals = new Map();
   tallies.forEach((t) => t.forEach((v, k) => totals.set(k, (totals.get(k) || 0) + v)));
-  const classColors = new Map();
-  if (viz.classProperty === field) {
-    (viz.class_values || []).forEach((v, i) => given((viz.class_palette || [])[i]) && classColors.set(String(v), "#" + String(viz.class_palette[i]).replace(/^#/, "")));
-  }
-  const order = [...classColors.keys()].filter((k) => totals.has(k))
-    .concat([...totals.keys()].filter((k) => !classColors.has(k)).sort((a, b) => totals.get(b) - totals.get(a)));
+  const classColors = classColorsOf(viz, field, inside.flat());
+  const order = classOrder(viz, field, inside.flat(), totals);
   const colors = order.map((k) => classColors.get(k) || null);
   const palette = colors.some(Boolean) ? colors.map((c) => c || "#9e9e9e") : params.palette;
   return {
