@@ -102,6 +102,14 @@ test("Show as reads Features | % of features when every layer charted is a vecto
   const vec = { chartable: true, visible: true, kind: "geojson" };
   const img = { chartable: true, visible: true, kind: "cog" };
   assert.deepEqual(showAsChoices({ units: "metric", layers: [vec] }), [["area", "Features"], ["pct", "% of features"]]);
-  assert.deepEqual(showAsChoices({ units: "imperial", layers: [vec, img] }), [["area", "Acres"], ["pct", "% of area"]]);
+  // a raster and features: one choice for both, named for both
+  assert.deepEqual(showAsChoices({ units: "imperial", layers: [vec, img] }), [["area", "Acres, features"], ["pct", "%"]]);
+  assert.deepEqual(showAsChoices({ units: "metric", layers: [img, vec] }), [["area", "Hectares, features"], ["pct", "%"]]);
+  // a raster that does not chart, or is off, leaves the feature labels
+  assert.deepEqual(showAsChoices({ units: "metric", layers: [vec, { ...img, chartable: false }] }), [["area", "Features"], ["pct", "% of features"]]);
+  // features that do not chart leave the raster labels
+  assert.deepEqual(showAsChoices({ units: "metric", layers: [img, { ...vec, chartable: false }] }), [["area", "Hectares"], ["pct", "% of area"]]);
+  // rasters only
+  assert.deepEqual(showAsChoices({ units: "metric", layers: [img] }), [["area", "Hectares"], ["pct", "% of area"]]);
   assert.deepEqual(showAsChoices({ units: "metric", layers: [vec, { ...img, visible: false }] })[1], ["pct", "% of features"]);
 });

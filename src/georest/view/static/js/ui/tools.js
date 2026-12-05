@@ -72,13 +72,16 @@ export function readShowAsParam(urlParams) {
 }
 
 // Chart area's Show as: areas or percents of the area. Vector layers
-// follow it as counts or percents of their features, so with only vectors
-// charted it says so.
+// follow it as counts or percents of their features, so the labels name
+// what is charted: features only, rasters only, or both.
 const VECTOR_KINDS = ["geojson", "esri.feature"];
 export function showAsChoices(s) {
   const charted = (s.layers || []).filter((l) => l.chartable && l.visible && l.kind !== "select");
-  if (charted.length && charted.every((l) => VECTOR_KINDS.includes(l.kind))) return [["area", "Features"], ["pct", "% of features"]];
-  return [["area", s.units === "imperial" ? "Acres" : "Hectares"], ["pct", "% of area"]];
+  const vectors = charted.filter((l) => VECTOR_KINDS.includes(l.kind)).length;
+  const unit = s.units === "imperial" ? "Acres" : "Hectares";
+  if (charted.length && vectors === charted.length) return [["area", "Features"], ["pct", "% of features"]];
+  if (vectors) return [["area", `${unit}, features`], ["pct", "%"]];
+  return [["area", unit], ["pct", "% of area"]];
 }
 
 export function hintFor(tool, phone) {
