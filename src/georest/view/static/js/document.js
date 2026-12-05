@@ -69,6 +69,10 @@ function addOne(api, layer, doc) {
     if (!item) throw new Error("A GeoJSON layer needs geojson or url in its source.");
     return api.addLayer(item, { ...viz, layerType: "geoJSONVector" }, name, visible);
   }
+  if (t === "geojson.timelapse") {
+    if (!Array.isArray(src.frames) || !src.frames.length) throw new Error("A GeoJSON time lapse needs frames in its source.");
+    return api.addGeoJsonTimeLapse(src.frames, viz, name, visible);
+  }
   if (t === "xyz") {
     const tmpl = String(src.url);
     const urlFor = (c, z) => tmpl.replace("{x}", c.x).replace("{y}", c.y).replace("{z}", z);

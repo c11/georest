@@ -4,7 +4,7 @@ const ESCAPES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&
 
 // A layer drawn frame by frame: an Earth Engine timelapse, a time-enabled
 // ArcGIS service, or tile templates, one per frame.
-export const isTimelapseKind = (kind) => kind === "timelapse" || kind === "esri.timelapse" || kind === "tile.timelapse";
+export const isTimelapseKind = (kind) => kind === "timelapse" || kind === "esri.timelapse" || kind === "tile.timelapse" || kind === "geojson.timelapse";
 export const isTimelapse = (layer) => !!layer && isTimelapseKind(layer.kind);
 // A layer that is charted but never drawn, listed or queried: an Earth Engine
 // area-chart-only layer, or an ArcGIS layer added with chartOnly.

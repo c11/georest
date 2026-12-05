@@ -776,6 +776,11 @@ class mapper:
     def addTimeLapse(self, url_or_layers, viz=None, name=None, visible=True):
         """A layer played frame by frame, from one of:
 
+        - vectors, one per frame: ``{label: GeoJSON}`` (or a table with a
+          geometry column, or a list of features), such as FIA plots by
+          evaluation. Colored, queried and charted as a GeoJSON layer is
+          (``classProperty``, ``colorProperty``, ``chartField``), with one
+          legend over every frame; Chart area charts each frame, over time.
         - COGs, one per frame: a list (labeled by file name), a
           ``{label: cog}`` dict, or a georest Collection. Query shows the
           value series over the frames and Chart area reads real values.
@@ -797,6 +802,9 @@ class mapper:
         pixels at the same place in each period's frames; periods are years,
         read from the frame labels."""
         from ._inputs import is_stac
+        vectors = self._vector_frames(url_or_layers)
+        if vectors is not None:
+            return self._vector_timelapse(vectors, viz, name, visible)
         if is_stac(url_or_layers) or (isinstance(url_or_layers, list) and url_or_layers
                                       and all(is_stac(x) for x in url_or_layers)):
             viz = dict(viz or {})
@@ -826,6 +834,41 @@ class mapper:
             raise ValueError("addTimeLapse takes a time-enabled ArcGIS service URL; got {!r}.".format(url_or_layers))
         self._esri(url, esri_kind(url) if esri_kind(url) != "esri.feature" else "esri.feature", name, visible,
                    viz, "all", None)
+
+    @staticmethod
+    def _vector_frames(obj):
+        """[(label, GeoJSON)] when ``obj`` is ``{label: vectors}`` (GeoJSON,
+        a list of features, or a table with a geometry column), else None."""
+        if not isinstance(obj, dict) or not obj or obj.get("type") or "url" in obj:
+            return None
+        frames = []
+        for label, value in obj.items():
+            if isinstance(value, str):
+                return None
+            gj = _features(value)
+            if gj is None:
+                return None
+            if gj.get("type") == "Feature":
+                gj = {"type": "FeatureCollection", "features": [gj]}
+            frames.append((str(label), gj))
+        return frames
+
+    def _vector_timelapse(self, frames, viz, name, visible):
+        """A GeoJSON layer per frame, played as a time lapse: colored and
+        charted as a GeoJSON layer is, with one legend and one ramp over
+        every frame."""
+        viz = dict(viz or {})
+        opacity = viz.pop("opacity", None)
+        name = name or "Time Lapse"
+        every = {"type": "FeatureCollection", "features": [f for _, gj in frames for f in gj.get("features") or []]}
+        if viz.get("classProperty") is not None:
+            _class_legend(viz, every, name)
+        elif viz.get("colorProperty") is not None:
+            _ramp_legend(viz, every, name)
+        if viz.get("chartField") is not None:
+            _chart_fields(viz, every)
+        add_layer(self._doc, "geojson.timelapse", {"frames": [{"label": label, "geojson": gj} for label, gj in frames]},
+                  viz=viz, name=name, visible=visible, opacity=opacity)
 
     @staticmethod
     def _tile_frames(obj, viz):

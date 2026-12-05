@@ -130,6 +130,11 @@ export function createMapApi(store, engine = {}) {
   api.addTileTimeLapse = (frames, viz, name, visible) => {
     push(makeLayer("tile.timelapse", (frames || []).map((f) => ({ label: String(f.label), url: f.url })), viz || {}, name, visible));
   };
+  // Vectors played frame by frame: frames is [{label, geojson}]
+  // (Map.addTimeLapse with {label: GeoJSON} in georest).
+  api.addGeoJsonTimeLapse = (frames, viz, name, visible) => {
+    push(makeLayer("geojson.timelapse", { frames: (frames || []).map((f) => ({ label: String(f.label), geojson: f.geojson })) }, viz || {}, name, visible));
+  };
   api.addSerializedTimeLapse = (item, viz, name, visible) => {
     viz = serialize(viz);
     push(makeLayer("timelapse", item, viz, name, visible));

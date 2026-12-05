@@ -4,10 +4,17 @@
 import { hitTest } from "../engine/hittest.js";
 import { tableResults } from "../engine/query.js";
 import { featureChart } from "../engine/featurechart.js";
+import { vectorFrameLoader } from "../engine/vectorframes.js";
 
 export const geojsonPlugin = {
-  kinds: ["geojson"],
+  kinds: ["geojson", "geojson.timelapse"],
   needsEE: false,
+  // a vector time lapse plays frame by frame (engine/vectorframes.js)
+  start(layer, ctx) {
+    if (layer.kind !== "geojson.timelapse") return false;
+    ctx.addTimelapse(layer, vectorFrameLoader);
+    return true;
+  },
   draw(r, item, ctx) {
     ctx.addGeoJson(r, item);
   },
@@ -19,7 +26,7 @@ export const geojsonPlugin = {
     return Promise.resolve(tableResults(layer, { features }, point, qctx.query && qctx.query.precision));
   },
   // Chart area: the layer's features in the area, by viz.chartField
-  // (engine/featurechart.js)
+  // (engine/featurechart.js); a time lapse's every frame, over time
   chart(layer, area, cctx) {
     return featureChart(layer, area, cctx);
   },

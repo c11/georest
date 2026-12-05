@@ -31,7 +31,7 @@ export function hoverName(props, { displayField, classProperty, colorProperty, l
 }
 
 // Layers hover can name: visible vectors drawn in the browser.
-const HOVER_KINDS = ["geojson", "esri.feature"];
+const HOVER_KINDS = ["geojson", "geojson.timelapse", "esri.feature"];
 export const isHoverable = (layer) => !!layer && !!layer.visible && HOVER_KINDS.indexOf(layer.kind) > -1 && !isChartOnly(layer);
 
 // topHit([{layer, parts, displayField}] top layer first, {lng, lat}, zoom)

@@ -74,7 +74,7 @@ export function readShowAsParam(urlParams) {
 // Chart area's Show as: areas or percents of the area. Vector layers
 // follow it as counts or percents of their features, so the labels name
 // what is charted: features only, rasters only, or both.
-const VECTOR_KINDS = ["geojson", "esri.feature"];
+const VECTOR_KINDS = ["geojson", "geojson.timelapse", "esri.feature"];
 export function showAsChoices(s) {
   const charted = (s.layers || []).filter((l) => l.chartable && l.visible && l.kind !== "select");
   const vectors = charted.filter((l) => VECTOR_KINDS.includes(l.kind)).length;

@@ -11,6 +11,8 @@
 // the area, a line or polygon when its center is. Chart area's Show as
 // chooses counts (or sums) or percents of the features (or of the sum).
 import { lineResult } from "./areachart.js";
+import { SPLIT_STR } from "./charts.js";
+import { vectorFramesOf } from "./vectorframes.js";
 
 // ---- which features are in the area ----
 
@@ -92,6 +94,7 @@ export async function featureChart(layer, area, cctx = {}) {
   const viz = layer.viz || {};
   const field = viz.chartField || viz.classProperty;
   if (!field) throw new Error(`${layer.name}: set chartField in its viz (the property to chart) to chart it by area.`);
+  if (layer.kind === "geojson.timelapse") return overTime(layer, viz, field, area, cctx.params || {});
   let data = layer.item;
   if (data && data.geojsonUrl) {
     const res = await (cctx.fetch || fetch)(data.geojsonUrl);
@@ -170,4 +173,84 @@ function continuous(layer, field, values, where, meta) {
     ["Maximum", nice(sorted[n - 1])], ["Sum", nice(total)], ["Standard deviation", Number.isFinite(sd) ? nice(sd) : "None"]];
   const table = { ...base, id: `${layer.id}:summary`, title: `${layer.name}: ${field}, summary${where}`, kind: "table", actions: ["copy", "csv"], data: { rows } };
   return { results: (ctx = {}) => [histFor(ctx.showAs === "pct"), table] };
+}
+
+// ---- a time lapse of vectors: every frame, over time ----
+
+const median = (sorted) => {
+  const n = sorted.length;
+  return !n ? NaN : n % 2 ? sorted[(n - 1) / 2] : (sorted[n / 2 - 1] + sorted[n / 2]) / 2;
+};
+
+// Classes: a line a class, of each frame's features in the area (or
+// chartValueField summed); numbers: a line of each frame's mean, and a table
+// of each frame's summary.
+function overTime(layer, viz, field, area, params) {
+  const frames = vectorFramesOf(layer);
+  const where = area.label ? ` (${area.label})` : "";
+  const inside = frames.map((f) => featuresIn(f.geojson, area.geojson));
+  const n = inside.reduce((a, fs) => a + fs.length, 0);
+  const labels = frames.map((f) => f.label);
+  const meta = `${labels[0]}-${labels[labels.length - 1]}, ${n.toLocaleString("en-US")} features in the area over ${frames.length} frames`;
+  if (!n) {
+    return { results: () => [{ id: `${layer.id}:chart`, layerId: layer.id, title: `${layer.name}${where}`, meta: `No features in the area${where}`,
+      kind: "table", actions: [], data: { rows: [] } }] };
+  }
+  const xParams = labels.every((l) => /^\d{4}$/.test(l)) ? params : { xAxisLabel: "Frame", ...params };
+  const all = inside.flat().map((f) => (f.properties || {})[field]);
+  if (!isThematic(viz, all)) {
+    const stats = inside.map((fs) => {
+      const nums = fs.map((f) => Number((f.properties || {})[field])).filter((v) => Number.isFinite(v)).sort((a, b) => a - b);
+      const sum = nums.reduce((a, b) => a + b, 0);
+      return { n: nums.length, sum, mean: nums.length ? sum / nums.length : null, median: median(nums), min: nums[0], max: nums[nums.length - 1] };
+    });
+    const label = `Mean of ${field}`;
+    const raw = Object.fromEntries(labels.map((l, i) => [`${l}${SPLIT_STR}${label}`, stats[i].mean]));
+    const entry = { raw, objInfo: { objType: "ImageCollection", bandNames: [label] }, labels, isHistogram: false, reducerLabel: label };
+    const rows = [["Frame", "Features", "Mean", "Median", "Minimum", "Maximum", "Sum"],
+      ...labels.map((l, i) => {
+        const t = stats[i];
+        return [l, String(t.n), t.n ? nice(t.mean) : "None", t.n ? nice(t.median) : "None", t.n ? nice(t.min) : "None", t.n ? nice(t.max) : "None", nice(t.sum)];
+      })];
+    const table = { id: `${layer.id}:summary`, layerId: layer.id, title: `${layer.name}: ${field} by frame${where}`, meta, kind: "table",
+      actions: ["copy", "csv"], data: { rows } };
+    return { results: (ctx = {}) => [{ ...lineResult(layer, xParams, entry, { ...ctx, nominalScale: 0 }), meta }, table] };
+  }
+  const sum = viz.chartStatistic === "sum" && viz.chartValueField;
+  const tallies = inside.map((fs) => {
+    const t = new Map();
+    for (const f of fs) {
+      const p = f.properties || {};
+      const k = given(p[field]) ? String(p[field]) : "(none)";
+      t.set(k, (t.get(k) || 0) + (sum ? Number(p[viz.chartValueField]) || 0 : 1));
+    }
+    return t;
+  });
+  const totals = new Map();
+  tallies.forEach((t) => t.forEach((v, k) => totals.set(k, (totals.get(k) || 0) + v)));
+  const classColors = new Map();
+  if (viz.classProperty === field) {
+    (viz.class_values || []).forEach((v, i) => given((viz.class_palette || [])[i]) && classColors.set(String(v), "#" + String(viz.class_palette[i]).replace(/^#/, "")));
+  }
+  const order = [...classColors.keys()].filter((k) => totals.has(k))
+    .concat([...totals.keys()].filter((k) => !classColors.has(k)).sort((a, b) => totals.get(b) - totals.get(a)));
+  const colors = order.map((k) => classColors.get(k) || null);
+  const palette = colors.some(Boolean) ? colors.map((c) => c || "#9e9e9e") : params.palette;
+  return {
+    results: (ctx = {}) => {
+      const pct = ctx.showAs === "pct";
+      const raw = {};
+      tallies.forEach((t, i) => {
+        const whole = [...t.values()].reduce((a, b) => a + b, 0);
+        order.forEach((k) => {
+          const v = t.get(k) || 0;
+          raw[`${labels[i]}${SPLIT_STR}${k}`] = pct ? (whole ? (100 * v) / whole : 0) : v;
+        });
+      });
+      const reducerLabel = pct ? (sum ? `% of the sum of ${viz.chartValueField}` : "% of features")
+        : sum ? `Sum of ${viz.chartValueField}` : "Features";
+      const entry = { raw, objInfo: { objType: "ImageCollection", bandNames: order }, labels, isHistogram: false, reducerLabel };
+      return [{ ...lineResult(layer, { ...xParams, palette }, entry, { ...ctx, nominalScale: 0 }), meta }];
+    },
+  };
 }

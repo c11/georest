@@ -114,3 +114,16 @@ def test_an_earlier_evaluation_has_its_own_plots_and_measurements(datamart):
     assert list(df["measured"]) == [2008, 2019]
     with pytest.raises(ValueError, match="411800"):  # the evaluations there are, named
         fia.plots("OR", evaluation=419900)
+
+
+def test_an_evaluation_can_be_its_wc_from_find_evaluations(datamart):
+    """find_evaluations and estimate name an evaluation by its wc (state and
+    four-digit year: 412015); the DataMart by its EVALID (state, two-digit
+    year, type: 411500). plots takes either, the wc meaning its all-area
+    EVALID (seen in the fia notebook: fia.plots("CO", evaluation=82013) was
+    refused although 82013 is Colorado's 2013 evaluation)."""
+    df = fia.plots("OR", evaluation=412015)
+    assert df.attrs["evaluation"] == 411500
+    assert list(df["plot"]) == ["41-1-39-100", "41-1-39-200"]
+    with pytest.raises(ValueError, match="412099"):
+        fia.plots("OR", evaluation=412099)

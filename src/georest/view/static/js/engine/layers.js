@@ -354,10 +354,20 @@ export function createLayerEngine(gmap, store, deps = {}) {
       idx.forEach((i) => r.warm.add(i));
       if (r.warm.size !== before) sync();
     },
-    // tilesUrl: an Earth Engine URL format, or (coord, zoom) => url
+    // tilesUrl: an Earth Engine URL format, or (coord, zoom) => url, or
+    // {vector: GeoJSON}: a vector time lapse's frame, drawn as a GeoJSON layer
     setFrameUrl(id, i, tilesUrl) {
       const r = recs.get(id);
       if (!r || !r.frames[i]) return;
+      if (tilesUrl && tilesUrl.vector) {
+        const overlay = createVectorTileOverlay({ google: g, geojson: tilesUrl.vector, style: normVecStyle(r.viz),
+          styleFor: classStyler(r.viz) || undefined, opacity: r.frames[i].opacity, opacityRatio: r.viz.opacityRatio,
+          name: `${r.id}:${i}`, onProgress: () => frameLoading(r) });
+        overlay.setOpacity(r.frames[i].opacity);
+        r.frames[i].overlay = overlay;
+        changed();
+        return;
+      }
       const tileUrl = typeof tilesUrl === "function" ? tilesUrl : (coord, zoom) => tilesUrl.replace("{x}", coord.x).replace("{y}", coord.y).replace("{z}", zoom);
       // every frame's tiles count toward the timelapse's progress
       const overlay = tileOverlay(r, tileUrl);
@@ -412,6 +422,7 @@ export function createLayerEngine(gmap, store, deps = {}) {
   function addTimelapse(layer, loader) {
     const r = {
       id: layer.id,
+      kind: layer.kind,
       layerType: "timelapse",
       tileType: true,
       dataType: false,
@@ -686,9 +697,13 @@ export function createLayerEngine(gmap, store, deps = {}) {
   // other layer and for a layer that is off. Asks the network nothing.
   const drawnParts = (id, zoom) => {
     const r = recs.get(id);
-    if (!r || !r.visible || !r.overlay || typeof r.overlay.loadedParts !== "function") return null;
-    if (r.kind !== "geojson" && r.kind !== "esri.feature") return null;
-    return { parts: r.overlay.loadedParts(zoom) || [], displayField: (r.info && r.info.displayField) || null };
+    if (!r || !r.visible) return null;
+    // a vector time lapse: the frame showing (the last, in cumulative mode)
+    const shown = r.timelapse ? (r.frames || []).filter((f) => f.overlay && f.opacity > 0).pop() : null;
+    const overlay = shown ? shown.overlay : r.overlay;
+    if (!overlay || typeof overlay.loadedParts !== "function") return null;
+    if (r.kind !== "geojson" && r.kind !== "esri.feature" && r.kind !== "geojson.timelapse") return null;
+    return { parts: overlay.loadedParts(zoom) || [], displayField: (r.info && r.info.displayField) || null };
   };
 
   // React to the store: visibility, opacity and order are state.
