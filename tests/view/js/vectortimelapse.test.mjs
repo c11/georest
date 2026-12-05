@@ -47,11 +47,45 @@ test("Query hit-tests the frame on the map", async () => {
   const at = { lat: 0.5, lng: 0.5 };
   const qctx = { zoom: 10, query: { precision: 4 } };
   const p = pluginFor("geojson.timelapse");
+  const table = (rs) => JSON.stringify(rs.filter((r) => r.kind === "table"));
   let rs = await p.query(await loader.queryTarget(), layer(), at, qctx);
-  assert.match(JSON.stringify(rs), /40/);
+  assert.match(table(rs), /40/);
   frame = 1;
   rs = await p.query(await loader.queryTarget(), layer(), at, qctx);
-  assert.match(JSON.stringify(rs), /60/);
+  assert.match(table(rs), /60/);
+});
+
+test("Query charts what was clicked over the frames: chartField's values, a line over time", async () => {
+  const store = { get: () => ({ layers: [{ id: "tl", timelapse: { frame: 1 } }] }) };
+  const l = layer({ chartField: "tons" });
+  const loader = vectorFrameLoader({ store }, l);
+  const p = pluginFor("geojson.timelapse");
+  const rs = await p.query(await loader.queryTarget(), l, { lat: 0.5, lng: 0.5 }, { zoom: 10 });
+  const s = rs.find((r) => r.kind === "series");
+  assert.ok(s, "a series result");
+  assert.deepEqual(s.data.x, ["2015", "2020"]);
+  assert.deepEqual(s.data.series.map((t) => [t.name, t.y]), [["tons", [40, 60]]]);
+  // the frame on the map keeps its attribute table, first
+  assert.equal(rs[0].kind, "table");
+  // a frame with nothing at the point is a gap
+  const r2 = await p.query(await loader.queryTarget(), l, { lat: 5, lng: 5 }, { zoom: 10 });
+  assert.deepEqual(r2.find((r) => r.kind === "series").data.series[0].y, [null, 90]);
+  // a class chartField (no numbers) charts the number the map colors by
+  const byColor = layer({ chartField: "species", colorProperty: "tons" });
+  const c = await p.query(await loader.queryTarget(), byColor, { lat: 0.5, lng: 0.5 }, { zoom: 10 });
+  assert.deepEqual(c.find((r) => r.kind === "series").data.series.map((t) => [t.name, t.y]), [["tons", [40, 60]]]);
+  // no number to chart, or nothing hit in any frame: the table alone
+  const cls = await p.query(await loader.queryTarget(), layer(), { lat: 0.5, lng: 0.5 }, { zoom: 10 });
+  assert.equal(cls.some((r) => r.kind === "series"), false);
+  const none = await p.query(await loader.queryTarget(), l, { lat: -40, lng: 100 }, { zoom: 10 });
+  assert.equal(none.some((r) => r.kind === "series"), false);
+});
+
+test("without chartField, the property the map colors by is charted", async () => {
+  const store = { get: () => ({ layers: [{ id: "tl", timelapse: { frame: 0 } }] }) };
+  const l = layer({ chartField: undefined, colorProperty: "tons" });
+  const rs = await pluginFor("geojson.timelapse").query(await vectorFrameLoader({ store }, l).queryTarget(), l, { lat: 0.5, lng: 0.5 }, { zoom: 10 });
+  assert.deepEqual(rs.find((r) => r.kind === "series").data.series[0].y, [40, 60]);
 });
 
 test("Chart area charts each frame's classes over time, one line a class", async () => {

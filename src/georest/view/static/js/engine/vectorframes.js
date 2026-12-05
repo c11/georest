@@ -2,7 +2,8 @@
 // {label: GeoJSON}), played by engine/timelapse.js through its frame loader
 // contract {prepare(), years(), frame(i), queryTarget()}. A frame is drawn
 // as a GeoJSON layer is, on canvas tiles (engine/layers.js setFrameUrl with
-// {vector}); Query hit-tests the frame on the map, and Chart area charts
+// {vector}); Query hit-tests the frame on the map (its attributes) and
+// every frame (a line of what was clicked, over time), and Chart area charts
 // every frame (engine/featurechart.js).
 import { legendFor } from "./viz.js";
 import { flatten } from "./vectortiles.js";
@@ -33,13 +34,21 @@ export function vectorFrameLoader(engine, layer) {
     async frame(i) {
       return { vector: frames[i].geojson };
     },
-    // the frame shown's parts, hit-tested as a GeoJSON layer's
+    // the frame shown's parts, hit-tested as a GeoJSON layer's, and every
+    // frame's, for the series of what was clicked
     async queryTarget() {
       if (!frames.length) return null;
-      const i = shown();
-      if (!parts.has(i)) parts.set(i, flatten(frames[i].geojson));
-      const loaded = parts.get(i);
-      return { type: "geoJSONVector", viz, overlay: () => ({ loadedParts: () => loaded }) };
+      const partsOf = (i) => {
+        if (!parts.has(i)) parts.set(i, flatten(frames[i].geojson));
+        return parts.get(i);
+      };
+      const loaded = partsOf(shown());
+      return {
+        type: "geoJSONVector",
+        viz,
+        overlay: () => ({ loadedParts: () => loaded }),
+        frames: () => frames.map((f, i) => ({ label: f.label, parts: partsOf(i) })),
+      };
     },
   };
 }
