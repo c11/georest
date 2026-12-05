@@ -113,3 +113,22 @@ test("Show as reads Features | % of features when every layer charted is a vecto
   assert.deepEqual(showAsChoices({ units: "metric", layers: [img] }), [["area", "Hectares"], ["pct", "% of area"]]);
   assert.deepEqual(showAsChoices({ units: "metric", layers: [vec, { ...img, visible: false }] })[1], ["pct", "% of features"]);
 });
+
+test("Units show only where a length or an area is shown: measuring, a raster charted, the elevation with no tool", async () => {
+  const { unitsApply } = await import("../../../src/georest/view/static/js/ui/tools.js");
+  const vec = { id: "v", chartable: true, visible: true, kind: "geojson" };
+  const img = { id: "i", chartable: true, visible: true, kind: "cog" };
+  const at = (tool, layers, extra = {}) => unitsApply({ tool, layers, order: layers.map((l) => l.id), ...extra });
+  // Query reports values, never a length or an area
+  assert.equal(at("query", [img]), false);
+  assert.equal(at("distance", []), true);
+  assert.equal(at("area", [vec]), true);
+  assert.equal(at(null, []), true);
+  // Chart area: features are counted, so units apply only with a raster charted
+  assert.equal(at("chart", [vec]), false);
+  assert.equal(at("chart", [vec, img]), true);
+  assert.equal(at("chart", [vec, { ...img, visible: false }]), false);
+  assert.equal(at("chart", [vec, { ...img, chartable: false }]), false);
+  assert.equal(at("chart", [vec, img], { chartChoices: { i: false } }), false);
+  assert.equal(at("chart", [{ ...vec, kind: "geojson.timelapse" }, { ...vec, id: "e", kind: "esri.feature" }]), false);
+});

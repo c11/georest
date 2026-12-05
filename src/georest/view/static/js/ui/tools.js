@@ -7,7 +7,7 @@
 // 2templates.js setupTransitionPeriodUI). Names are set as text.
 import { isChartOnly } from "../util.js";
 import { UPLOAD_ACCEPT } from "../engine/areasources.js";
-import { currentDefaults, insertPeriod, normalizePeriods, parsePeriodText, periodText, removePeriod, sankeyLayers, validatePeriods, yearRange } from "../engine/areachart.js";
+import { chartJobs, currentDefaults, insertPeriod, normalizePeriods, parsePeriodText, periodText, removePeriod, sankeyLayers, validatePeriods, yearRange } from "../engine/areachart.js";
 
 const HINTS = {
   distance: "Click the map to start measuring. Double-click to finish. Drag a point to move it.",
@@ -82,6 +82,15 @@ export function showAsChoices(s) {
   if (charted.length && vectors === charted.length) return [["area", "Features"], ["pct", "% of features"]];
   if (vectors) return [["area", `${unit}, features`], ["pct", "%"]];
   return [["area", unit], ["pct", "% of area"]];
+}
+
+// The units switch shows only where a length or an area is shown: the
+// measuring tools, Chart area with a raster charted (features are counted),
+// and the elevation readout when no tool is on. Query reports values.
+export function unitsApply(s) {
+  if (s.tool === "query") return false;
+  if (s.tool !== "chart") return true;
+  return chartJobs({ order: [], ...s }).some((j) => !VECTOR_KINDS.includes(j.layer.kind));
 }
 
 export function hintFor(tool, phone) {
@@ -192,9 +201,8 @@ export function mountTools(store, { optionsEl, unitsEl, toolsEl, chart, measure,
   if (showAsGiven) store.set({ showAs: showAsGiven }, "showAs-url");
 
   function renderUnits() {
-    const { units: u, tool } = store.get();
-    // Query reports values, never a length or an area
-    if (unitsEl) unitsEl.hidden = tool === "query";
+    const { units: u } = store.get();
+    if (unitsEl) unitsEl.hidden = !unitsApply(store.get());
     unitButtons.forEach((b) => {
       b.classList.toggle("on", b.dataset.u === u);
       b.setAttribute("aria-pressed", String(b.dataset.u === u));
@@ -498,6 +506,7 @@ export function mountTools(store, { optionsEl, unitsEl, toolsEl, chart, measure,
     if (reason !== "chart-periods") draft = null; // filled in from the layers' years
   });
   store.on("change", (s) => {
+    renderUnits();
     const sig = chartSig(s);
     if (sig === lastSig) return;
     lastSig = sig;
