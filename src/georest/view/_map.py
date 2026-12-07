@@ -545,6 +545,10 @@ def bounds_of(obj, layers=None):
     from ..tilearchive import TileArchive, open_tiles
     if isinstance(obj, TileArchive):
         return list(obj.info()["bounds"])
+    from ..multidim import is_multidim
+    if is_multidim(obj):
+        from ..multidim import open_multidim
+        return list(open_multidim(obj).describe().bounds_4326)
     if isinstance(obj, str):
         kind, value = classify(obj)
         if kind == "cog":
@@ -679,6 +683,25 @@ class mapper:
         server's port and holds a map's ids can read those layers' tiles and
         values; the server binds 127.0.0.1.
 
+        GRIB2 (a local ``.grib2`` path or URL, as HRRR and GFS publish) is
+        read by GDAL as a COG that is not one is.
+
+        Multidimensional data: a Zarr store (``.zarr``, v2 or v3), a NetCDF
+        or HDF5 file (``.nc``, ``.nc4``, ``.h5``, ``.hdf5``) or a Kerchunk
+        reference (``.json``), local or at ``https://``, ``gs://``,
+        ``s3://`` or ``az://``, or an xarray Dataset or DataArray
+        (``georest.multidim``). Each variable is a band (Query shows every
+        one); ``viz["variable"]`` picks one or a list, ``viz["time"]`` picks
+        the step drawn (a label such as ``"2024-07-01"``, a coordinate
+        value or a position; default the first), ``viz["select"]`` a step
+        of other dimensions (``{"level": 500}``), ``viz["crs"]`` the
+        coordinate system when the data does not say it, and
+        ``viz["storage_options"]`` opens the store. Zarr is read in place,
+        a chunk at a time; zoomed out, a GeoZarr store's coarser levels are
+        drawn, or the read is held to ``georest.multidim.MAX_READ_CHUNKS``
+        chunks and the tile says it was read coarsely. It is drawn, queried
+        and charted as a COG is.
+
         For a time-enabled image or map service shown as a time lapse (one
         frame per time step), use ``addTimeLapse`` instead.
         ``token`` signs in to a secured ArcGIS service (kept by the local
@@ -706,6 +729,9 @@ class mapper:
             return self._archive(value, viz, name, visible)
         if kind in ("wms", "wmts", "ogctiles"):
             return self._service(kind, value, viz, name, visible)
+        if kind == "multidim":
+            from ..multidim import open_for_map
+            return cog_layer(self._doc, open_for_map(value, viz), viz, name=name, visible=visible)
         if kind == "stac":
             source = stac_source(value, viz)
             from ..lidar import LidarPoints
@@ -913,6 +939,12 @@ class mapper:
         - COGs, one per frame: a list (labeled by file name), a
           ``{label: cog}`` dict, or a georest Collection. Query shows the
           value series over the frames and Chart area reads real values.
+        - multidimensional data with a time (or other) dimension: a Zarr
+          store, a NetCDF or HDF5 file, a Kerchunk reference (anywhere), or
+          an xarray Dataset or DataArray; one frame per step, labeled by its
+          values. ``viz["variable"]`` picks the variable and ``viz["time"]``
+          the steps (a list, or a slice such as ``slice("2024-07-01",
+          "2024-07-31")``); see ``addLayer`` for the rest.
         - a time-enabled ArcGIS image or map service (its URL or a portal
           search result), one frame per time step. ``viz["reducer"]``
           ("max", "mean", ...) combines the rasters within each step.
@@ -930,7 +962,13 @@ class mapper:
         charts class transitions between periods as a Sankey, pairing the
         pixels at the same place in each period's frames; periods are years,
         read from the frame labels."""
+        from ..multidim import is_multidim
         from ._inputs import is_stac
+        if is_multidim(url_or_layers):
+            from ..multidim import open_for_map
+            viz = dict(viz or {})
+            series = open_for_map(url_or_layers, viz, timelapse=True)
+            return cog_layer(self._doc, series, viz, name=name or "Time Lapse", visible=visible, timelapse=True)
         vectors = self._vector_frames(url_or_layers)
         if vectors is not None:
             return self._vector_timelapse(vectors, viz, name, visible)

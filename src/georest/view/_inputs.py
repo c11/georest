@@ -18,13 +18,17 @@ ACCEPTED = ("an ArcGIS service URL (.../FeatureServer, MapServer or ImageServer)
             "and {y} (or {bbox-epsg-3857}), a WMS or WMTS service URL, an OGC API Tiles tileset, a PMTiles "
             "archive (anywhere) or a local MBTiles file, a GeoJSON URL (.geojson, .json or f=geojson), GeoJSON "
             "(text, a dict or features), "
-            "a COG (a .tif path or URL, s3://, gs://, az:// or /vsi), a vector file anywhere (GeoParquet, "
+            "a COG (a .tif path or URL, s3://, gs://, az:// or /vsi), GRIB2 (.grib2), multidimensional data "
+            "anywhere (a Zarr store, a NetCDF or HDF5 file, a Kerchunk reference, or an xarray Dataset or "
+            "DataArray), a vector file anywhere (GeoParquet, "
             "FlatGeobuf, GeoPackage, Shapefile, KML, GPX, CSV, ...) or OGC API Features collection, or, in "
             "geeViz, an Earth Engine asset id or object")
 
 _ESRI = re.compile(r"/rest/services/.+/(FeatureServer|MapServer|ImageServer)(/\d+)?$", re.I)
 _ASSET = re.compile(r"^[A-Za-z0-9_-]+(/[A-Za-z0-9_.-]+)+$")
 _TIF = (".tif", ".tiff")
+#: rasters GDAL reads through the COG path besides GeoTIFFs: GRIB (HRRR, GFS)
+_GRIB = (".grib2", ".grb2", ".grib", ".grb")
 _COG_PREFIXES = ("s3://", "gs://", "az://", "abfs://", "/vsi")
 _BBOX_TOKENS = ("{bbox-epsg-3857}", "{bbox}")
 _OGC_TOKENS = ("{tileMatrix}", "{tileRow}", "{tileCol}")
@@ -92,7 +96,9 @@ def classify(obj, missing_tif_as_asset=False):
     "ogctiles" (OGC map services: a WMS or WMTS service or capabilities URL,
     an OGC API Tiles tileset or tile template), "esri", "xyz" (a template
     with {z}, {x} and {y}, or {bbox-epsg-3857}),
-    "geojson_url", "geojson" (parsed GeoJSON text), "cog" (a COG: an existing
+    "geojson_url", "geojson" (parsed GeoJSON text), "multidim" (a Zarr store,
+    a NetCDF or HDF5 file or a Kerchunk reference, as a path or URL in any
+    store, or an xarray object: georest.multidim), "cog" (a COG: an existing
     local .tif, a .tif URL, an s3://, gs:// or /vsi path, or a georest
     source), "asset" (an Earth Engine asset id), or None for anything that is
     not a string or a search result (the caller handles objects).
@@ -104,6 +110,9 @@ def classify(obj, missing_tif_as_asset=False):
         return "stac", obj
     if _is_source(obj):
         return "cog", obj
+    from ..multidim._detect import is_multidim
+    if is_multidim(obj):
+        return "multidim", obj
     # a portal search result: a dict with a url, whose "type" (if any) is
     # the item's ("Map Service"), not a GeoJSON type
     if isinstance(obj, dict) and "url" in obj and obj.get("type") not in _GEOJSON_TYPES:
@@ -152,12 +161,12 @@ def classify(obj, missing_tif_as_asset=False):
                                  "as token=, so it stays out of the map document and saved pages.")
             # the viewer writes its own queries: the service is the URL without one
             return "esri", "{}://{}{}".format(u.scheme, u.netloc, path)
-        if path.lower().endswith(_TIF):
+        if path.lower().endswith(_TIF + _GRIB):
             return "cog", s
         q = {k.lower(): [x.lower() for x in v] for k, v in parse_qs(u.query).items()}
         if path.lower().endswith((".geojson", ".json")) or "geojson" in q.get("f", []):
             return "geojson_url", s
-    elif s.lower().endswith(_TIF) and os.path.isfile(s):
+    elif s.lower().endswith(_TIF + _GRIB) and os.path.isfile(s):
         return "cog", s
     elif s.lower().endswith(_TIF) and not (missing_tif_as_asset and _ASSET.match(s)):
         raise ValueError(f"No file at {s}. A COG is a local .tif path that exists, a .tif URL, or an s3://, gs:// or "

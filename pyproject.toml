@@ -86,6 +86,11 @@ dependencies = [
     "shapely>=2.0",                   # geometries
     "pyproj>=3.6",                    # coordinate systems
     "pmtiles>=3.8",                   # PMTiles archives, read by range from any store (georest.tilearchive)
+    "xarray>=2024.6",                 # multidimensional rasters (georest.multidim): variables, time steps, lazy reads
+    "zarr>=3.0; python_version>='3.11'",  # Zarr v2 and v3 stores, read a chunk at a time (zarr 3 needs Python 3.11)
+    "zarr>=2.18; python_version<'3.11'",  # Zarr v2 stores on older Pythons
+    "h5netcdf>=1.3",                  # NetCDF-4 and HDF5 files through xarray
+    "h5py>=3.10",                     # the HDF5 library h5netcdf reads with
 ]
 
 [project.optional-dependencies]

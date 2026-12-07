@@ -179,7 +179,16 @@ def _ids(value) -> list:
 
 def tile(sid, z, x, y):
     e = _entry(sid)
-    return 200, e.source.tile(int(z), int(x), int(y), e.plan), "image/png", {**CORS, "Cache-Control": TILE_CACHE}
+    png = e.source.tile(int(z), int(x), int(y), e.plan)
+    headers = {**CORS, "Cache-Control": TILE_CACHE}
+    # a source that read fewer cells than the tile shows (georest.multidim's
+    # chunk budget) says so
+    note = getattr(e.source, "tile_note", None)
+    text = note(int(z), int(x), int(y)) if note is not None else None
+    if text:
+        headers["X-Georest-Note"] = text
+        headers["Access-Control-Expose-Headers"] = "X-Georest-Note"
+    return 200, png, "image/png", headers
 
 
 def point(q):

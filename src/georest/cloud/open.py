@@ -25,7 +25,6 @@ from . import stac
 
 #: formats found in catalogs that georest opens in a later release
 LATER = {
-    "zarr": ("Zarr", "the multidimensional rasters release (read in place, never converted)"),
 }
 
 #: Colors for classed collections whose metadata names classes but not colors.
@@ -156,6 +155,13 @@ def _open_one(catalog, collection, files, key, coll_doc):
         raise NotImplementedError(f"{name} ({key}) opens in georest's {when}; for now its link is "
                                   f"{a['href']}.")
     href = a["href"]
+    from ..multidim._open import is_netcdf_asset
+    if kind == "zarr" or (kind == "raster" and is_netcdf_asset(href, a["type"])):
+        # read in place by georest.multidim: a Collection when it has a time
+        # (or other) dimension beyond x and y
+        from ..multidim import open_multidim
+        _check_href(key, href)
+        return open_multidim(href)
     if kind == "copc":
         from ..lidar import LidarPoints
         _check_href(key, href)
@@ -230,13 +236,16 @@ def open_asset(scene: Any, asset: Any = None):
     ``georest.tilearchive.PMTilesArchive`` (pictures, a tile layer on the
     map) or, for vector tiles, a ``VectorSource`` of its features; and
     lidar (COPC) as ``georest.lidar.LidarPoints`` (``lidar.rasters(files=...)``
-    grids it).
+    grids it). Zarr stores and NetCDF or HDF5
+    files open with ``georest.multidim.open_multidim``, read in place: a
+    Collection (one source per time step) when they have a time dimension.
 
     ``scene`` is a row of ``stac.search`` (a scene), or of ``stac.collections``
     or ``stac.find_collections`` (a collection's own files, as Portolan keeps
     them). ``asset`` names the file (``"visual"``), or a list of names stacks
     those files as the bands of one source (``["red", "nir"]``), read on the
-    first one's grid. Without ``asset``, the first file that is a COG.
+    first one's grid. Without ``asset``, the first file that is a COG (else
+    another raster, else a Zarr store).
 
     Signed catalogs (Planetary Computer) are signed, and re-signed while the
     source is in use; NASA's files read with ``EARTHDATA_TOKEN``. Class names
@@ -269,7 +278,7 @@ def _open(scene, asset, docs):
             docs[key] = _collection_doc(catalog, collection)
         coll_doc = docs[key]
     if asset is None:
-        for kind in ("cog", "raster", "pmtiles-raster"):
+        for kind in ("cog", "raster", "zarr", "pmtiles-raster"):
             hit = files[files["opens_as"] == kind]
             if len(hit):
                 asset = hit.iloc[0]["key"]
