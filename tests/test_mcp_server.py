@@ -26,7 +26,7 @@ class ToolCatalog(unittest.TestCase):
         "water_sites", "water_series", "water_values", "river_sites",
         "elevation", "earthquakes", "sciencebase_search", "sciencebase_files", "water_quality",
         "edw_search", "edw_layers", "edw_query", "portal_search", "feature_service_query",
-        "stac_collections", "stac_search", "stac_assets", "source_coop_search",
+        "stac_collections", "stac_search", "stac_assets", "source_coop_search", "load_skill",
     }
 
     def setUp(self):
@@ -56,6 +56,29 @@ class ToolCatalog(unittest.TestCase):
     def test_the_stac_rules_reach_the_model(self):
         for phrase in ("never pixels", "truncated", "access", "Never ask a user for a token"):
             self.assertIn(phrase, server.INSTRUCTIONS)
+
+    def test_every_skill_is_listed_for_the_model(self):
+        from georest import skills
+        for name in skills.list_skills():
+            self.assertIn(f"`{name}`", server.INSTRUCTIONS)
+
+    def test_load_skill_serves_a_body_and_an_unknown_name_is_an_answer(self):
+        out = asyncio.run(server.mcp.call_tool("load_skill", {"name": "weather"}))
+        blocks = out[0] if isinstance(out, tuple) else out
+        self.assertIn("getHRRR", blocks[0].text)
+        out = asyncio.run(server.mcp.call_tool("load_skill", {"name": "nope"}))
+        blocks = out[0] if isinstance(out, tuple) else out
+        self.assertIn("weather", json.loads(blocks[0].text)["error"])
+
+    def test_every_skill_is_a_skill_uri_resource(self):
+        """skill://<name>/SKILL.md, as the Skills extension (SEP-2640) serves
+        them, so a 2026 client finds the same files a load_skill call gives."""
+        from georest import skills
+        uris = {str(r.uri) for r in asyncio.run(server.mcp.list_resources())}
+        for name in skills.list_skills():
+            self.assertIn(f"skill://{name}/SKILL.md", uris)
+        text = asyncio.run(server.mcp.read_resource("skill://lidar/SKILL.md"))
+        self.assertIn("name: lidar", list(text)[0].content)
 
     def test_no_stac_tool_can_sign_a_link(self):
         for name in ("stac_collections", "stac_search", "stac_assets"):

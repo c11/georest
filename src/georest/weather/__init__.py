@@ -12,6 +12,8 @@ downscale
     Coarse weather sharpened with the terrain the model could not see:
     wind (MicroMet's slope and curvature, or WindNinja), temperature and
     dewpoint (lapse rates) and precipitation (orographic enhancement).
+fireweather
+    The Fosberg Fire Weather Index, per cell and hour by hour over an area.
 
 WindNinja itself is a separate program (see :mod:`georest.weather.windninja`).
 
@@ -27,7 +29,7 @@ from __future__ import annotations
 
 import importlib
 
-__all__ = ["hrrr", "gfs", "windninja", "downscale", "learn"]
+__all__ = ["hrrr", "gfs", "windninja", "downscale", "learn", "fireweather"]
 
 
 def __getattr__(name):

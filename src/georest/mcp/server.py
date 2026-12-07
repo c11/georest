@@ -51,9 +51,11 @@ from typing import Any, Optional
 # tests/test_mcp_server.py holds the tools to it.
 import pandas as pd
 from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp.resources import TextResource
 from mcp.types import ToolAnnotations
 
 import georest
+from georest import skills as georest_skills
 from georest.cloud import sourcecoop, stac
 from georest.esri import portal as esri_portal
 from georest.esri import services
@@ -104,7 +106,14 @@ folder, not scenes, so stac_search does not apply to them.
 
 Tools return every row as JSON. When a result is too large, narrow the query
 (a smaller area, a shorter time window, fewer parameters) rather than asking
-for less detail afterwards."""
+for less detail afterwards.
+
+Skills: tested Python workflows with georest, for when you can run Python
+(a notebook, a shell, a code tool). When a request matches one, call
+load_skill(name) and follow it; the functions it shows need no lookup.
+
+<!--SKILLS_INDEX-->"""
+INSTRUCTIONS = INSTRUCTIONS.replace("<!--SKILLS_INDEX-->", georest_skills.index_markdown())
 
 _READ_ONLY = ToolAnnotations(readOnlyHint=True, openWorldHint=True)
 
@@ -839,6 +848,32 @@ def source_coop_search(query: str = "", bbox: Optional[list[float]] = None,
     limit = max(1, min(int(max_items), _MAX_SCENES))
     df = sourcecoop.search(query, bbox=bbox, max_items=limit)
     return answer(records(df), total=df.attrs.get("total"))
+
+
+@tool
+def load_skill(name: str) -> str:
+    """Load a skill: the tested georest workflow for one kind of request.
+
+    The instructions list every skill in one line (its name and when to use
+    it). Load the one a request matches before working on it, and follow
+    it: its calls and signatures are current, so they need no lookup.
+
+    Args:
+        name: The skill's name, as listed (for example "weather").
+
+    Returns:
+        The skill's instructions (markdown).
+    """
+    return georest_skills.load_skill(name)
+
+
+# Each skill is also a resource, skill://<name>/SKILL.md: where the Skills
+# extension (SEP-2640, MCP Python SDK 2.x) looks for them, so a client that
+# reads skills as resources finds the same files load_skill serves.
+for _skill in georest_skills.list_skills().values():
+    mcp.add_resource(TextResource(uri=f"skill://{_skill['name']}/SKILL.md", name=f"{_skill['name']}/SKILL.md",
+                                  description=_skill["description"], mime_type="text/markdown",
+                                  text=georest_skills.read_skill(_skill["name"])))
 
 
 def main() -> None:
