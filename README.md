@@ -180,6 +180,7 @@ of when to use which, GFS beside HRRR, and a regression and a random forest that
 | `georest.storage` | Where outputs go: a local folder, `gs://`, `s3://` (and S3-compatible stores), `az://` or `https://`, with each store's own sign-in, and reading back in place (GDAL is given the same credentials) |
 | `georest.tiles` | Tile services that describe themselves: `autoViz` reads NASA GIBS colormaps, WMTS colormap links and ArcGIS tile cache legends into the map's legend, Query and Chart area; WMS, WMTS and OGC API Tiles as tile layers |
 | `georest.tilearchive` | PMTiles (read by range from anywhere) and MBTiles archives, raster and vector |
+| `georest.multidim` | Data cubes read in place: Zarr (v2 and v3, from any store, by chunk), NetCDF, HDF5, Kerchunk references and xarray objects; each variable a band, a time dimension a time lapse |
 | `georest.weather.gfs` | NOAA's GFS (0.25 degree, global) as one COG per hour, by byte range like HRRR |
 | `georest.weather.learn` | A model of HRRR from GFS (regression or random forest) trained on pairs of the two, scored on held-out dates, that makes HRRR-like files from GFS |
 | `georest.noaa` | NWS alerts, forecasts and observations (one unit system per call), NWPS river gauges with flood stages, CO-OPS tides, NHC active storms |
