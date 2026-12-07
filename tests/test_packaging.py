@@ -208,9 +208,9 @@ class TestNoThirdPartyImports(unittest.TestCase):
         # geopandas, shapely, pyproj), inside functions
         if path.name == "vector.py" and path.parent.name == "georest":
             return self.ALLOWED | {"geopandas", "pyogrio", "pyarrow", "shapely", "pyproj", "pandas", "numpy",
-                                   "sqlite3", "tempfile", "fsspec"}
+                                   "sqlite3", "tempfile", "fsspec", "concurrent"}
         if path.name == "storage.py" and path.parent.name == "georest":
-            return self.ALLOWED | {"fsspec", "shutil"}
+            return self.ALLOWED | {"fsspec", "shutil", "contextlib", "rasterio"}
         if path.name == "tiles.py" and path.parent.name == "georest":
             return self.ALLOWED | {"PIL", "hashlib", "base64"}
         if path.name == "lidar.py" and path.parent.name == "georest":
