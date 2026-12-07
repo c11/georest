@@ -192,3 +192,10 @@ def test_a_cog_in_a_store_reads_with_its_credentials(tmp_path, monkeypatch):
 def test_azure_paths_are_read_in_place_by_cogs():
     from georest.cog._check import gdal_path as cog_gdal_path
     assert cog_gdal_path("az://c/a.tif") == "/vsiaz/c/a.tif"
+
+
+def test_a_stores_options_stay_with_its_urls():
+    storage.Store("s3://kept-bucket/runs", storage_options={"endpoint_url": "http://127.0.0.1:9999"})
+    env = storage.gdal_env("s3://kept-bucket/runs/a/chm.tif")
+    assert env["AWS_S3_ENDPOINT"] == "127.0.0.1:9999"
+    assert "AWS_S3_ENDPOINT" not in storage.gdal_env("s3://other-bucket/a.tif")

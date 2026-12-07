@@ -136,3 +136,11 @@ def test_a_copc_asset_from_stac_opens_as_points(laz, monkeypatch):
     monkeypatch.setattr(lidar, "bounds_of_files", lambda files, storage_options=None: (-105.29, 40.0, -105.28, 40.01))
     pts = cloud_open.open_asset(item, "data")
     assert isinstance(pts, lidar.LidarPoints) and list(pts.tiles["href"]) == ["https://example.test/t1.copc.laz"]
+
+
+def test_trees_from_a_raster_in_a_store(laz, s3):
+    files = lidar.rasters(files=[laz], resolution=1, out="s3://georest-lidar/trees", storage_options=s3,
+                          verbose=False)
+    # the store's endpoint stays with its URL: trees reads the raster with it
+    t = lidar.trees(files)
+    assert len(t.tops) == 1 and t.tops["height_m"].iloc[0] == pytest.approx(10, abs=0.5)

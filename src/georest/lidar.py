@@ -644,8 +644,10 @@ def _canopy_grid(source):
     if isinstance(source, dict):
         source = list(source.values())[-1]
     import rasterio
+
+    from .storage import open_raster
     try:
-        with rasterio.open(source) as d:
+        with open_raster(source) as d:
             names = list(d.descriptions or ())
             if "height_above_ground" not in names:
                 raise ValueError("no height_above_ground band")

@@ -41,6 +41,7 @@ You may obtain a copy of the License at
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import pathlib
@@ -48,7 +49,7 @@ import shutil
 import urllib.parse
 from typing import Any
 
-__all__ = ["Store", "upload", "download", "gdal_path", "gdal_env", "filesystem", "PROTOCOLS"]
+__all__ = ["Store", "upload", "download", "gdal_path", "gdal_env", "filesystem", "open_raster", "PROTOCOLS"]
 
 #: the URL schemes a Store takes, and what each is
 PROTOCOLS = {
@@ -75,6 +76,29 @@ _SIGN_IN = {
 }
 
 _FS: dict[tuple, Any] = {}
+#: storage options given for a store URL prefix: what is read later from
+#: under it (a COG, a vector file, lidar) uses them too
+_OPTIONS: dict[str, dict] = {}
+
+
+def remember(prefix: str, storage_options: dict | None) -> None:
+    """Keep ``storage_options`` for everything under the store URL ``prefix``
+    (a Store does this), so readers given only a URL find them."""
+    if storage_options:
+        _OPTIONS[str(prefix).rstrip("/")] = dict(storage_options)
+
+
+def options_for(url: str, storage_options: dict | None = None) -> dict:
+    """The storage options for ``url``: those given, else those remembered for
+    the longest prefix it is under."""
+    if storage_options:
+        return dict(storage_options)
+    s = str(url)
+    best = ""
+    for prefix in _OPTIONS:
+        if (s == prefix or s.startswith(prefix + "/")) and len(prefix) > len(best):
+            best = prefix
+    return dict(_OPTIONS.get(best, {}))
 
 
 def _scheme(url: str) -> str | None:
@@ -95,7 +119,7 @@ def filesystem(url: str, storage_options: dict | None = None):
     protocol = _scheme(url)
     if protocol not in PROTOCOLS:
         raise ValueError(_unknown(url))
-    opts = dict(storage_options or {})
+    opts = options_for(url, storage_options)
     if protocol in ("s3",) and "endpoint_url" in opts:
         opts.setdefault("client_kwargs", {})["endpoint_url"] = opts.pop("endpoint_url")
     key = (protocol, _options_key(opts))
@@ -160,7 +184,7 @@ def gdal_env(url: str, storage_options: dict | None = None) -> dict:
     beyond its own defaults (a public https URL, or AWS credentials GDAL
     finds itself)."""
     protocol = _scheme(url)
-    opts = dict(storage_options or {})
+    opts = options_for(url, storage_options)
     if protocol == "gs":
         if opts.get("token") == "anon" or opts.get("anon"):
             return {"GS_NO_SIGN_REQUEST": "YES"}
@@ -244,6 +268,7 @@ class Store:
         self.root = None
         self.base = text.rstrip("/")
         self._fs = None
+        remember(self.base, self.storage_options)
 
     @classmethod
     def of(cls, out: Any, storage_options: dict | None = None) -> "Store":
@@ -386,3 +411,22 @@ def download(src: str, local: Any, storage_options: dict | None = None) -> str:
     """A local copy of one file at a store URL. Returns the local path."""
     parent, _, name = str(src).rstrip("/").rpartition("/")
     return Store(parent, storage_options).fetch(name, local)
+
+
+@contextlib.contextmanager
+def open_raster(url: Any, storage_options: dict | None = None):
+    """A rasterio dataset for a raster anywhere (a local path or any store
+    URL), read in place with the store's credentials::
+
+        with storage.open_raster("gs://bucket/chm.tif") as d:
+            heights = d.read(1)
+    """
+    import rasterio
+    s = str(url)
+    if "://" not in s:
+        with rasterio.open(s) as d:
+            yield d
+        return
+    with rasterio.Env(**gdal_env(s, storage_options)):
+        with rasterio.open(gdal_path(s)) as d:
+            yield d
