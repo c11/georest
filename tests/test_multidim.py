@@ -456,3 +456,20 @@ def test_open_asset_opens_zarr_and_netcdf_assets(monkeypatch, zarr_v3, netcdf):
     nc = cloud_open.open_asset(item, "nc")
     assert isinstance(nc, Collection) and set(nc.describe().bands) == {"temp", "rh"}
     assert isinstance(cloud_open.open_asset(item), Collection)  # the first file georest opens
+
+
+def test_a_date_slice_keeps_every_step_of_those_days(tmp_path):
+    import numpy as np
+    import pandas as pd
+    import xarray as xr
+
+    from georest.multidim import open_multidim
+    times = pd.date_range("2024-06-29T09:00", periods=6, freq="D")
+    ds = xr.Dataset({"sst": (("time", "lat", "lon"), np.arange(6 * 4 * 4, dtype="float32").reshape(6, 4, 4))},
+                    coords={"time": times, "lat": [40.75, 40.25, 39.75, 39.25], "lon": [-105.75, -105.25, -104.75, -104.25]})
+    col = open_multidim(ds, "sst", select={"time": slice("2024-07-01", "2024-07-03")})
+    assert col.labels == ["2024-07-01T09:00", "2024-07-02T09:00", "2024-07-03T09:00"]
+    two = open_multidim(ds, "sst", select={"time": [0, -1]})
+    assert len(two.labels) == 2
+    with pytest.raises(KeyError, match="no steps"):
+        open_multidim(ds, "sst", select={"time": slice("2030-01-01", "2030-01-02")})

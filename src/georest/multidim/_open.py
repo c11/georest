@@ -208,16 +208,48 @@ def _labels(values) -> list:
     return out
 
 
+def _cut(ds, levels, dim, which):
+    """``ds`` (and its coarser levels) cut to some steps along ``dim``: a
+    slice of positions, or of values or labels (both ends included; dates as
+    pandas reads them, so ``slice("2024-07-01", "2024-07-03")`` is every step
+    of those three days), or a list of either."""
+    if dim not in ds.dims:
+        raise KeyError(f"select names {dim!r}, which the data does not have; its dimensions are "
+                       f"{', '.join(map(str, ds.dims))}.")
+    ints = lambda v: isinstance(v, (int, np.integer)) and not isinstance(v, bool)  # noqa: E731
+    idx = ds.indexes.get(dim)
+    numeric = idx is not None and (pd.api.types.is_integer_dtype(idx) or pd.api.types.is_float_dtype(idx))
+    if isinstance(which, slice):
+        if all(v is None or ints(v) for v in (which.start, which.stop)) and not numeric:
+            stop = None if which.stop is None else which.stop + 1  # both ends included, as for labels
+            pick = lambda d: d.isel({dim: slice(which.start, stop, which.step)})  # noqa: E731
+        else:
+            pick = lambda d: d.sel({dim: which})  # noqa: E731
+    else:
+        pos = [_position(ds, dim, w) for w in which]
+        pick = lambda d: d.isel({dim: pos})  # noqa: E731
+    cut = pick(ds)
+    if not cut.sizes.get(dim):
+        raise KeyError(f"select {dim}={which!r} picks no steps; {dim} runs from {_labels(ds[dim].values[:1])[0]} "
+                       f"to {_labels(ds[dim].values[-1:])[0]}." if dim in ds.coords else
+                       f"select {dim}={which!r} picks no steps.")
+    return cut, [pick(lv) for lv in levels or []]
+
+
 def from_dataset(ds, variable=None, *, select=None, crs=None, name="the data", levels=None):
     """An ArraySource, or an ArrayCollection along the one dimension beyond
     x and y that ``select`` leaves (one item per step). ``levels`` are
     coarser copies of ``ds`` (GeoZarr multiscales) used for zoomed-out
     views."""
     variables = _pick_variables(ds, variable, name)
+    select = dict(select or {})
+    # a slice or list of steps keeps that dimension, cut to those steps (a time lapse of them)
+    for dim in [d for d, v in select.items() if isinstance(v, (slice, list, tuple))]:
+        ds, levels = _cut(ds, levels, dim, select.pop(dim))
     grid = _Grid(ds, variables, crs=crs, name=name)
     grids = [grid] + [_Grid(lv, variables, crs=crs if crs is not None else grid.crs, name=name)
                       for lv in levels or []]
-    step, rest = _step_of(ds, ds[variables[0]], grid, dict(select or {}))
+    step, rest = _step_of(ds, ds[variables[0]], grid, select)
     if not rest:
         return ArraySource._of(grids, step, name)
     if len(rest) > 1:
@@ -390,7 +422,7 @@ def open_multidim(src, variable=None, *, select=None, crs=None, storage_options=
         return src
     if is_xarray(src):
         return from_dataset(_as_dataset(src), variable, select=select, crs=crs, name="the xarray data")
-    kind = kind_of(src)
+    kind = kind_of(src, storage_options)
     name = str(src)
     if kind == "zarr":
         ds, levels = _open_zarr(src, storage_options)

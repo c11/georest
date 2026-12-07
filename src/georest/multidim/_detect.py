@@ -50,10 +50,40 @@ def _sniff_refs(path: str) -> bool:
     return bool(_REFS_HEAD.match(head))
 
 
-def kind_of(src) -> str | None:
+_BUCKETS = ("gs://", "s3://", "az://", "abfs://")
+_PROBED: dict = {}
+
+
+def _bucket_is_zarr(url: str, storage_options=None) -> bool:
+    """Whether a bucket URL with no file extension holds Zarr metadata (a
+    store named without .zarr): asked once per URL, with the store's
+    sign-in, then anonymously (a public bucket)."""
+    key = (url, repr(sorted((storage_options or {}).items())))
+    if key in _PROBED:
+        return _PROBED[key]
+    found = False
+    from ..storage import filesystem, options_for
+    base = url.rstrip("/").split("://", 1)[1]
+    opts = options_for(url, storage_options)
+    for attempt in (opts, {**opts, "anon": True} if url.startswith(("s3://", "az://", "abfs://")) else
+                    {**opts, "token": "anon"}):
+        try:
+            fs = filesystem(url, attempt)
+            if any(fs.exists(f"{base}/{m}") for m in _ZARR_MARKERS):
+                found = True
+                break
+        except Exception:  # noqa: BLE001 - no answer means not a store georest can tell
+            continue
+    _PROBED[key] = found
+    return found
+
+
+def kind_of(src, storage_options=None) -> str | None:
     """"zarr", "netcdf" (NetCDF or HDF5), "kerchunk" (a reference file), or
     None for anything else. Local paths are looked at (a folder holding Zarr
-    metadata, a JSON file that starts like a reference); URLs only by name."""
+    metadata, a JSON file that starts like a reference); a bucket URL with
+    no file extension is asked for Zarr metadata (once); web URLs only by
+    name."""
     if not isinstance(src, (str, os.PathLike)):
         return None
     s = str(src).strip()
@@ -72,6 +102,9 @@ def kind_of(src) -> str | None:
             return "zarr"
         if low.endswith(".json") and os.path.isfile(path) and _sniff_refs(path):
             return "kerchunk"
+    elif s.lower().startswith(_BUCKETS) and "." not in low.rsplit("/", 1)[-1] and low.count("/") >= 1:
+        if _bucket_is_zarr(s, storage_options):
+            return "zarr"
     return None
 
 
