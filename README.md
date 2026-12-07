@@ -1,15 +1,18 @@
 # georest
 
-Python clients for geospatial REST APIs: ArcGIS Image, Map and Feature Services, ArcGIS
+Python clients for geospatial REST APIs (ArcGIS Image, Map and Feature Services, ArcGIS
 Portal search, the USFS Enterprise Data Warehouse (EDW), Forest Service FIA estimates and
-LCMS summaries, the USGS Water Data OGC API, and STAC catalogs of satellite imagery.
+LCMS summaries, the USGS Water Data OGC API, STAC catalogs), every cloud-native format they
+lead to (COG, GeoParquet, FlatGeobuf, PMTiles, COPC lidar and the other vector, raster and tile
+formats), cloud storage to write results to and read them back from (Cloud Storage, S3 and
+S3-compatible stores, Azure), and an interactive map for all of it.
 
-**One dependency: pandas**, used by the USGS, Forest Service and STAC clients, which return
-DataFrames. The Esri clients use only the standard library. Earth Engine is optional, for
+Everything georest reads and writes comes with `pip install georest`: there are no extras to
+choose. The Esri clients use only the standard library. Earth Engine is optional, for
 summarizing LCMS over your own polygon.
 
 ```bash
-pip install georest             # includes rasters, COG maps and weather (rasterio, numpy, scikit-learn)
+pip install georest             # every format, cloud storage, the map, lidar and weather
 pip install "georest[ee]"      # adds Earth Engine for usfs.lcms_ee
 pip install "georest[mcp]"     # adds georest-mcp, the MCP server for LLM agents
 ```
@@ -166,13 +169,17 @@ of when to use which, GFS beside HRRR, and a regression and a random forest that
 | `georest.fema.nfhl` | FEMA's National Flood Hazard Layer: the flood zone at a point, when that map took effect, and new maps that are pending or preliminary |
 | `georest.fema.openfema` | OpenFEMA disaster declarations: by declared county, or one row per disaster |
 | `georest.sources` | One interface for every kind of geo data (describe, render, read, values at points, statistics, class transitions), which the map and the analysis helpers are written against |
-| `georest.cog` | Cloud Optimized GeoTIFFs from anywhere as sources: checks, `write_cog`, `to_cog`, `point_values`, `zonal_stats`, and seeded example COGs (the `cog` extra) |
-| `georest.cloud.stac` | STAC (SpatioTemporal Asset Catalog) APIs, the standard cloud imagery catalogs use: the catalogs georest knows, their collections, scenes over a place and dates, a scene's file links and footprints, static and Portolan catalogs, several catalogs at once. `georest.cloud.open_asset` opens what it finds (with the `cog` extra) |
+| `georest.cog` | Cloud Optimized GeoTIFFs from anywhere as sources: checks, `write_cog`, `to_cog`, `point_values`, `zonal_stats`, and seeded example COGs |
+| `georest.cloud.stac` | STAC (SpatioTemporal Asset Catalog) APIs, the standard cloud imagery catalogs use: the catalogs georest knows, their collections, scenes over a place and dates, a scene's file links and footprints, static and Portolan catalogs, several catalogs at once. `georest.cloud.open_asset` opens what it finds: COGs and other rasters, GeoParquet and the other vector formats, PMTiles, COPC lidar |
 | `georest.cloud.sourcecoop` | Source Cooperative (source.coop), a host of open datasets with no STAC search API: search its dataset catalog by word and place, and get each dataset's `data.source.coop` folder |
-| `georest.weather.hrrr` | NOAA's HRRR (3 km, hourly) as one COG per hour for a region and time window: byte-range downloads of the fields asked for, winds rotated to true north, files cached locally or in `gs://` (with the `hrrr` extra) |
+| `georest.weather.hrrr` | NOAA's HRRR (3 km, hourly) as one COG per hour for a region and time window: byte-range downloads of the fields asked for, winds rotated to true north, files cached locally or in any store `georest.storage` writes to |
 | `georest.weather.windninja` | HRRR's wind downscaled over the terrain at 100 m by WindNinja, with elevation from USGS 3DEP (WindNinja installed separately) |
 | `georest.weather.downscale` | HRRR's wind, temperature, dewpoint and rain sharpened with 3DEP terrain (MicroMet, seconds an hour), or wind by WindNinja |
-| `georest.lidar` | USGS 3DEP lidar (COPC) read by area and level of detail into rasters: surface, ground, height above ground (trees and buildings), intensity, density, ground fraction |
+| `georest.lidar` | USGS 3DEP lidar (COPC), or your own COPC, LAZ and LAS files anywhere, read by area and level of detail into rasters: surface, ground, height above ground (trees and buildings), intensity, density, ground fraction; tree tops and crowns; points on the map |
+| `georest.vector` | Vector data in every common format, read in place from anywhere: GeoParquet and GeoArrow (by row group), FlatGeobuf (by its index), GeoPackage, Shapefile, GeoJSON, KML, GPX, CSV, OGC API Features, WFS, vector PMTiles and MBTiles; `write_vector` writes cloud-ready GeoParquet and FlatGeobuf (and the rest) to any store |
+| `georest.storage` | Where outputs go: a local folder, `gs://`, `s3://` (and S3-compatible stores), `az://` or `https://`, with each store's own sign-in, and reading back in place (GDAL is given the same credentials) |
+| `georest.tiles` | Tile services that describe themselves: `autoViz` reads NASA GIBS colormaps, WMTS colormap links and ArcGIS tile cache legends into the map's legend, Query and Chart area; WMS, WMTS and OGC API Tiles as tile layers |
+| `georest.tilearchive` | PMTiles (read by range from anywhere) and MBTiles archives, raster and vector |
 | `georest.weather.gfs` | NOAA's GFS (0.25 degree, global) as one COG per hour, by byte range like HRRR |
 | `georest.weather.learn` | A model of HRRR from GFS (regression or random forest) trained on pairs of the two, scored on held-out dates, that makes HRRR-like files from GFS |
 | `georest.noaa` | NWS alerts, forecasts and observations (one unit system per call), NWPS river gauges with flood stages, CO-OPS tides, NHC active storms |
