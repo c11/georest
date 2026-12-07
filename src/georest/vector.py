@@ -67,6 +67,8 @@ EXTENSIONS = {
 
 #: tile archives: vectors only when their tiles are (georest.tilearchive says)
 _ARCHIVES = (".pmtiles", ".mbtiles")
+#: text formats that are UTF-8 (by their specifications, or by convention for CSV)
+_UTF8 = (".csv", ".geojson", ".json", ".geojsonl", ".geojsons", ".ndgeojson", ".kml", ".kmz", ".gpx")
 #: a vector tile archive at most this large (its tiles) is counted feature by feature
 SMALL_ARCHIVE_BYTES = 20_000_000
 
@@ -90,7 +92,8 @@ WRITERS = {
 }
 
 #: formats with no partial reads: a remote one is fetched once and read locally
-WHOLE_FILE = (".csv", ".kml", ".kmz", ".gpx", ".geojson", ".json", ".geojsonl", ".geojsons", ".ndgeojson", ".gml")
+WHOLE_FILE = (".csv", ".kml", ".kmz", ".gpx", ".geojson", ".json", ".geojsonl", ".geojsons", ".ndgeojson", ".gml",
+              ".zip")
 
 
 def _cached_copy(src: str, ext: str, storage_options=None) -> str:
@@ -437,6 +440,8 @@ class VectorSource:
             kw["fids"] = [int(i) for i in ids]
             if not kw["fids"]:
                 return self.read(limit=0, columns=columns, geometry=geometry)
+        if _ext(self.src) in _UTF8:
+            kw["encoding"] = "UTF-8"  # the format's own encoding, not this machine's
         df = self._run(pyogrio.read_dataframe, self.path, layer=self.layer, fid_as_index=True, **kw)
         if geometry and getattr(df, "crs", None) is not None and not _is_wgs84(df.crs):
             df = df.to_crs(4326)

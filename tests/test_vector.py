@@ -189,3 +189,8 @@ def test_a_remote_text_file_is_fetched_once_and_an_error_page_is_not_kept(tmp_pa
     with pytest.raises(_http.CloudError, match="404"):
         vector.open_vector("https://example.test/missing.csv").info()
     assert len(list((tmp_path / "vector").glob("*.csv"))) == 1  # pts.csv only: no error page kept
+
+
+def test_csv_with_non_ascii_text_reads_as_utf8(tmp_path):
+    (tmp_path / "q.csv").write_text("place,lon,lat\n\"10 km NE of Ōtaki, New Zealand\",175.2,-40.7\n", encoding="utf-8")
+    assert vector.read_vector(str(tmp_path / "q.csv"))["place"].iloc[0] == "10 km NE of Ōtaki, New Zealand"
