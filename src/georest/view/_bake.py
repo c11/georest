@@ -105,10 +105,53 @@ def _bake_vector(layer):
     print(f"Saved {len(df):,} features of {layer['name']} in the page.", flush=True)
 
 
+_EXT = {"png": "png", "jpg": "jpg", "webp": "webp", "avif": "avif"}
+
+
+def _bake_archive(layer, zooms, folder):
+    """A raster tile archive's tiles, copied as the archive stores them: into
+    ``folder`` (a template), or as data URIs. Returns (baked, uri bytes)."""
+    from ._archives import REGISTRY
+    entry = REGISTRY.get(layer["source"].get("id"))
+    if entry is None:
+        raise ValueError(f"{layer['name']}: its tile archive is no longer registered; add the layer again.")
+    archive = entry["archive"]
+    info = archive.info()
+    ext = _EXT.get(info["tile_type"], "png")
+    bounds = layer["source"]["bounds"]
+    tiles, size = {}, 0
+    for z in zooms:
+        for x, y in tiles_covering(bounds, z):
+            data = archive.tile(z, x, y)
+            if data is None:
+                continue
+            if folder:
+                d = os.path.join(folder[0], layer["id"], str(z), str(x))
+                os.makedirs(d, exist_ok=True)
+                with open(os.path.join(d, f"{y}.{ext}"), "wb") as f:
+                    f.write(data)
+            else:
+                uri = f"data:{info['media_type']};base64," + base64.b64encode(data).decode("ascii")
+                size += len(uri)
+                tiles[f"{z}/{x}/{y}"] = uri
+    if folder:
+        return {"url": f"{folder[1]}/{layer['id']}/{{z}}/{{x}}/{{y}}.{ext}", "maxZoom": zooms[-1]}, 0
+    return {"tiles": tiles, "maxZoom": zooms[-1]}, size
+
+
+def _inline_too_big():
+    return ValueError(f"The inline page would pass {INLINE_MAX_BYTES:,} bytes of tiles. Give a filename, "
+                      "export_html(filename), to write the tiles in a folder beside the page, or lower "
+                      "tile_budget.")
+
+
 def bake(doc, filename=None, inline=False, tile_budget=COG_TILE_BUDGET) -> dict:
     """A copy of ``doc`` whose COG layers carry baked tiles: written under
     ``<stem>_tiles/`` beside ``filename``, or inline (``inline=True`` or no
-    filename). Prints the zooms baked for each layer."""
+    filename). A raster tile archive's (PMTiles, MBTiles) tiles are copied
+    the same way, from its extent zoom to its deepest, within the same
+    budget; a served vector layer becomes the GeoJSON it holds. Prints the
+    zooms baked for each layer."""
     from ..cog import TRANSPARENT_PNG
     from ._cogroutes import REGISTRY
     doc = copy.deepcopy(doc)
@@ -123,12 +166,13 @@ def bake(doc, filename=None, inline=False, tile_budget=COG_TILE_BUDGET) -> dict:
         if layer.get("type") == "vector":
             _bake_vector(layer)
             continue
-        if not str(layer.get("type", "")).startswith("cog"):
+        archive = layer.get("type") == "tilearchive"
+        if not (archive or str(layer.get("type", "")).startswith("cog")):
             continue
-        frames = _frames(layer)
+        frames = [layer["source"]] if archive else _frames(layer)
         bounds = layer["source"]["bounds"]
         top = int(layer["source"].get("maxZoom", 18))
-        z0 = min(extent_zoom(bounds), top)
+        z0 = min(max(extent_zoom(bounds), int(layer["source"].get("minZoom", 0))), top)
         zooms = []
         for z in range(z0, top + 1):
             n = len(tiles_covering(bounds, z)) * len(frames)
@@ -136,6 +180,16 @@ def bake(doc, filename=None, inline=False, tile_budget=COG_TILE_BUDGET) -> dict:
                 break
             zooms.append(z)
             used += n
+        if archive:
+            baked, grew = _bake_archive(layer, zooms, folder)
+            size += grew
+            if size > INLINE_MAX_BYTES:
+                raise _inline_too_big()
+            layer["source"] = {"bounds": bounds, "baked": baked, "maxZoom": zooms[-1],
+                               "minZoom": layer["source"].get("minZoom", 0), "format": layer["source"].get("format")}
+            count = sum(len(tiles_covering(bounds, z)) for z in zooms)
+            print(f"Baked zooms {zooms[0]}-{zooms[-1]} for {layer['name']} ({count} tiles).", flush=True)
+            continue
         for fi, frame in enumerate(frames):
             entry = REGISTRY.get(frame.get("id"))
             if entry is None:
@@ -153,10 +207,7 @@ def bake(doc, filename=None, inline=False, tile_budget=COG_TILE_BUDGET) -> dict:
                         uri = "data:image/png;base64," + base64.b64encode(png).decode("ascii")
                         size += len(uri)
                         if size > INLINE_MAX_BYTES:
-                            raise ValueError(
-                                f"The inline page would pass {INLINE_MAX_BYTES:,} bytes of tiles. Give a filename, "
-                                "export_html(filename), to write the tiles in a folder beside the page, or lower "
-                                "tile_budget.")
+                            raise _inline_too_big()
                         tiles[f"{z}/{x}/{y}"] = uri
             if folder:
                 frame["baked"] = {"url": f"{folder[1]}/{layer['id']}/{fi}/{{z}}/{{x}}/{{y}}.png",

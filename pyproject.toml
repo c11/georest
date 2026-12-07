@@ -85,6 +85,7 @@ dependencies = [
     "pyarrow>=16.0",                  # GeoParquet and GeoArrow, read by row group
     "shapely>=2.0",                   # geometries
     "pyproj>=3.6",                    # coordinate systems
+    "pmtiles>=3.8",                   # PMTiles archives, read by range from any store (georest.tilearchive)
 ]
 
 [project.optional-dependencies]

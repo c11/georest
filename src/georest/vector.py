@@ -8,6 +8,8 @@ One reader (GDAL, through pyogrio) for every vector format georest meets:
 - files: GeoPackage, Shapefile (``.shp``, or a ``.zip`` holding one),
   GeoJSON and GeoJSON sequences, KML and KMZ, GPX, CSV with coordinate or
   WKT columns;
+- vector tile archives: PMTiles (read by range from any store) and MBTiles,
+  their features at the archive's deepest zoom (``georest.tilearchive``);
 - services: OGC API Features (``"OAPIF:https://.../collections/<id>"``, or a
   URL ending in ``/collections/<id>``) and WFS (``"WFS:https://..."``).
 
@@ -60,7 +62,11 @@ EXTENSIONS = {
     ".ndgeojson": "GeoJSON sequence", ".kml": "KML", ".kmz": "KMZ", ".gpx": "GPX", ".csv": "CSV",
     ".arrow": "GeoArrow (Arrow IPC)", ".arrows": "GeoArrow (Arrow IPC stream)", ".feather": "GeoArrow (Feather)",
     ".gml": "GML", ".gdb": "a File Geodatabase", ".tab": "MapInfo",
+    ".pmtiles": "PMTiles (vector tiles)", ".mbtiles": "MBTiles (vector tiles)",
 }
+
+#: tile archives: vectors only when their tiles are (georest.tilearchive says)
+_ARCHIVES = (".pmtiles", ".mbtiles")
 
 #: writers by extension: GDAL driver and pyogrio options
 WRITERS = {
@@ -113,6 +119,8 @@ def is_vector(src: Any) -> bool:
     ext = _ext(s)
     if ext in (".json", ".geojson") and re.match(r"^https?://", s):
         return False  # the viewer loads GeoJSON URLs itself
+    if ext in _ARCHIVES:
+        return False  # raster or vector tiles: georest.tilearchive reads the header to tell
     return ext != ""
 
 

@@ -287,7 +287,15 @@ def _handler_for(server: ViewServer):
             status, data, ctype, headers = handle(method, parts.path, parts.query, body)
             self._send(status, data, ctype, headers)
 
+        def _archive(self, method):
+            from ._archives import handle
+            parts = urllib.parse.urlsplit(self.path)
+            status, data, ctype, headers = handle(method, parts.path, parts.query)
+            self._send(status, data, ctype, headers)
+
         def do_OPTIONS(self):
+            if urllib.parse.urlsplit(self.path).path.startswith("/pmtiles/"):
+                return self._archive("OPTIONS")
             if urllib.parse.urlsplit(self.path).path.startswith("/vector/"):
                 return self._vector("OPTIONS")
             if urllib.parse.urlsplit(self.path).path.startswith("/cog/"):
@@ -300,6 +308,8 @@ def _handler_for(server: ViewServer):
                 return self._cog("GET")
             if path.startswith("/vector/"):
                 return self._vector("GET")
+            if path.startswith("/pmtiles/"):
+                return self._archive("GET")
             if path == "/proxy":
                 return self._proxy("GET")
             if path.startswith("/maps/") and path.endswith(".json"):
