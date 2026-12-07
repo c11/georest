@@ -83,7 +83,10 @@ def classify(obj, missing_tif_as_asset=False):
             return "vector", obj
         return None, obj
     s = str(obj).strip()
+    from ..lidar import is_lidar
     from ..vector import is_vector
+    if s[:1] not in ("{", "[") and is_lidar(s):
+        return "lidar", s
     if s[:1] not in ("{", "[") and is_vector(s):
         return "vector", s
     if s[:1] in ("{", "["):

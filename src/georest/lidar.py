@@ -142,6 +142,102 @@ def _project_of(href):
     return parts[parts.index("copc") - 1] if "copc" in parts and parts.index("copc") > 0 else parts[-1]
 
 
+#: lidar file names georest reads (COPC is a LAZ laid out for reading by area)
+LIDAR_EXTENSIONS = (".copc.laz", ".laz", ".las")
+#: store options (endpoint_url, ...) for lidar files in a store, by href
+_STORE_OPTIONS: dict = {}
+
+
+def is_lidar(src) -> bool:
+    """Whether ``src`` (a path or URL) is a lidar file georest reads."""
+    if not isinstance(src, (str, os.PathLike)):
+        return False
+    import urllib.parse
+    path = urllib.parse.urlsplit(str(src)).path.lower() if "://" in str(src) else str(src).lower()
+    return path.endswith(LIDAR_EXTENSIONS)
+
+
+def _is_3dep(href) -> bool:
+    """A 3DEP tile in Planetary Computer's storage (signed to read)."""
+    h = str(href).lower()
+    return h.startswith("https://usgslidareuwest.blob.core.windows.net/") or "/usgs-3dep-copc/" in h
+
+
+def _label_of(href) -> str:
+    import urllib.parse
+    name = (urllib.parse.urlsplit(str(href)).path if "://" in str(href) else str(href)).replace("\\", "/")
+    name = name.rsplit("/", 1)[-1]
+    for ext in LIDAR_EXTENSIONS:
+        if name.lower().endswith(ext):
+            return name[: -len(ext)]
+    return name
+
+
+def _open_stream(href):
+    """A seekable binary file for a lidar file: local, or in a store (by
+    range requests through fsspec)."""
+    from . import storage
+    s = str(href)
+    if "://" not in s:
+        return open(s, "rb")
+    fs = storage.filesystem(s, _STORE_OPTIONS.get(s))
+    return fs.open(s if s.startswith(("http://", "https://")) else s.split("://", 1)[1], "rb")
+
+
+def _header(href):
+    """A lidar file's header (read from its first bytes)."""
+    import laspy
+    if _is_3dep(href):
+        from .cloud import stac
+        with laspy.open(stac.sign(href, COLLECTION)) as f:
+            return f.header
+    with _open_stream(href) as stream:
+        with laspy.open(stream) as f:
+            return f.header
+
+
+def files_table(files, storage_options=None):
+    """Lidar files as the table :func:`find` gives for 3DEP: ``id``,
+    ``datetime``, ``collection_label`` and ``href``. ``files`` is one path
+    or URL, a list (one collection per file, named by the file), or
+    ``{label: path or [paths]}`` (one collection per label: tiles of one
+    flight, or years to compare)."""
+    import pandas as pd
+    if isinstance(files, (str, os.PathLike)):
+        files = [files]
+    groups = files.items() if isinstance(files, dict) else [(_label_of(f), [f]) for f in files]
+    rows = []
+    for label, hrefs in groups:
+        if isinstance(hrefs, (str, os.PathLike)):
+            hrefs = [hrefs]
+        for h in hrefs:
+            h = str(h)
+            if "://" not in h and not os.path.exists(h):
+                raise FileNotFoundError(f"No lidar file at {h}.")
+            if storage_options:
+                _STORE_OPTIONS[h] = dict(storage_options)
+            rows.append({"id": _label_of(h), "datetime": None, "collection_label": str(label), "href": h})
+    if not rows:
+        raise ValueError("files: give at least one lidar file (COPC, LAZ or LAS).")
+    return pd.DataFrame(rows, columns=["id", "datetime", "collection_label", "href"])
+
+
+def bounds_of_files(files, storage_options=None):
+    """``(west, south, east, north)`` in degrees covering lidar files, from
+    their headers."""
+    from rasterio.crs import CRS
+    from rasterio.warp import transform_bounds
+    table = files_table(files, storage_options)
+    boxes = []
+    for h in table["href"]:
+        head = _header(h)
+        wkt = _wkt_of(head)
+        src = CRS.from_wkt(wkt) if wkt else CRS.from_epsg(4326)
+        boxes.append(transform_bounds(src, "EPSG:4326", head.mins[0], head.mins[1], head.maxs[0], head.maxs[1],
+                                      densify_pts=21))
+    return (min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes))
+
+
 def find(region, start=None, end=None):
     """3DEP COPC tiles over ``region`` (``[west, south, east, north]`` or a
     GeoJSON geometry or Feature), optionally between ``start`` and ``end``:
@@ -194,13 +290,54 @@ _READERS_LOCK = threading.Lock()
 
 
 def _open_copc(href):
-    """A COPC reader for a tile, signed, decompressing only what is used."""
+    """A COPC reader for a tile, decompressing only what is used: a 3DEP
+    tile signed; any other COPC file local, over https, or in a store; a
+    plain LAZ or LAS file (no COPC index) read whole, once, by
+    :class:`_WholeFile`."""
     import laspy
     from laspy import DecompressionSelection as D
+    sel = D.XY_RETURNS_CHANNEL | D.Z | D.CLASSIFICATION | D.INTENSITY
+    if _is_3dep(href):
+        from .cloud import stac
+        return laspy.CopcReader.open(stac.sign(href, COLLECTION), decompression_selection=sel)
+    s = str(href)
+    try:
+        if s.startswith(("http://", "https://")) and s not in _STORE_OPTIONS:
+            return laspy.CopcReader.open(s, decompression_selection=sel)
+        return laspy.CopcReader(_open_stream(s), decompression_selection=sel)
+    except laspy.errors.LaspyException as e:
+        if "copc" not in str(e).lower():
+            raise
+        return _WholeFile(s)
 
-    from .cloud import stac
-    return laspy.CopcReader.open(stac.sign(href, COLLECTION),
-                                 decompression_selection=D.XY_RETURNS_CHANNEL | D.Z | D.CLASSIFICATION | D.INTENSITY)
+
+class _WholeFile:
+    """A LAZ or LAS file with no COPC index, read whole once (fetched first
+    when it is not local) and answered by area, as a COPC reader is."""
+
+    def __init__(self, href):
+        import laspy
+        local = href
+        if "://" in href:
+            import hashlib as _h
+
+            from . import storage
+            root = os.environ.get("GEOREST_CACHE") or os.path.join(os.path.expanduser("~"), ".cache", "georest")
+            local = os.path.join(root, "lidar", "files", _h.sha1(href.encode()).hexdigest()[:16] + "_" +
+                                 _label_of(href) + os.path.splitext(href.split("?")[0])[1])
+            if not os.path.exists(local):
+                parent, _, name = href.rpartition("/")
+                print(f"Lidar: {href} has no COPC index, so it is read whole (copied once to {local}).", flush=True)
+                storage.Store(parent, _STORE_OPTIONS.get(href)).fetch(name, local)
+        self.las = laspy.read(local)
+        self.header = self.las.header
+
+    def query(self, bounds, resolution=None):
+        import numpy as np
+        las = self.las
+        x, y = np.asarray(las.x), np.asarray(las.y)
+        keep = (x >= bounds.mins[0]) & (x <= bounds.maxs[0]) & (y >= bounds.mins[1]) & (y <= bounds.maxs[1])
+        return las.points[keep]
 
 
 #: a reader is reopened this long (seconds) before its signing token expires
@@ -227,7 +364,8 @@ def _reader(href):
         now = time.time()
         if hit is None or now - hit[2] > READER_TTL_S or now > hit[3]:
             # hit[3]: when its signing token runs out
-            hit = (_open_copc(href), threading.Lock(), now, now + _token_left() - TOKEN_MARGIN_S)
+            left = _token_left() if _is_3dep(href) else float("inf")
+            hit = (_open_copc(href), threading.Lock(), now, now + left - TOKEN_MARGIN_S)
             _READERS[href] = hit
     return hit[0], hit[1]
 
@@ -335,14 +473,17 @@ def _grid(bbox, crs, resolution):
             (int(math.ceil((y1 - s) / resolution)), int(math.ceil((e - x0) / resolution))))
 
 
-def rasters(region, resolution=1.0, start=None, end=None, out=None, workers=4, verbose=True,
-            max_cells=MAX_CELLS) -> LidarFiles:
-    """3DEP lidar over ``region`` as rasters: one COG per collection with
-    the :data:`PRODUCTS` as bands, on a UTM grid of ``resolution`` meters.
+def rasters(region=None, resolution=1.0, start=None, end=None, out=None, workers=4, verbose=True,
+            max_cells=MAX_CELLS, files=None, storage_options=None) -> LidarFiles:
+    """Lidar over ``region`` as rasters: one COG per collection with the
+    :data:`PRODUCTS` as bands, on a UTM grid of ``resolution`` meters. The
+    points are USGS 3DEP's, or ``files``: any COPC, LAZ or LAS files, local
+    or in a store.
 
     Args:
         region: ``[west, south, east, north]`` in degrees, or a GeoJSON
-            geometry or Feature (its bounds).
+            geometry or Feature (its bounds). With ``files``, defaults to
+            the files' own extent.
         resolution: Cell size in meters. Points are read about half a cell
             apart, so 10 m over a county reads far fewer than 1 m over a
             hillside.
@@ -352,6 +493,13 @@ def rasters(region, resolution=1.0, start=None, end=None, out=None, workers=4, v
         workers: Tiles read at once.
         verbose: Print what is read.
         max_cells: Refuse rasters with more cells than this.
+        files: Lidar files instead of 3DEP: a path or URL (local,
+            ``https://``, ``gs://``, ``s3://``, ``az://``), a list (one
+            collection per file), or ``{label: path or [paths]}`` (one per
+            label: a flight's tiles, or years to compare). COPC files are read
+            by area; LAZ and LAS files with no COPC index are read whole.
+        storage_options: Options for the stores ``files`` and ``out`` are in
+            (``endpoint_url``, ...; see ``georest.storage``).
 
     Returns:
         :class:`LidarFiles`: ``{collection: COG}``; ``Map.addLayer`` /
@@ -361,9 +509,18 @@ def rasters(region, resolution=1.0, start=None, end=None, out=None, workers=4, v
     import pandas as pd
     import rasterio
 
+    from . import storage
     from .weather import hrrr
     t0 = time.time()
-    bbox = hrrr.bounds_of(region)
+    own = files is not None  # your own files, not 3DEP's (files is reused for the result below)
+    if own:
+        given = files_table(files, storage_options)
+        bbox = hrrr.bounds_of(region) if region is not None else bounds_of_files(list(given["href"]),
+                                                                                  storage_options)
+    elif region is None:
+        raise ValueError("rasters needs a region (for 3DEP lidar) or files (your own lidar files).")
+    else:
+        bbox = hrrr.bounds_of(region)
     crs = _utm(bbox)
     tr, shape = _grid(bbox, crs, resolution)
     if shape[0] * shape[1] > max_cells:
@@ -371,20 +528,26 @@ def rasters(region, resolution=1.0, start=None, end=None, out=None, workers=4, v
                          f"({max_cells:,}); use a coarser resolution (points are read to match it, so it is "
                          f"faster too) or a smaller area.")
     root = os.environ.get("GEOREST_CACHE") or os.path.join(os.path.expanduser("~"), ".cache", "georest")
-    store = hrrr.Store(root if out is None else out)
-    tiles = find(bbox, start, end)
+    store = storage.Store(root if out is None else out, storage_options)
+    tiles = given if own else find(bbox, start, end)
     if not len(tiles):
         raise ValueError(f"No 3DEP lidar over {tuple(round(v, 4) for v in bbox)} in Planetary Computer's "
                          f"{COLLECTION}.")
     sig = hashlib.sha1(",".join(f"{v:.5f}" for v in bbox).encode()).hexdigest()[:8]
     spacing = resolution / 2
     files, rows = LidarFiles(), []
-    groups = sorted(tiles.groupby("collection_label"), key=lambda g: str(g[1]["datetime"].min()))
+    groups = (list(tiles.groupby("collection_label", sort=False)) if own
+              else sorted(tiles.groupby("collection_label"), key=lambda g: str(g[1]["datetime"].min())))
     if verbose:
         print(f"Lidar: {len(tiles)} tile(s) in {len(groups)} collection(s); {shape[1]} x {shape[0]} cells at "
               f"{resolution} m, points read about {spacing:g} m apart")
     for label, group in groups:
-        name = f"lidar/{CACHE_VERSION}/{label}_{sig}_{resolution:g}m.tif"
+        if own:
+            # your own files: the name follows them too, so changed files make new rasters
+            fsig = hashlib.sha1(",".join(group["href"]).encode()).hexdigest()[:8]
+            name = f"lidar/{CACHE_VERSION}/{label}_{fsig}_{sig}_{resolution:g}m.tif"
+        else:
+            name = f"lidar/{CACHE_VERSION}/{label}_{sig}_{resolution:g}m.tif"
         n_points = None
         if not store.exists(name):
             started = time.time()
@@ -396,7 +559,8 @@ def rasters(region, resolution=1.0, start=None, end=None, out=None, workers=4, v
                     print(f"  {label}: no points here (the catalog's footprint reaches the area, the data does not)")
                 continue
             grids = grid_points(pts, tr, shape)
-            offset = _ground_offset(grids["ground"], tr, crs)
+            # 3DEP's catalog has placed collections wrongly; your own files are where they say
+            offset = None if own else _ground_offset(grids["ground"], tr, crs)
             if offset is not None and abs(offset) > MAX_GROUND_OFFSET:
                 import warnings
                 warnings.warn(f"Left out {label}: its ground is {offset:+.0f} m from 3DEP's elevation here, so its "
@@ -907,14 +1071,29 @@ class LidarPoints:
     at a level of detail that keeps to a point budget.
 
     Args:
-        region: The area (``[west, south, east, north]`` or GeoJSON).
+        region: The area (``[west, south, east, north]`` or GeoJSON); with
+            ``files``, defaults to their extent.
         start, end: Only collections flown in this window.
         collection: Which collection (a ``collection_label`` of
             :func:`find`); default the newest.
+        files: Your own lidar files instead of 3DEP (see :func:`rasters`).
+        storage_options: Options for the store they are in.
     """
 
-    def __init__(self, region, start=None, end=None, collection=None):
+    def __init__(self, region=None, start=None, end=None, collection=None, files=None, storage_options=None):
         from .weather.hrrr import bounds_of
+        if files is not None:
+            tiles = files_table(files, storage_options)
+            self.bbox = tuple(bounds_of(region)) if region is not None else bounds_of_files(
+                list(tiles["href"]), storage_options)
+            labels = list(dict.fromkeys(tiles["collection_label"]))
+            self.collection = collection if collection is not None else labels[-1]
+            if self.collection not in labels:
+                raise ValueError(f"No collection {collection!r} in these files; there are {', '.join(labels)}.")
+            self.tiles = tiles[tiles["collection_label"] == self.collection].reset_index(drop=True)
+            return
+        if region is None:
+            raise ValueError("LidarPoints needs a region (for 3DEP lidar) or files (your own lidar files).")
         self.bbox = tuple(bounds_of(region))
         tiles = find(self.bbox, start, end)
         if not len(tiles):

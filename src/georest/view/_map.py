@@ -667,6 +667,10 @@ class mapper:
         if viz.get("layerType") == "cog":
             return cog_layer(self._doc, obj, viz, name=name, visible=visible)
         kind, value = classify(obj)
+        if kind == "lidar":
+            from ..lidar import LidarPoints, _label_of
+            pts = LidarPoints(files=[value], storage_options=viz.pop("storage_options", None))
+            return self._lidar(pts, viz, name or _label_of(value), visible)
         if kind == "vector":
             from ._vectorlayer import vector_layer
             return vector_layer(self._doc, value, viz, name, visible,
@@ -675,7 +679,10 @@ class mapper:
             return cog_layer(self._doc, value, viz, name=name, visible=visible)
         if kind == "stac":
             source = stac_source(value, viz)
+            from ..lidar import LidarPoints
             from ..vector import VectorSource
+            if isinstance(source, LidarPoints):
+                return self._lidar(source, viz, name or source.collection, visible)
             if isinstance(source, VectorSource):
                 from ._vectorlayer import vector_layer
                 return vector_layer(self._doc, source, viz, name, visible,
