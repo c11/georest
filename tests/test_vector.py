@@ -204,3 +204,29 @@ def test_csv_numbers_and_dates_are_typed_and_go_to_the_map(tmp_path):
     assert df["mag"].dtype.kind == "f"
     gj = vector._geojson(df)
     assert gj["features"][0]["properties"]["time"].startswith("2026-12-01T10:00:00")
+
+
+def test_concurrent_reads_of_a_row_group_fetch_it_once(tmp_path, plots, monkeypatch):
+    import threading
+
+    import pyarrow.parquet as pq
+    path = str(tmp_path / "plots.parquet")
+    vector.write_vector(plots, path)
+    vector._PQ_GROUPS.clear()
+    reads = []
+    real = pq.ParquetFile.read_row_group
+
+    def slow(self, g, **k):
+        reads.append(g)
+        import time
+        time.sleep(0.3)
+        return real(self, g, **k)
+    monkeypatch.setattr(pq.ParquetFile, "read_row_group", slow)
+    src = vector.open_vector(path)
+    threads = [threading.Thread(target=src.read, kwargs={"bbox": (-105.31, 39.99, -105.18, 40.12),
+                                                         "columns": ["plot"]}) for _ in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(reads) == 1

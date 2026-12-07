@@ -507,6 +507,7 @@ PARQUET_CACHE_ROWS = 4_000_000
 PARQUET_WORKERS = 8
 _PQ_META: dict = {}
 _PQ_GROUPS: "dict" = {}
+_PQ_PENDING: "dict" = {}
 _PQ_LOCK = threading.Lock()
 
 
@@ -527,18 +528,34 @@ def _parquet_meta(open_file, key):
 def _row_group(open_file, key, md, g, cols):
     """One row group's table (the columns asked for), from the cache or read."""
     import pyarrow.parquet as pq
+    import concurrent.futures
     ck = (key, g, None if cols is None else tuple(cols))
     with _PQ_LOCK:
         t = _PQ_GROUPS.pop(ck, None)
         if t is not None:
             _PQ_GROUPS[ck] = t  # most recently used last
             return t
-    with open_file() as f:
-        t = pq.ParquetFile(f, metadata=md).read_row_group(g, columns=cols)
+        # the map asks for several tiles at once: one fetch per row group, the others wait for it
+        pending = _PQ_PENDING.get(ck)
+        mine = pending is None
+        if mine:
+            pending = _PQ_PENDING[ck] = concurrent.futures.Future()
+    if not mine:
+        return pending.result()
+    try:
+        with open_file() as f:
+            t = pq.ParquetFile(f, metadata=md).read_row_group(g, columns=cols)
+    except BaseException as e:
+        with _PQ_LOCK:
+            _PQ_PENDING.pop(ck, None)
+        pending.set_exception(e)
+        raise
     with _PQ_LOCK:
         _PQ_GROUPS[ck] = t
+        _PQ_PENDING.pop(ck, None)
         while len(_PQ_GROUPS) > 1 and sum(x.num_rows for x in _PQ_GROUPS.values()) > PARQUET_CACHE_ROWS:
             _PQ_GROUPS.pop(next(iter(_PQ_GROUPS)))
+    pending.set_result(t)
     return t
 
 
