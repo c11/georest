@@ -67,6 +67,19 @@ EXTENSIONS = {
 
 #: tile archives: vectors only when their tiles are (georest.tilearchive says)
 _ARCHIVES = (".pmtiles", ".mbtiles")
+#: a vector tile archive at most this large (its tiles) is counted feature by feature
+SMALL_ARCHIVE_BYTES = 20_000_000
+
+
+def _archive_bytes(archive, src) -> float:
+    """How many bytes of tiles an archive holds (infinite when unknown)."""
+    header = getattr(archive, "_header", None)
+    if isinstance(header, dict) and header.get("tile_data_length") is not None:
+        return float(header["tile_data_length"])
+    s = _strip_hint(str(src))
+    if "://" not in s and os.path.exists(s):
+        return float(os.path.getsize(s))
+    return float("inf")
 
 #: writers by extension: GDAL driver and pyogrio options
 WRITERS = {
@@ -338,8 +351,12 @@ class VectorSource:
         stats = next((t for t in (meta.get("tilestats") or {}).get("layers", []) if t.get("layer") == lyr.get("id")), {})
         gtype = {"polygon": "MultiPolygon", "linestring": "MultiLineString", "point": "Point"}.get(
             str(stats.get("geometry", "")).lower(), "Unknown")
+        count = -1
+        if _archive_bytes(a, self.src) <= SMALL_ARCHIVE_BYTES:  # a small archive counts quickly
+            import pyogrio
+            count = int(self._run(pyogrio.read_info, self.path, layer=self.layer, force_feature_count=True)["features"])
         return {"name": str(self.layer or lyr.get("id") or about["name"]), "fields": fields, "geometry_type": gtype,
-                "crs": "EPSG:3857", "bounds": [float(v) for v in about["bounds"]], "count": -1}
+                "crs": "EPSG:3857", "bounds": [float(v) for v in about["bounds"]], "count": count}
 
     def layers(self) -> list[str]:
         """The layers (tables) the source holds."""
