@@ -1017,4 +1017,7 @@ def assets(catalog: str, collection: str, item: str | None = None, *, sign: bool
         for r in rows:
             if isinstance(r["href"], str):
                 r["href"] = next(signed)
-    return frame(rows, _ASSET_COLUMNS)
+    df = frame(rows, _ASSET_COLUMNS)
+    # a file georest does not open says None (pandas would make it NaN in a text column)
+    df["opens_as"] = df["opens_as"].astype(object).where(df["opens_as"].notna(), None)
+    return df
