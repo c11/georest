@@ -61,11 +61,34 @@ test("a layer colored by a property names a feature by that property's value (FI
   const layer = { id: "sp", name: "FIA plots by dominant species", viz: { classProperty: "species" } };
   const hit = topHit([{ layer, parts: plots }], { lng: -122, lat: 44 }, 10);
   assert.equal(hit.name, "Douglas-fir (Pseudotsuga menziesii)");
-  // a name field still comes first; no class value, the layer name
-  assert.equal(hoverName({ name: "Plot 7", species: "x" }, { classProperty: "species", layerName: "L" }), "Plot 7");
-  assert.equal(hoverName({ plot: "p2" }, { classProperty: "species", layerName: "L" }), "L");
+  // a name field still comes first, with the class value; no class value, the feature's fields
+  assert.equal(hoverName({ name: "Plot 7", species: "x" }, { classProperty: "species", layerName: "L" }), "Plot 7 · species: x");
+  assert.equal(hoverName({ plot: "p2" }, { classProperty: "species", layerName: "L" }), "plot: p2");
 });
 
 test("a layer colored by a number names a feature by it, with the property's name", () => {
   assert.equal(hoverName({ plot: "p1", tons: 51.4 }, { colorProperty: "tons", layerName: "L" }), "tons: 51.4");
+});
+
+// Hover says something about the feature, not only the layer's name.
+test("hoverName finds name fields spelled other ways (buurtnaam, STATE_NAME, monitoring_location_name)", () => {
+  assert.equal(hoverName({ fid: 1, buurtcode: "BU1", buurtnaam: "In de Veste" }, { layerName: "Delft" }), "In de Veste");
+  assert.equal(hoverName({ STATEFP: "08", STATE_NAME: "Colorado" }, {}), "Colorado");
+  assert.equal(hoverName({ id: "USGS-1", monitoring_location_name: "BOULDER CREEK" }, {}), "BOULDER CREEK");
+});
+
+test("hoverName adds the value the layer is styled by", () => {
+  const p = { title: "M 6.5 - Bonin Islands, Japan region", magnitude: 6.5 };
+  assert.equal(hoverName(p, { colorProperty: "magnitude", layerName: "Quakes" }), "M 6.5 - Bonin Islands, Japan region · magnitude: 6.5");
+  assert.equal(hoverName({ NAME: "Uinta", forest: "conifer" }, { classProperty: "forest" }), "Uinta · forest: conifer");
+});
+
+test("with no name field, hoverName shows the feature's first fields with their values", () => {
+  assert.equal(hoverName({ OBJECTID: 7, b3_h_nok: 12.4, b3_bouwlagen: 3, b3_dak_type: "slanted", extra: 1 }, { layerName: "Buildings" }),
+    "b3_h_nok: 12.4 · b3_bouwlagen: 3 · b3_dak_type: slanted");
+});
+
+test("viz.hoverFields names the fields hover shows", () => {
+  const p = { title: "M 6.0", magnitude: 6.0, depth_km: 348 };
+  assert.equal(hoverName(p, { hoverFields: ["title", "depth_km"], layerName: "Quakes" }), "title: M 6.0 · depth_km: 348");
 });

@@ -132,6 +132,12 @@ def vector_layer(doc, obj, viz, name, visible, add_geojson):
     for k in SERVE_OPTIONS:
         if k in viz:
             esri[k] = viz.pop(k)
+    hover = [f for f in viz.get("hoverFields") or [] if f in info["fields"]]
+    if hover:
+        # the fields hover shows are fetched with each view's features
+        given = esri.get("outFields")
+        fields = ([given] if isinstance(given, str) else list(given or []))
+        esri["outFields"] = list(dict.fromkeys(fields + hover))
     viz["esri"] = esri
     opacity = viz.pop("opacity", None)
     sid = register(src, drawing, name)

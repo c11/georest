@@ -167,3 +167,9 @@ def test_a_saved_page_holds_a_served_layers_features(plots_path, tmp_path):
     assert layer["viz"]["classProperty"] == "forest" and layer["viz"]["class_palette"][0] == "1b5e20"
     m.export_html(str(tmp_path / "map.html"))
     assert "aed581" in (tmp_path / "map.html").read_text(encoding="utf-8")
+
+
+def test_the_fields_hover_shows_are_fetched_with_a_served_layer(plots_path):
+    layer, _ = _served(plots_path, {"hoverFields": ["forest", "acres"], "outFields": ["plot"]})
+    assert layer["viz"]["esri"]["outFields"] == ["plot", "forest", "acres"]
+    assert layer["viz"]["hoverFields"] == ["forest", "acres"]

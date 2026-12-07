@@ -172,3 +172,50 @@ test("block tiles: one request per block, each tile showing its piece", async ()
   assert.equal(requests, 3);
   void more;
 });
+
+// A cache missing a whole zoom level (The National Map's shaded relief has no
+// zoom 9): a tile the server says is not there (404) is drawn from its parent,
+// one level up, enlarged, instead of retried and left empty.
+test("a missing tile (404) is drawn from its parent, enlarged", async () => {
+  const asked = [];
+  const o = createTileOverlay({
+    google,
+    urlFor: (c, z) => `t/${z}/${c.x}/${c.y}`,
+    delays: [10, 20],
+    autoRetry: 30,
+    random: () => 0.5,
+    statusOf: async (url) => (asked.push(url), url.startsWith("t/9/") ? 404 : 200),
+  });
+  const doc = fakeDoc();
+  const div = o.getTile({ x: 105, y: 193 }, 9, doc);
+  doc.imgs[0].onerror();
+  await tick(5);
+  assert.deepEqual(asked, ["t/9/105/193"]);
+  // the parent at zoom 8 holds this tile in its lower right quarter (x and y odd)
+  const parent = doc.imgs[1];
+  assert.equal(parent.src, "t/8/52/96");
+  parent.onload();
+  const piece = div.children[0];
+  assert.equal(piece.src, "t/8/52/96");
+  assert.deepEqual([piece.style.width, piece.style.left, piece.style.top], ["512px", "-256px", "-256px"]);
+  assert.deepEqual(o.stats(), { total: 1, loaded: 1, failed: 0 });
+});
+
+test("a tile that fails for another reason is retried, not replaced by its parent", async () => {
+  let requests = 0;
+  const o = createTileOverlay({
+    google,
+    urlFor: (c, z) => `t/${z}/${c.x}/${c.y}`,
+    delays: [10],
+    autoRetry: 30,
+    random: () => 0.5,
+    onRequest: () => requests++,
+    statusOf: async () => { throw new TypeError("Failed to fetch"); },
+  });
+  const doc = fakeDoc();
+  o.getTile({ x: 3, y: 4 }, 5, doc);
+  doc.imgs[0].onerror();
+  await tick(20);
+  assert.equal(doc.imgs[1].src, "t/5/3/4");
+  assert.equal(requests, 2);
+});

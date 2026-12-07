@@ -30,9 +30,22 @@ export function progressOf(stats) {
   return { total, loaded, failed, done: total ? (loaded + failed) / total : 1 };
 }
 
+// A tile the server says is not there (404, 400 or 410) is drawn from its
+// parent one level up, enlarged (up to MISSING_LEVELS levels): a cache can
+// skip a whole zoom level (The National Map's shaded relief has no zoom 9).
+export const MISSING_LEVELS = 3;
+const MISSING = [400, 404, 410];
+
+// The HTTP status of a tile URL (rejects when the browser cannot ask: a
+// server that does not allow it, or the network).
+async function fetchStatus(url) {
+  const res = await fetch(url, { method: "GET", mode: "cors", cache: "force-cache" });
+  return res.status;
+}
+
 // opts: google, urlFor(coord, zoom) -> url or null, maxZoom, minZoom,
 // opacity, onRequest(), onProgress({total, loaded, failed}), delays, autoRetry
-// (ms before the one late retry), random()
+// (ms before the one late retry), random(), statusOf(url) -> HTTP status
 export function createTileOverlay(opts) {
   const g = opts.google || globalThis.google.maps;
   const delays = opts.delays || RETRY_DELAYS;
@@ -95,9 +108,45 @@ export function createTileOverlay(opts) {
       t.div.replaceChildren(img);
       report();
     };
-    img.onerror = () => retryOrFail(t);
+    img.onerror = () => missingOrRetry(t);
     if (opts.onRequest) opts.onRequest();
     img.src = t.url;
+  }
+
+  // The first failure of a tile: when the server says it is not there, draw
+  // its parent (enlarged); otherwise retry as usual.
+  const statusOf = opts.statusOf || fetchStatus;
+  function missingOrRetry(t) {
+    if (t.released) return;
+    const askable = opts.statusOf || /^https?:\/\//i.test(t.url);
+    if (!askable || t.tries > 0 || t.block || !t.coord || (t.up || 0) >= MISSING_LEVELS || t.zoom - (t.up || 0) <= 0) {
+      return retryOrFail(t);
+    }
+    Promise.resolve()
+      .then(() => statusOf(t.url))
+      .then(
+        (status) => (MISSING.includes(status) ? fromParent(t) : retryOrFail(t)),
+        () => retryOrFail(t)
+      );
+  }
+  function fromParent(t) {
+    if (t.released) return;
+    const up = (t.up || 0) + 1;
+    const k = 1 << up;
+    const px = Math.floor(t.coord.x / k);
+    const py = Math.floor(t.coord.y / k);
+    const u = opts.urlFor({ x: px, y: py }, t.zoom - up);
+    const url = u && typeof u === "object" ? u.url : u;
+    if (!url || (u && typeof u === "object" && u.block)) return retryOrFail(t);
+    t.up = up;
+    t.url = url;
+    t.block = { size: size * k, x: (t.coord.x - px * k) * size, y: (t.coord.y - py * k) * size };
+    // a parent that is missing too: its parent, one more level up
+    t.parentMissing = () => {
+      t.block = null;
+      missingOrRetry(t);
+    };
+    loadBlock(t);
   }
 
   // Block tiles: urlFor may give {url, block: {size, x, y}}, one image for a
@@ -144,7 +193,7 @@ export function createTileOverlay(opts) {
         block.state = "failed";
         const ws = [...block.waiters];
         block.waiters.clear();
-        ws.forEach(retryOrFail);
+        ws.forEach((w) => (w.parentMissing ? w.parentMissing() : retryOrFail(w)));
       };
       if (opts.onRequest) opts.onRequest();
       img.src = t.url;
@@ -165,7 +214,7 @@ export function createTileOverlay(opts) {
       const u = c ? opts.urlFor(c, zoom) : null;
       const url = u && typeof u === "object" ? u.url : u;
       if (!url) return div; // nothing to load: not counted
-      const t = { div, url, block: u && typeof u === "object" ? u.block || null : null, state: "loading", tries: 0, late: false, timer: 0, released: false };
+      const t = { div, url, coord: c, zoom, block: u && typeof u === "object" ? u.block || null : null, state: "loading", tries: 0, late: false, timer: 0, released: false };
       tiles.set(div, t);
       load(t);
       report();

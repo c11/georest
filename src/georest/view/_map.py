@@ -635,7 +635,11 @@ class mapper:
         and are styled as GeoJSON is; more (or ``viz={"serve": True}``) are
         served one view at a time by the local view server as a feature
         layer, colored by ``classProperty`` or ``colorProperty`` and
-        filtered by ``where``. ``viz["layer"]`` picks a GeoPackage's table,
+        filtered by ``where``. Hovering a feature with **Query** on shows its
+        name (a name, title or label field, or one whose name holds one, as
+        ``STATE_NAME``) and the value the layer is styled by, else its first
+        fields with their values; ``viz["hoverFields"]`` (a list) names the
+        fields it shows. ``viz["layer"]`` picks a GeoPackage's table,
         ``viz["storage_options"]`` opens a store (``endpoint_url``, ...).
 
         Tile archives: a PMTiles archive anywhere (read by range requests)
