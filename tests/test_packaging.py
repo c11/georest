@@ -170,6 +170,10 @@ class TestNoThirdPartyImports(unittest.TestCase):
     #: notebook status bar, both inside functions
     #: scikit-learn only for learn's random forest, inside the function.
     HRRR_EXTRA = COG_EXTRA | {"google", "IPython", "glob", "shutil", "subprocess", "tempfile", "sklearn"}
+    #: multidim (Zarr, NetCDF, HDF5, Kerchunk): rasterio as cog does; xarray,
+    #: fsspec (Kerchunk references) and pyproj (CF grid mappings) inside
+    #: functions
+    MULTIDIM_EXTRA = COG_EXTRA | {"xarray", "fsspec", "pyproj", "io"}
 
     def _allowed_for(self, path):
         # the view server's vector routes answer from georest.vector's tables
@@ -197,6 +201,8 @@ class TestNoThirdPartyImports(unittest.TestCase):
             return self.ALLOWED | self.VIEW_EXTRA
         if "sources" in path.parts:
             return self.ALLOWED | self.SOURCES_EXTRA
+        if "multidim" in path.parts:
+            return self.ALLOWED | self.MULTIDIM_EXTRA
         if "cog" in path.parts:
             return self.ALLOWED | self.COG_EXTRA
         if "cloud" in path.parts:
@@ -276,10 +282,11 @@ class TestNoThirdPartyImports(unittest.TestCase):
     #: (GDAL), rio-tiler and rio-cogeo for rasters, COGs and weather;
     #: fsspec with gcsfs, s3fs and adlfs for every store (georest.storage);
     #: google-cloud-storage, which geeViz uses; Pillow for tile legends;
-    #: scikit-learn for learned downscaling. WindNinja is a separate program, found on the machine.
+    #: scikit-learn for learned downscaling; xarray, zarr, h5netcdf and h5py
+    #: for multidimensional rasters (georest.multidim). WindNinja is a separate program, found on the machine.
     RUNTIME = {"pandas", "numpy", "rasterio", "rio-tiler", "rio-cogeo", "google-cloud-storage", "scikit-learn",
                "laspy", "lazrs", "pillow", "fsspec", "gcsfs", "s3fs", "adlfs", "scipy", "geopandas", "pyogrio",
-               "pyarrow", "shapely", "pyproj"}
+               "pyarrow", "shapely", "pyproj", "xarray", "zarr", "h5netcdf", "h5py"}
 
     def _pyproject(self):
         import tomllib

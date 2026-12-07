@@ -1,0 +1,52 @@
+"""georest.multidim: multidimensional rasters (Zarr, NetCDF, HDF5, Kerchunk
+references, xarray) as georest sources, read in place.
+
+A variable is a band; a dimension beyond x and y (time, a level) makes a
+Collection, one source per step, labeled by its values. They go on a
+georest map (``Map.addLayer``, ``Map.addTimeLapse``) and into the analysis
+helpers like any COG.
+
+- Zarr (v2 and v3, consolidated metadata when present) from a local
+  folder, ``https://``, ``gs://``, ``s3://`` or ``az://``: never converted
+  or downloaded whole, and exempt from the COG checks. Zoomed-out views
+  use a GeoZarr store's multiscale levels when it has them; otherwise a
+  read takes at most ``MAX_READ_CHUNKS`` chunks, every so many cells, and
+  says it was read coarsely.
+- NetCDF and HDF5: local files are read in place; remote ones are not laid
+  out for partial reads, so they follow the rule for remote files that are
+  not COGs (small with a warning, large refused, naming the fix).
+- Kerchunk (virtual Zarr) references: a JSON file of byte ranges in other
+  files, read as Zarr, in place.
+- GRIB2 is read by GDAL through ``georest.cog.COGSource``, as HRRR and GFS
+  are.
+
+Example::
+
+    from georest.multidim import open_multidim
+    from georest.view import Map
+
+    temps = open_multidim("gs://bucket/forecast.zarr", "temperature")
+    Map.addTimeLapse("gs://bucket/forecast.zarr", {"variable": "temperature", "min": -10, "max": 35,
+                                                    "palette": "blue,white,red"})
+
+xarray, zarr, h5netcdf and h5py come with georest.
+
+Copyright 2026 Ryan Rock and Ian Housman
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+"""
+#: The most stored chunks one read (a tile, a statistic) takes; a view that
+#: would take more is read coarsely, every so many cells, and says so.
+#: Raise it to read more of a store at once.
+MAX_READ_CHUNKS = 256
+
+from ._detect import is_multidim, kind_of  # noqa: E402
+from ._open import MAP_KEYS, ArrayCollection, from_dataset, open_for_map, open_multidim  # noqa: E402
+from ._source import ArraySource  # noqa: E402
+
+__all__ = ["MAX_READ_CHUNKS", "ArrayCollection", "ArraySource", "MAP_KEYS", "from_dataset", "is_multidim", "kind_of",
+           "open_for_map", "open_multidim"]

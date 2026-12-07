@@ -60,12 +60,15 @@ class Window:
     data: a masked array (bands, rows, cols); masked is nodata or outside
     the area. bounds: (left, bottom, right, top) in crs, so another source can
     be read on exactly this grid. pixel_area_m2: each pixel's ground area,
-    (rows, cols) or (rows, 1). scale_m: the pixel size used, in meters."""
+    (rows, cols) or (rows, 1). scale_m: the pixel size used, in meters.
+    note: how the pixels were read when it matters to the answer (a source
+    that sampled fewer cells than asked says so here), else None."""
     data: np.ma.MaskedArray
     bounds: tuple
     crs: str
     pixel_area_m2: np.ndarray
     scale_m: float
+    note: str | None = None
 
 
 def check_options(options: dict, known, source_name: str) -> None:
@@ -92,7 +95,9 @@ def _number(v):
 
 
 def summarize(win: Window, stat: str, info: SourceInfo) -> pd.DataFrame:
-    """One statistic per band of a window, as ``Source.reduce`` returns it."""
+    """One statistic per band of a window, as ``Source.reduce`` returns it.
+    A window read with a note (read coarsely) gives every row a "note"
+    column saying so."""
     _check_stat(stat)
     area = _areas(win)
     rows = []
@@ -138,7 +143,10 @@ def summarize(win: Window, stat: str, info: SourceInfo) -> pd.DataFrame:
         rows.append(row)
     cols = (["band", "value", "name", "pixels", "area_m2", "percent", "scale_m"] if stat == "histogram"
             else ["band", stat, "scale_m"] if stat == "count" else ["band", stat, "count", "scale_m"])
-    return pd.DataFrame(rows, columns=cols)
+    df = pd.DataFrame(rows, columns=cols)
+    if win.note:
+        df["note"] = win.note
+    return df
 
 
 def _in_order(fn, items, max_workers):
