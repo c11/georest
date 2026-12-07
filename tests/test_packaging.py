@@ -208,7 +208,7 @@ class TestNoThirdPartyImports(unittest.TestCase):
         # geopandas, shapely, pyproj), inside functions
         if path.name == "vector.py" and path.parent.name == "georest":
             return self.ALLOWED | {"geopandas", "pyogrio", "pyarrow", "shapely", "pyproj", "pandas", "numpy",
-                                   "sqlite3", "tempfile", "fsspec", "concurrent"}
+                                   "sqlite3", "tempfile", "fsspec", "concurrent", "gzip"}
         if path.name == "storage.py" and path.parent.name == "georest":
             return self.ALLOWED | {"fsspec", "shutil", "contextlib", "rasterio"}
         # georest.tilearchive reads PMTiles (pmtiles) by range and MBTiles
