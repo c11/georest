@@ -70,3 +70,38 @@ test("the layer engine gives a tile layer a Query target", async () => {
   const { NOT_QUERYABLE } = await import("../../../src/georest/view/static/js/engine/layers.js");
   assert.equal(NOT_QUERYABLE.indexOf("tileMapService"), -1);
 });
+
+// colorValues: the value (or value range) a service publishes for each color
+// it draws (georest.tiles, from a GIBS colormap), reported exactly.
+const ranged = { colorValues: [["f1ecec", 0.0001, 0.0051], ["001801", 0.9901, 1.0001], ["0a0b0c", 42], ["001a69", null]], units: "NDVI" };
+
+test("a color the service publishes reads as its own value range", async () => {
+  const [r] = await queryTile(target(ranged), layer, point, { zoom: 12 }, { loadPixel: async () => [0, 24, 1, 255] });
+  const b = r.data.bands[0];
+  assert.equal(b.band, "Value");
+  assert.equal(b.display, "0.9901 to 1.0001 NDVI");
+  assert.equal(b.value, (0.9901 + 1.0001) / 2);
+  assert.equal(b.color, "#001801");
+  assert.equal(r.meta, "Value");
+});
+
+test("a single published value, and a published no-data color", async () => {
+  const [one] = await queryTile(target(ranged), layer, point, { zoom: 12 }, { loadPixel: async () => [10, 11, 12, 255] });
+  assert.equal(one.data.bands[0].display, "42 NDVI");
+  const [none] = await queryTile(target(ranged), layer, point, { zoom: 12 }, { loadPixel: async () => [0, 26, 105, 255] });
+  assert.deepEqual(none.data.bands, []);
+  assert.equal(none.meta, "No data");
+});
+
+test("a color the service does not publish falls back to the color", async () => {
+  const [r] = await queryTile(target(ranged), layer, point, { zoom: 12 }, { loadPixel: async () => [16, 32, 48, 255] });
+  assert.equal(r.data.bands[0].display, "#102030");
+});
+
+test("a missing tile (404) is no data, not a server that refuses", async () => {
+  const gone = Object.assign(new Error("tile 404"), { status: 404 });
+  const [r] = await queryTile(target({}), layer, point, { zoom: 12 }, { loadPixel: async () => { throw gone; } });
+  assert.deepEqual(r.data.bands, []);
+  assert.equal(r.data.error, undefined);
+  assert.equal(r.meta, "No data");
+});

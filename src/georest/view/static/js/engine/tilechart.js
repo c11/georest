@@ -15,7 +15,7 @@
 // Answers are shaped as Earth Engine's reductions, so geoView's own chart
 // builders (engine/areachart.js) format them: units, percentages, class names
 // and colors.
-import { NEAREST_MAX } from "./tilequery.js";
+import { NEAREST_MAX, publishedValues } from "./tilequery.js";
 import { lineResult, sankeyResult } from "./areachart.js";
 import { SPLIT_STR } from "./charts.js";
 import { formatPeriod, transitionBandNames } from "./sankey.js";
@@ -283,7 +283,16 @@ export function classifier(viz) {
     const ramp = parsePalette(viz.palette);
     const min = Number(viz.min);
     const max = Number(viz.max);
-    return { mode, classify: cached((r, g, b) => rampValue([r, g, b], ramp, min, max)) };
+    // a color the service publishes a value for reads as that value
+    const published = publishedValues(viz);
+    return {
+      mode,
+      classify: cached((r, g, b) => {
+        const p = published.get((r << 16) | (g << 8) | b);
+        if (p) return p.nodata ? null : p.value;
+        return rampValue([r, g, b], ramp, min, max);
+      }),
+    };
   }
   return { mode, classify: (r, g, b) => (r << 16) | (g << 8) | b };
 }

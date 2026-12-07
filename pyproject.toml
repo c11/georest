@@ -74,6 +74,7 @@ dependencies = [
     "scikit-learn>=1.3",              # learned downscaling (random forest)
     "laspy>=2.5",                     # lidar point clouds (COPC), read by area and level of detail
     "lazrs>=0.6",                     # LAZ decompression for laspy
+    "Pillow>=10.0",                   # legend swatches of ArcGIS tile caches (georest.tiles)
 ]
 
 [project.optional-dependencies]

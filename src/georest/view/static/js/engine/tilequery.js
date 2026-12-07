@@ -48,10 +48,27 @@ export function nearestClass(rgb, legend) {
   return bestD <= NEAREST_MAX ? best : null;
 }
 
+// The values a service publishes for its colors (viz.colorValues, from
+// georest.tiles: [hex, value], [hex, low, high] or [hex, null] for no data)
+// as a Map from 0xRRGGBB to {value, low, high} or {nodata: true}.
+export function publishedValues(viz) {
+  const out = new Map();
+  const list = viz && Array.isArray(viz.colorValues) ? viz.colorValues : [];
+  list.forEach((e) => {
+    const c = Array.isArray(e) ? parseHex(e[0]) : null;
+    if (!c) return;
+    const key = (c[0] << 16) | (c[1] << 8) | c[2];
+    if (e.length < 2 || e[1] === null || e[1] === undefined) out.set(key, { nodata: true });
+    else if (e.length >= 3 && e[2] !== null && e[2] !== undefined) out.set(key, { low: Number(e[1]), high: Number(e[2]), value: (Number(e[1]) + Number(e[2])) / 2 });
+    else out.set(key, { value: Number(e[1]) });
+  });
+  return out;
+}
+
 // [r, g, b, a] of one pixel of a tile image, fetched with CORS.
 export async function loadPixel(url, px, py) {
   const res = await fetch(url, { mode: "cors" });
-  if (!res.ok) throw new Error("tile " + res.status);
+  if (!res.ok) throw Object.assign(new Error("tile " + res.status), { status: res.status });
   const bmp = await createImageBitmap(await res.blob());
   const w = bmp.width;
   const h = bmp.height;
@@ -80,9 +97,20 @@ export async function queryTile(target, layer, point, qctx, deps = {}) {
   try {
     px = await (deps.loadPixel || loadPixel)(url, t.px, t.py);
   } catch (e) {
+    // no tile there: the service has nothing at this point
+    if (e && e.status === 404) return [card([])];
     return [card([], { error: "This layer's colors could not be read: its tile server does not allow it (" + String((e && e.message) || e) + ")." })];
   }
   if (!px || px[3] === 0) return [card([])];
   const hex = toHex(px);
+  const published = publishedValues(viz).get((px[0] << 16) | (px[1] << 8) | px[2]);
+  if (published && published.nodata) return [card([])];
+  if (published) {
+    const units = viz.units ? " " + viz.units : "";
+    const display = published.low !== undefined ? `${published.low} to ${published.high}${units}` : `${published.value}${units}`;
+    const r = card([{ band: "Value", value: published.value, display, label: null, color: hex }]);
+    r.meta = "Value";
+    return [r];
+  }
   return [card([{ band: "Color", value: hex, display: hex, label: nearestClass(px, viz.classLegendDict), color: hex }])];
 }

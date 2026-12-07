@@ -670,10 +670,14 @@ class mapper:
                                                   where=where, token=token, time=time)
             return self._esri(value, esri_kind(value), name, visible, viz, time, token)
         if kind == "xyz":
+            if viz.get("autoViz"):
+                from ..tiles import autoviz
+                viz = autoviz(value, viz)
             opacity = viz.pop("opacity", 1.0)
             max_zoom = viz.pop("maxZoom", 20)
-            return self.addTileLayer(value, name=name or "Tile Layer", visible=visible, opacity=opacity,
-                                     max_zoom=max_zoom, viz=viz)
+            name = name or viz.pop("name", None) or "Tile Layer"
+            viz.pop("times", None)
+            return self.addTileLayer(value, name=name, visible=visible, opacity=opacity, max_zoom=max_zoom, viz=viz)
         if kind == "geojson_url":
             add_layer(self._doc, "geojson", {"url": value}, viz=viz, name=name, visible=visible,
                       opacity=viz.pop("opacity", None))
@@ -694,7 +698,7 @@ class mapper:
             _chart_fields(viz, gj)
         add_layer(self._doc, "geojson", {"geojson": gj}, viz=viz, name=name, visible=visible, opacity=opacity)
 
-    def addTileLayer(self, url_template, name="Tile Layer", visible=True, opacity=1.0, max_zoom=20, legend=None,
+    def addTileLayer(self, url_template, name=None, visible=True, opacity=1.0, max_zoom=None, legend=None,
                      viz=None):
         """An XYZ tile service: ``url_template`` has ``{z}``, ``{x}`` and
         ``{y}``. ``legend`` ({name: hex}, or ``viz["classLegendDict"]``) names
@@ -716,12 +720,27 @@ class mapper:
           twelve kept and the rest as "Other", each in its own color.
 
         ``viz["areaChartParams"]`` holds the chart settings, as for any layer
-        (``chartType``, ``yAxisLabel``, ...)."""
+        (``chartType``, ``yAxisLabel``, ...).
+
+        ``viz={"autoViz": True}`` reads what the service publishes about its
+        colors (NASA GIBS colormaps, ArcGIS tile cache legends, any WMTS
+        linking a GIBS-style colormap from ``viz["capabilities"]``): the
+        legend or color ramp, each color's value for Query, the deepest tile
+        level and the layer's title. Keys given in ``viz`` win. See
+        ``georest.tiles``."""
         if not _is_template(str(url_template)):
             raise ValueError(f"url_template must contain {{x}}, {{y}} and {{z}}; got {url_template!r}")
+        viz = dict(viz or {})
+        if viz.get("autoViz"):
+            from ..tiles import autoviz
+            viz = autoviz(url_template, viz)
+        given_zoom = viz.pop("maxZoom", None)
+        max_zoom = max_zoom if max_zoom is not None else (given_zoom if given_zoom is not None else 20)
+        name = name or viz.pop("name", None) or "Tile Layer"
+        viz.pop("name", None)
+        viz.pop("times", None)
         viz = tile_viz(viz, legend)
         viz.pop("opacity", None)
-        viz.pop("maxZoom", None)
         add_layer(self._doc, "xyz", {"url": url_template, "maxZoom": int(max_zoom)}, viz=viz, name=name,
                   visible=visible, opacity=opacity)
 
@@ -813,9 +832,17 @@ class mapper:
         if cog_items(url_or_layers) is not None:
             return cog_layer(self._doc, url_or_layers, viz, name=name or "Time Lapse", visible=visible,
                              timelapse=True)
+        if viz and viz.get("autoViz") and isinstance(url_or_layers, (str, dict)) and (
+                _is_url(url_or_layers) or (isinstance(url_or_layers, dict) and url_or_layers
+                                           and all(_is_url(v) for v in url_or_layers.values()))):
+            from ..tiles import autoviz
+            first = url_or_layers if isinstance(url_or_layers, str) else next(iter(url_or_layers.values()))
+            viz = autoviz(first, viz)
+            name = name or viz.get("name")
         frames = self._tile_frames(url_or_layers, viz)
         if frames is not None:
             viz = tile_viz(viz)
+            viz.pop("name", None)
             opacity = viz.pop("opacity", None)
             for k in ("times", "labels"):
                 viz.pop(k, None)
