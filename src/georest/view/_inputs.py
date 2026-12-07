@@ -15,7 +15,9 @@ import re
 from urllib.parse import parse_qs, urlparse
 
 ACCEPTED = ("an ArcGIS service URL (.../FeatureServer, MapServer or ImageServer), a tile URL with {z}, {x} "
-            "and {y}, a GeoJSON URL (.geojson, .json or f=geojson), GeoJSON (text, a dict or features), "
+            "and {y} (or {bbox-epsg-3857}), a WMS or WMTS service URL, an OGC API Tiles tileset, a PMTiles "
+            "archive (anywhere) or a local MBTiles file, a GeoJSON URL (.geojson, .json or f=geojson), GeoJSON "
+            "(text, a dict or features), "
             "a COG (a .tif path or URL, s3://, gs://, az:// or /vsi), a vector file anywhere (GeoParquet, "
             "FlatGeobuf, GeoPackage, Shapefile, KML, GPX, CSV, ...) or OGC API Features collection, or, in "
             "geeViz, an Earth Engine asset id or object")
@@ -24,8 +26,35 @@ _ESRI = re.compile(r"/rest/services/.+/(FeatureServer|MapServer|ImageServer)(/\d
 _ASSET = re.compile(r"^[A-Za-z0-9_-]+(/[A-Za-z0-9_.-]+)+$")
 _TIF = (".tif", ".tiff")
 _COG_PREFIXES = ("s3://", "gs://", "az://", "abfs://", "/vsi")
+_BBOX_TOKENS = ("{bbox-epsg-3857}", "{bbox}")
+_OGC_TOKENS = ("{tileMatrix}", "{tileRow}", "{tileCol}")
+_ARCHIVES = (".pmtiles", ".mbtiles")
+_REMOTE = ("http://", "https://", "s3://", "gs://", "az://", "abfs://")
 _GEOJSON_TYPES = {"Feature", "FeatureCollection", "Point", "MultiPoint", "LineString", "MultiLineString",
                   "Polygon", "MultiPolygon", "GeometryCollection"}
+
+
+def is_tile_template(s) -> bool:
+    """A tile URL template: {z}, {x} and {y}, or a tile's box
+    ({bbox-epsg-3857} or {bbox}, as a WMS GetMap per map tile takes)."""
+    return isinstance(s, str) and (all(t in s for t in ("{z}", "{x}", "{y}")) or any(t in s for t in _BBOX_TOKENS))
+
+
+def _service_kind(s, u):
+    """"wms", "wmts" or "ogctiles" for an OGC map service URL, else None."""
+    path = u.path.rstrip("/").lower()
+    q = {k.lower(): [x.lower() for x in v] for k, v in parse_qs(u.query).items()}
+    service = (q.get("service") or [""])[0]
+    if all(t in s for t in _OGC_TOKENS):
+        return "ogctiles"
+    if service == "wms" or (q.get("request") or [""])[0] == "getmap" or path.endswith(("/wms", "/wmsserver")):
+        return "wms"
+    if service == "wmts" or path.endswith(("/wmts", "wmtscapabilities.xml")):
+        return "wmts"
+    if re.search(r"/tiles/webmercatorquad$", path) or (
+            re.search(r"/tiles(/[^/]+)?$", path) and ("/collections/" in path or "/map/tiles" in path)):
+        return "ogctiles"
+    return None
 
 
 def is_stac(obj) -> bool:
@@ -58,7 +87,11 @@ def classify(obj, missing_tif_as_asset=False):
     """(kind, value) for addLayer's first argument. kind is "vector" (a
     vector file or service georest.vector reads: GeoParquet, FlatGeobuf,
     GeoPackage, Shapefile, KML, GPX, CSV, OGC API Features, ... anywhere),
-    "esri", "xyz",
+    "tilearchive" (a PMTiles archive anywhere or a local MBTiles file,
+    raster or vector: georest.tilearchive reads which), "wms", "wmts" and
+    "ogctiles" (OGC map services: a WMS or WMTS service or capabilities URL,
+    an OGC API Tiles tileset or tile template), "esri", "xyz" (a template
+    with {z}, {x} and {y}, or {bbox-epsg-3857}),
     "geojson_url", "geojson" (parsed GeoJSON text), "cog" (a COG: an existing
     local .tif, a .tif URL, an s3://, gs:// or /vsi path, or a georest
     source), "asset" (an Earth Engine asset id), or None for anything that is
@@ -78,11 +111,20 @@ def classify(obj, missing_tif_as_asset=False):
         if not obj:
             raise ValueError("this search result has no service url")
     if not isinstance(obj, (str, os.PathLike)):
+        from ..tilearchive import TileArchive
         from ..vector import VectorSource
         if isinstance(obj, VectorSource):
             return "vector", obj
+        if isinstance(obj, TileArchive):
+            return "tilearchive", obj
         return None, obj
     s = str(obj).strip()
+    archive_path = urlparse(s).path if "://" in s else s
+    if archive_path.lower().rstrip("/").endswith(_ARCHIVES):
+        if not s.lower().startswith(_REMOTE) and not os.path.isfile(s):
+            raise ValueError(f"No file at {s}. A tile archive is a .pmtiles path or URL (https://, s3://, gs://, "
+                             "az://) or a local .mbtiles file.")
+        return "tilearchive", s
     from ..vector import is_vector
     if s[:1] not in ("{", "[") and is_vector(s):
         return "vector", s
@@ -95,8 +137,11 @@ def classify(obj, missing_tif_as_asset=False):
         return "cog", s
     u = urlparse(s)
     if u.scheme in ("http", "https") and u.netloc:
-        if all(t in s for t in ("{z}", "{x}", "{y}")):
+        if is_tile_template(s) and not all(t in s for t in _OGC_TOKENS):
             return "xyz", s
+        service = _service_kind(s, u)
+        if service:
+            return service, s
         path = u.path.rstrip("/")
         if _ESRI.search(path):
             if "token" in {k.lower() for k in parse_qs(u.query)}:

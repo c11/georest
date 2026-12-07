@@ -14,6 +14,16 @@ service says so. Some services do:
   ``.../ImageServer/tile/{z}/{y}/{x}``) publish a legend (each class's
   label and swatch) and their deepest level.
 
+OGC map services become tile templates the map draws:
+
+- :func:`wms`: a WMS layer as one GetMap image per map tile, through a
+  template with ``{bbox-epsg-3857}`` (the viewer fills each tile's box). A
+  WMS legend graphic is a picture, not data, so no classes are read from it.
+- :func:`wmts`: a WMTS layer (REST or KVP) on its Web Mercator tile matrix
+  set, with the colormap its capabilities link, as for GIBS.
+- :func:`ogc_tiles`: an OGC API Tiles tileset (or its list of tilesets, or a
+  tile template) as its XYZ template.
+
 ``Map.addLayer(url, {"autoViz": True})`` (and ``addTileLayer`` and
 ``addTimeLapse``) uses :func:`autoviz`, so the legend, Query and Chart area
 work with nothing written by hand::
@@ -38,6 +48,7 @@ import datetime as _dt
 import hashlib
 import io
 import json
+import math
 import os
 import pathlib
 import re
@@ -49,7 +60,8 @@ from typing import Any
 
 from .cloud._http import CloudError, _request
 
-__all__ = ["describe", "autoviz", "gibs", "gibs_layers", "clear_cache", "CloudError", "GIBS"]
+__all__ = ["describe", "autoviz", "gibs", "gibs_layers", "wms", "wms_layers", "wmts", "wmts_layers", "ogc_tiles",
+           "clear_cache", "CloudError", "GIBS"]
 
 #: NASA GIBS's WMTS endpoints: {projection}/{set}/ (set "best", "std", "nrt" or "all")
 GIBS = "https://gibs.earthdata.nasa.gov/wmts/{projection}/{set}/"
@@ -257,12 +269,46 @@ def _gibs_root(url: str) -> str | None:
     return f"{u.scheme}://{u.netloc}/wmts/{parts[1]}/{parts[2]}/"
 
 
+def _kvp(url: str) -> dict:
+    """A URL's query parameters, names upper-cased."""
+    return {k.upper(): v for k, v in urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query,
+                                                            keep_blank_values=True)}
+
+
+#: parameters an OGC request URL carries for the request itself (dropped
+#: when the capabilities address is made from a service or GetTile URL)
+_OGC_PARAMS = {"SERVICE", "REQUEST", "VERSION", "LAYER", "LAYERS", "STYLE", "STYLES", "TILEMATRIXSET",
+               "TILEMATRIX", "TILEROW", "TILECOL", "FORMAT", "CRS", "SRS", "BBOX", "WIDTH", "HEIGHT",
+               "TRANSPARENT", "TIME", "F"}
+
+
+def _service_url(url: str, service: str) -> str:
+    """The GetCapabilities address of an OGC service from any of its URLs:
+    the URL itself when it asks for capabilities (or is an .xml document),
+    else its address and own parameters (a MapServer ``map=``) with
+    ``SERVICE=<service>&REQUEST=GetCapabilities``."""
+    u = urllib.parse.urlsplit(url)
+    q = _kvp(url)
+    if q.get("REQUEST", "").lower() == "getcapabilities" or u.path.lower().endswith(".xml"):
+        return url
+    keep = [(k, v) for k, v in urllib.parse.parse_qsl(u.query, keep_blank_values=True)
+            if k.upper() not in _OGC_PARAMS]
+    query = "".join(f"{k}={v}&" for k, v in keep)
+    base = urllib.parse.urlunsplit((u.scheme, u.netloc, u.path, "", ""))
+    return f"{base}?{query}SERVICE={service}&REQUEST=GetCapabilities"
+
+
 def _capabilities_url(url: str, viz: dict | None) -> str | None:
     given = (viz or {}).get("capabilities")
     if given:
         return str(given)
     root = _gibs_root(url)
-    return root + "1.0.0/WMTSCapabilities.xml" if root else None
+    if root:
+        return root + "1.0.0/WMTSCapabilities.xml"
+    q = _kvp(url)
+    if q.get("SERVICE", "").upper() == "WMTS" and q.get("REQUEST", "").lower() == "gettile":
+        return _service_url(url, "WMTS")
+    return None
 
 
 def _prefix(template: str) -> str:
@@ -285,6 +331,9 @@ def _templates(layer: ET.Element) -> list[str]:
 
 
 def _find_layer(capabilities: str, url: str) -> ET.Element | None:
+    named = _kvp(url).get("LAYER")
+    if named and _kvp(url).get("REQUEST", "").lower() == "gettile":
+        return next((lay for lay in _layers(capabilities) if _layer_id(lay) == named), None)
     best, best_len = None, 0
     for layer in _layers(capabilities):
         for t in _templates(layer):
@@ -432,6 +481,312 @@ def _arcgis(url: str) -> dict | None:
     if classes:
         out["classLegendDict"] = classes
     return out
+
+
+# --------------------------------------------------------------------------
+# WMS: one GetMap image per map tile
+# --------------------------------------------------------------------------
+
+#: Web Mercator's codes, in the order georest asks for them
+_MERCATOR = ("EPSG:3857", "EPSG:900913", "EPSG:102100", "EPSG:3785")
+#: the scale denominator of Web Mercator's zoom 0 for 256 pixel tiles (OGC's WebMercatorQuad)
+_Z0_SCALE = 559082264.0287178
+_HALF = 20037508.342789244
+
+
+def _local(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
+
+
+def _child(el: ET.Element, name: str) -> ET.Element | None:
+    return next((c for c in el if _local(c.tag) == name), None)
+
+
+def _children(el: ET.Element, name: str) -> list[ET.Element]:
+    return [c for c in el if _local(c.tag) == name]
+
+
+def _text(el: ET.Element | None, name: str) -> str:
+    c = _child(el, name) if el is not None else None
+    return (c.text or "").strip() if c is not None and c.text else ""
+
+
+def _href(el: ET.Element | None) -> str | None:
+    if el is None:
+        return None
+    for k, v in el.attrib.items():
+        if _local(k) == "href":
+            return v
+    return None
+
+
+def _wms_layers(root: ET.Element) -> list[tuple[ET.Element, set]]:
+    """Every named WMS layer with the coordinate systems it offers (its own
+    and those its parents give it)."""
+    out = []
+
+    def walk(el, crs):
+        here = crs | {(c.text or "").strip().upper() for c in el if _local(c.tag) in ("CRS", "SRS") and c.text}
+        if _text(el, "Name"):
+            out.append((el, here))
+        for c in _children(el, "Layer"):
+            walk(c, here)
+
+    cap = _child(root, "Capability")
+    for top in _children(cap, "Layer") if cap is not None else []:
+        walk(top, set())
+    return out
+
+
+def wms_layers(url: str) -> list[str]:
+    """The names of a WMS service's layers (``url``: its address or its
+    GetCapabilities URL)."""
+    return [_text(el, "Name") for el, _ in _wms_layers(_xml(_service_url(url, "WMS")))]
+
+
+def _join(href: str, params: list[tuple[str, str]]) -> str:
+    """``href`` with parameters added; braces stay as they are (the viewer
+    fills them)."""
+    base = href.rstrip("?&")
+    sep = "&" if "?" in base else "?"
+    return base + sep + "&".join(f"{k}={v}" for k, v in params)
+
+
+def _quote(v: str) -> str:
+    return urllib.parse.quote(str(v), safe=":,/")
+
+
+def wms(url: str, layers: Any, *, styles: Any = "", format: str | None = None, transparent: bool = True,
+        version: str | None = None) -> tuple[str, dict]:
+    """A WMS layer as a tile template: one GetMap image per map tile in Web
+    Mercator, with ``{bbox-epsg-3857}`` where each tile's box goes (the
+    viewer fills it). ``url`` is the service's address or GetCapabilities
+    URL; ``layers`` one name, a comma-separated string or a list (drawn in
+    one image). Returns ``(template, {"name": the layers' titles})``.
+
+    The capabilities give the version, the GetMap address, the image
+    format (PNG unless ``format`` is given) and the Web Mercator code the
+    service knows. A WMS legend graphic is a picture, so it gives no
+    classes: give ``classLegendDict`` in the viz for Query and Chart area by
+    class. Raises ``ValueError`` naming the service's layers when one is
+    not there, and when the service does not draw in Web Mercator."""
+    caps = _service_url(url, "WMS")
+    root = _xml(caps)
+    names = [n.strip() for n in (layers.split(",") if isinstance(layers, str) else list(layers or [])) if str(n).strip()]
+    if not names:
+        raise ValueError("Name the WMS layer (or layers) to draw.")
+    found = {_text(el, "Name"): (el, crs) for el, crs in _wms_layers(root)}
+    missing = [n for n in names if n not in found]
+    if missing:
+        raise ValueError(f"{caps} has no layer {', '.join(missing)}; its layers are {', '.join(found)}.")
+    offered = set.intersection(*(found[n][1] for n in names))
+    crs = next((c for c in _MERCATOR if c in offered), None)
+    if crs is None:
+        raise ValueError(f"{', '.join(names)} at {caps} is not offered in Web Mercator ({', '.join(_MERCATOR)}), "
+                         "which the map draws in; it offers " + (", ".join(sorted(offered)) or "none") + ".")
+    v = version or root.get("version") or "1.3.0"
+    capability = _child(root, "Capability")
+    request = _child(capability if capability is not None else root, "Request")
+    getmap = _child(request, "GetMap") if request is not None else None
+    formats = [(f.text or "").strip() for f in _children(getmap, "Format")] if getmap is not None else []
+    fmt = format or ("image/png" if "image/png" in formats or not formats else formats[0])
+    online = None
+    if getmap is not None:
+        for el in getmap.iter():
+            if _local(el.tag) == "Get":
+                online = _href(_child(el, "OnlineResource"))
+                break
+    href = online or caps.split("?", 1)[0]
+    style = styles if isinstance(styles, str) else ",".join(str(x) for x in styles)
+    params = [("SERVICE", "WMS"), ("VERSION", v), ("REQUEST", "GetMap"), ("LAYERS", ",".join(_quote(n) for n in names)),
+              ("STYLES", _quote(style)), ("CRS" if v >= "1.3" else "SRS", crs), ("BBOX", "{bbox-epsg-3857}"),
+              ("WIDTH", "256"), ("HEIGHT", "256"), ("FORMAT", _quote(fmt))]
+    if transparent:
+        params.append(("TRANSPARENT", "TRUE"))
+    titles = [_text(found[n][0], "Title") or n for n in names]
+    return _join(href, params), {"name": ", ".join(titles)}
+
+
+# --------------------------------------------------------------------------
+# WMTS on its Web Mercator tile matrix set (REST or KVP)
+# --------------------------------------------------------------------------
+
+def wmts_layers(url: str) -> list[dict]:
+    """A WMTS service's layers: ``{"id", "title"}`` (``url``: its address,
+    capabilities document or a GetTile URL)."""
+    return [{"id": _layer_id(lay), "title": (lay.findtext(_OWS + "Title") or "").strip()}
+            for lay in _layers(_service_url(url, "WMTS"))]
+
+
+def _mercator_matrices(tms: ET.Element) -> dict | None:
+    """{zoom: matrix identifier} when a tile matrix set is Web Mercator in
+    256 pixel tiles from the usual corner, else None."""
+    crs = (tms.findtext(_OWS + "SupportedCRS") or "").strip()
+    if not re.search(r"(3857|900913|102100|3785)$", crs):
+        return None
+    out = {}
+    for m in tms.findall(_WMTS + "TileMatrix"):
+        scale = _number(m.findtext(_WMTS + "ScaleDenominator"))
+        width = _number(m.findtext(_WMTS + "TileWidth"))
+        corner = (m.findtext(_WMTS + "TopLeftCorner") or "").split()
+        if not scale or width != 256 or len(corner) != 2:
+            return None
+        x0, y0 = (_number(c) for c in corner)
+        if x0 is None or y0 is None or abs(x0 + _HALF) > 1 or abs(y0 - _HALF) > 1:
+            return None
+        z = math.log2(_Z0_SCALE / scale)
+        if abs(z - round(z)) > 0.01:
+            return None
+        out[int(round(z))] = (m.findtext(_OWS + "Identifier") or "").strip()
+    return out or None
+
+
+def _matrix_token(matrices: dict) -> str | None:
+    """The TileMatrix value with {z} in it: "{z}" when the matrices are
+    named by their zoom, "<prefix>{z}" when every name is a prefix and its
+    zoom; None when the names follow no such rule."""
+    prefixes = {ident[: -len(str(z))] for z, ident in matrices.items() if ident.endswith(str(z))}
+    if len(prefixes) == 1 and all(ident.endswith(str(z)) for z, ident in matrices.items()):
+        return prefixes.pop() + "{z}"
+    return None
+
+
+def wmts(url: str, layer: Any, *, style: str | None = None, format: str | None = None,
+         tile_matrix_set: str | None = None) -> tuple[str, dict]:
+    """A WMTS layer as a tile template on its Web Mercator tile matrix set:
+    the layer's REST template where it publishes one, else a KVP GetTile
+    URL. ``url`` is the service's address, its capabilities document or a
+    GetTile URL; ``layer`` the layer's identifier. Returns ``(template,
+    viz)``: the viz has the layer's title (``name``), deepest level
+    (``maxZoom``), dates (``times``; the template then has ``{time}``) and
+    the legend or color ramp of a colormap the capabilities link, as for
+    GIBS (see :func:`describe`).
+
+    Raises ``ValueError`` naming the layers when ``layer`` is not one, and
+    when the layer has no Web Mercator tile matrix set in 256 pixel tiles."""
+    caps = _service_url(url, "WMTS")
+    layer = layer if isinstance(layer, str) else ",".join(map(str, layer))
+    layers = _layers(caps)
+    el = next((lay for lay in layers if _layer_id(lay) == layer), None)
+    if el is None:
+        raise ValueError(f"{caps} has no layer {layer!r}; its layers are "
+                         f"{', '.join(_layer_id(lay) for lay in layers)}.")
+    root = _xml(caps)
+    contents = root.find(_WMTS + "Contents")
+    sets = {(t.findtext(_OWS + "Identifier") or "").strip(): t
+            for t in (contents.findall(_WMTS + "TileMatrixSet") if contents is not None else [])}
+    linked = [(lk.findtext(_WMTS + "TileMatrixSet") or "").strip() for lk in el.findall(_WMTS + "TileMatrixSetLink")]
+    chosen = None
+    for name in ([tile_matrix_set] if tile_matrix_set else linked):
+        if name in sets:
+            matrices = _mercator_matrices(sets[name])
+            token = _matrix_token(matrices) if matrices else None
+            if token:
+                chosen = (name, matrices, token)
+                break
+    if chosen is None:
+        raise ValueError(f"{layer} at {caps} has no Web Mercator tile matrix set in 256 pixel tiles (it has "
+                         f"{', '.join(linked) or 'none'}), so the map cannot draw its tiles. Give "
+                         "tile_matrix_set= if one of them is, or use the service's WMS.")
+    tms, matrices, token = chosen
+    styles = el.findall(_WMTS + "Style")
+    default = next((st for st in styles if st.get("isDefault") == "true"), styles[0] if styles else None)
+    style = style or ((default.findtext(_OWS + "Identifier") or "default").strip() if default is not None
+                      else "default")
+    formats = [(f.text or "").strip() for f in el.findall(_WMTS + "Format")]
+    fmt = format or ("image/png" if "image/png" in formats or not formats else formats[0])
+    dims = {}
+    for dim in el.findall(_WMTS + "Dimension"):
+        ident = (dim.findtext(_OWS + "Identifier") or "").strip()
+        dims[ident] = "{time}" if ident.lower() == "time" else (dim.findtext(_WMTS + "Default") or "").strip()
+    rest = [r for r in el.findall(_WMTS + "ResourceURL")
+            if r.get("resourceType", "tile") == "tile" and r.get("template")]
+    rest = sorted(rest, key=lambda r: r.get("format") != fmt)
+    if rest:
+        template = rest[0].get("template")
+        for ident, value in dims.items():
+            template = template.replace("{" + ident + "}", value)
+        template = (template.replace("{Style}", style).replace("{TileMatrixSet}", tms)
+                    .replace("{TileMatrix}", token).replace("{TileRow}", "{y}").replace("{TileCol}", "{x}"))
+    else:
+        href = None
+        meta = root.find(_OWS + "OperationsMetadata")
+        for op in meta.findall(_OWS + "Operation") if meta is not None else []:
+            if op.get("name") == "GetTile":
+                get = op.find(f"{_OWS}DCP/{_OWS}HTTP/{_OWS}Get")
+                href = _href(get)
+        href = href or caps.split("?", 1)[0]
+        params = [("SERVICE", "WMTS"), ("REQUEST", "GetTile"), ("VERSION", "1.0.0"), ("LAYER", _quote(layer)),
+                  ("STYLE", _quote(style)), ("TILEMATRIXSET", _quote(tms)), ("TILEMATRIX", token),
+                  ("TILEROW", "{y}"), ("TILECOL", "{x}"), ("FORMAT", _quote(fmt))]
+        params += [(ident, value) for ident, value in dims.items() if value]
+        template = _join(href, params)
+    viz = _wmts_viz(el)
+    viz["maxZoom"] = max(matrices)
+    return template, viz
+
+
+# --------------------------------------------------------------------------
+# OGC API Tiles
+# --------------------------------------------------------------------------
+
+_OGC_TOKENS = {"{tileMatrix}": "{z}", "{tileRow}": "{y}", "{tileCol}": "{x}"}
+_IMAGE_ORDER = ("image/png", "image/jpeg", "image/webp")
+
+
+def _ogc_template(template: str) -> str:
+    for k, v in _OGC_TOKENS.items():
+        template = template.replace(k, v)
+    return template
+
+
+def _ogc_json(url: str) -> dict:
+    base = url.split("#", 1)[0]
+    q = _kvp(base)
+    ask = base if q.get("F") else base + ("&" if "?" in base else "?") + "f=json"
+    return _json(ask)
+
+
+def ogc_tiles(url: str) -> tuple[str, dict]:
+    """An OGC API Tiles map as an XYZ template: a tile template
+    (``{tileMatrix}/{tileRow}/{tileCol}``) is rewritten without a request;
+    a tileset (``.../tiles/WebMercatorQuad``) gives its template, title
+    (``name``) and deepest level (``maxZoom``); a list of tilesets
+    (``.../map/tiles``) is followed to its WebMercatorQuad one.
+
+    Raises ``ValueError`` for vector tiles (read the collection's features
+    from its OGC API Features ``/items`` instead) and for a tileset in a
+    tile matrix set the map does not draw in."""
+    if all(t in url for t in _OGC_TOKENS):
+        return _ogc_template(url), {}
+    doc = _ogc_json(url)
+    if "tilesets" in doc:
+        for ts in doc.get("tilesets") or []:
+            ident = str(ts.get("tileMatrixSetURI") or ts.get("tileMatrixSetId") or "")
+            if ident.rstrip("/").endswith("WebMercatorQuad"):
+                link = next((lk for lk in ts.get("links") or [] if lk.get("rel") in ("self", "item")), None)
+                if link:
+                    return ogc_tiles(urllib.parse.urljoin(url, link["href"]))
+        raise ValueError(f"{url} has no WebMercatorQuad tileset, the one the map draws in.")
+    if str(doc.get("dataType", "map")).lower() == "vector":
+        raise ValueError(f"{url} is vector tiles. Read its features from the collection's OGC API Features "
+                         "items instead (Map.addLayer('.../collections/<id>')).")
+    tms = str(doc.get("tileMatrixSetURI") or doc.get("tileMatrixSetId") or "")
+    if tms and not tms.rstrip("/").endswith("WebMercatorQuad"):
+        raise ValueError(f"{url} is in the tile matrix set {tms}; the map draws WebMercatorQuad tiles.")
+    items = [lk for lk in doc.get("links") or [] if lk.get("rel") == "item"]
+    if not items:
+        raise ValueError(f"{url} lists no tile template (a link with rel 'item').")
+    items.sort(key=lambda lk: _IMAGE_ORDER.index(lk.get("type")) if lk.get("type") in _IMAGE_ORDER else 9)
+    template = _ogc_template(urllib.parse.urljoin(url, items[0]["href"]))
+    viz: dict[str, Any] = {}
+    if doc.get("title"):
+        viz["name"] = str(doc["title"])
+    levels = [int(lim["tileMatrix"]) for lim in doc.get("tileMatrixSetLimits") or []
+              if str(lim.get("tileMatrix", "")).isdigit()]
+    if levels:
+        viz["maxZoom"] = max(levels)
+    return template, viz
 
 
 # --------------------------------------------------------------------------

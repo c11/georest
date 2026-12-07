@@ -14,6 +14,7 @@ import { prepareViz, createColorCycle, normVecStyle } from "./viz.js";
 import { classStyler } from "./vectorclasses.js";
 import { createTimelapse } from "./timelapse.js";
 import { createTileOverlay, progressOf } from "./tiles.js";
+import { templateUrl } from "./tileframes.js";
 import { createVectorTileOverlay, tileBounds, flatten } from "./vectortiles.js";
 import { geomKinds } from "../ui/legend.js";
 import { pluginFor } from "../plugins/index.js";
@@ -368,7 +369,7 @@ export function createLayerEngine(gmap, store, deps = {}) {
         changed();
         return;
       }
-      const tileUrl = typeof tilesUrl === "function" ? tilesUrl : (coord, zoom) => tilesUrl.replace("{x}", coord.x).replace("{y}", coord.y).replace("{z}", zoom);
+      const tileUrl = typeof tilesUrl === "function" ? tilesUrl : templateUrl(tilesUrl);
       // every frame's tiles count toward the timelapse's progress
       const overlay = tileOverlay(r, tileUrl);
       overlay.setOpacity(r.frames[i].opacity);

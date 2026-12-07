@@ -33,6 +33,8 @@ SOURCES = {
     "cog.timelapse": {"frames": [{"label": "2019", "id": "a"}, {"label": "2020", "id": "b"}],
                       "bounds": [-106, 39, -104, 41], "maxZoom": 16},
     "lidar.points": {"id": "Lj5c", "bounds": [-105.3, 40.0, -105.29, 40.01]},
+    "vector": {"id": "Vq2w", "bounds": [-106, 39, -104, 41]},
+    "tilearchive": {"id": "Tz8q", "bounds": [-106, 39, -104, 41], "maxZoom": 12, "minZoom": 0, "format": "png"},
 }
 
 
@@ -58,6 +60,7 @@ def test_every_layer_type_validates():
     ({"view": {"center": [1]}}, "view"),
     ({"layers": [{"id": "a", "type": "cog", "source": {"url": "/etc/passwd"}}]}, "id"),
     ({"layers": [{"id": "a", "type": "cog.timelapse", "source": {"frames": []}}]}, "frames"),
+    ({"layers": [{"id": "a", "type": "tilearchive", "source": {"url": "/etc/a.pmtiles"}}]}, "id"),
     ({"layers": [{"id": "a", "type": "lidar.points", "source": {"url": "https://x/a.copc.laz"}}]}, "id"),
     ({"cog": {"base": 5}}, "cog"),
 ])

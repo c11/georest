@@ -1,3 +1,5 @@
+import { templateUrl } from "./engine/tileframes.js";
+
 // The map document (georest.view._document): a map as plain data, applied
 // through the Map API, so every layer kind the viewer draws works the same
 // from a document as from a map script. Nothing in a document runs as code:
@@ -51,7 +53,16 @@ function cogFrameUrl(f, base) {
   if (base && f.id) return cogUrl(base, f.id);
   throw new Error("This COG layer's tiles come from georest's view server, which this page cannot reach.");
 }
-const fillTemplate = (tmpl) => (c, z) => tmpl.replace("{x}", c.x).replace("{y}", c.y).replace("{z}", z);
+const fillTemplate = templateUrl;
+// A tile archive's tiles (PMTiles, MBTiles): baked inline, baked in a folder,
+// or the view server's.
+function archiveUrl(src, base) {
+  const b = src.baked;
+  if (b && b.tiles) return (c, z) => b.tiles[`${z}/${c.x}/${c.y}`] || NO_TILE;
+  if (b && b.url) return templateUrl(String(b.url));
+  if (base && src.id) return templateUrl(`${base}/pmtiles/${encodeURIComponent(src.id)}/{z}/{x}/{y}`);
+  throw new Error("This tile archive's tiles come from georest's view server, which this page cannot reach.");
+}
 
 function addOne(api, layer, doc) {
   const viz = withOpacity({ ...(layer.viz || {}) }, layer);
@@ -74,8 +85,8 @@ function addOne(api, layer, doc) {
     return api.addGeoJsonTimeLapse(src.frames, viz, name, visible);
   }
   if (t === "xyz") {
-    const tmpl = String(src.url);
-    const urlFor = (c, z) => tmpl.replace("{x}", c.x).replace("{y}", c.y).replace("{z}", z);
+    // {z}/{x}/{y}, or a tile's box ({bbox-epsg-3857}: a WMS GetMap per tile)
+    const urlFor = templateUrl(String(src.url));
     return api.addLayer(urlFor, { ...viz, layerType: "tileMapService", maxZoom: src.maxZoom === undefined ? viz.maxZoom : src.maxZoom }, name, visible);
   }
   if (t === "xyz.timelapse") {
@@ -97,6 +108,15 @@ function addOne(api, layer, doc) {
       return api.addLayer(urlFor, { ...viz, layerType: "tileMapService", maxZoom, cog }, name, visible);
     }
     return api.addTileTimeLapse(frames.map((f, i) => ({ label: String(f.label), url: urls[i] })), { ...viz, maxZoom, cog }, name, visible);
+  }
+  if (t === "tilearchive") {
+    // a raster PMTiles or MBTiles archive: a tile layer whose Query and Chart
+    // area read the tile colors, as for any tile layer
+    const base = doc && doc.cog && doc.cog.base ? String(doc.cog.base).replace(/\/$/, "") : null;
+    const urlFor = archiveUrl(src, base);
+    const baked = src.baked;
+    const maxZoom = baked && baked.maxZoom !== undefined ? baked.maxZoom : src.maxZoom === undefined ? viz.maxZoom : src.maxZoom;
+    return api.addLayer(urlFor, { ...viz, layerType: "tileMapService", maxZoom }, name, visible);
   }
   if (t === "lidar.points") {
     // each view's points from the view server (cog.base), drawn by deck.gl

@@ -28,7 +28,7 @@ import time as _time
 import webbrowser
 
 from ._document import add_layer, new_document, validate
-from ._inputs import ACCEPTED, classify, mosaic_rule
+from ._inputs import ACCEPTED, classify, is_tile_template, mosaic_rule
 from ._page import page_html, with_maps_key
 
 EE_ONLY = "{} needs Earth Engine: use geeViz's Map (geeViz.geeView.Map)."
@@ -40,7 +40,7 @@ _XYZ_TOKENS = ("{x}", "{y}", "{z}")
 
 
 def _is_template(s) -> bool:
-    return isinstance(s, str) and all(tok in s for tok in _XYZ_TOKENS)
+    return is_tile_template(s)
 
 
 def _is_url(s) -> bool:
@@ -542,10 +542,15 @@ def bounds_of(obj, layers=None):
     items = cog_items(obj) if isinstance(obj, (list, tuple, dict)) else None
     if items is not None:
         return _union([bounds_of(o) for _lb, o in items])
+    from ..tilearchive import TileArchive, open_tiles
+    if isinstance(obj, TileArchive):
+        return list(obj.info()["bounds"])
     if isinstance(obj, str):
         kind, value = classify(obj)
         if kind == "cog":
             return list(_open_cog(value, None).describe().bounds_4326)
+        if kind == "tilearchive":
+            return list(open_tiles(value).info()["bounds"])
     try:
         gj = _features(obj)
     except Exception:
@@ -629,6 +634,26 @@ class mapper:
         filtered by ``where``. ``viz["layer"]`` picks a GeoPackage's table,
         ``viz["storage_options"]`` opens a store (``endpoint_url``, ...).
 
+        Tile archives: a PMTiles archive anywhere (read by range requests)
+        or a local MBTiles file. One of pictures (PNG, JPEG, WebP) is served
+        by the local view server as a tile layer, whose Query and Chart area
+        read the tile colors (``classLegendDict``, or ``palette`` with
+        ``min`` and ``max``, as for any tile layer; ``autoViz`` takes the
+        legend the archive's metadata carries); one of vector tiles goes
+        on the map as the vector files above do (``viz["layer"]`` picks its
+        layer). See ``georest.tilearchive``.
+
+        Map services: a WMS service or GetCapabilities URL with
+        ``viz["layers"]`` (one name, a comma-separated string or a list),
+        drawn as one GetMap image per map tile; a WMTS service or
+        capabilities URL with ``viz["layers"]`` (its legend read from the
+        colormap the capabilities link, as for NASA GIBS); an OGC API Tiles
+        tileset (``.../tiles/WebMercatorQuad``), its list of tilesets, or its
+        tile template. The service's title and deepest level fill
+        ``name`` and ``maxZoom``; a WMS legend graphic is a picture, so no
+        classes are read from it: give ``classLegendDict`` for Query and
+        Chart area by class. See ``georest.tiles``.
+
         A COG (Cloud Optimized GeoTIFF): a local ``.tif`` path, a ``.tif``
         URL, ``s3://``, ``gs://`` or a ``/vsi`` path, or a georest source
         (``viz={"layerType": "cog"}`` forces any URL). It is drawn by the
@@ -673,9 +698,16 @@ class mapper:
                                 lambda gj, v, n, vis: self.addLayer(gj, v, n, vis))
         if kind == "cog":
             return cog_layer(self._doc, value, viz, name=name, visible=visible)
+        if kind == "tilearchive":
+            return self._archive(value, viz, name, visible)
+        if kind in ("wms", "wmts", "ogctiles"):
+            return self._service(kind, value, viz, name, visible)
         if kind == "stac":
             source = stac_source(value, viz)
+            from ..tilearchive import TileArchive
             from ..vector import VectorSource
+            if isinstance(source, TileArchive):
+                return self._archive(source, viz, name, visible)
             if isinstance(source, VectorSource):
                 from ._vectorlayer import vector_layer
                 return vector_layer(self._doc, source, viz, name, visible,
@@ -719,11 +751,60 @@ class mapper:
             _chart_fields(viz, gj)
         add_layer(self._doc, "geojson", {"geojson": gj}, viz=viz, name=name, visible=visible, opacity=opacity)
 
+    def _archive(self, obj, viz, name, visible):
+        """A tile archive: raster served as tiles, vector through the vector path."""
+        from ._archives import archive_layer
+        from ._vectorlayer import vector_layer
+
+        def add_vector(src, v, n, vis):
+            return vector_layer(self._doc, src, v, n, vis, lambda gj, v2, n2, vis2: self.addLayer(gj, v2, n2, vis2))
+
+        archive_layer(self._doc, obj, viz, name, visible, add_vector)
+
+    def _service(self, kind, url, viz, name, visible):
+        """A WMS, WMTS or OGC API Tiles service, as the tile template it
+        describes (georest.tiles); what it says about itself fills the viz,
+        keys given in ``viz`` win."""
+        from .. import tiles
+        viz = dict(viz or {})
+        layers = viz.pop("layers", None)
+        if kind == "ogctiles":
+            template, found = tiles.ogc_tiles(url)
+        else:
+            read = tiles.wms if kind == "wms" else tiles.wmts
+            if not layers:
+                names = tiles.wms_layers(url) if kind == "wms" else [lay["id"] for lay in tiles.wmts_layers(url)]
+                raise ValueError(f"Name the {kind.upper()} layer to draw in viz['layers']; {url} has "
+                                 f"{', '.join(names)}.")
+            opts = {k: viz.pop(k) for k in ("styles", "format", "transparent", "style", "tile_matrix_set")
+                    if k in viz}
+            if kind == "wmts" and "styles" in opts:
+                opts["style"] = opts.pop("styles")
+            template, found = read(url, layers, **opts)
+        viz.pop("autoViz", None)
+        if "classLegendDict" in viz or "palette" in viz:
+            for k in ("classLegendDict", "palette", "colorValues"):
+                found.pop(k, None)
+        for k, v in found.items():
+            viz.setdefault(k, v)
+        times = viz.pop("times", None)
+        if "{time}" in template:
+            when = viz.pop("time", None) or (times[-1] if times else None)
+            if when is None:
+                raise ValueError(f"{url} draws by date: give viz['time'], or play it with Map.addTimeLapse.")
+            template = template.replace("{time}", str(when))
+        opacity = viz.pop("opacity", 1.0)
+        max_zoom = viz.pop("maxZoom", 20)
+        name = name or viz.pop("name", None) or "Tile Layer"
+        return self.addTileLayer(template, name=name, visible=visible, opacity=opacity, max_zoom=max_zoom, viz=viz)
+
     def addTileLayer(self, url_template, name=None, visible=True, opacity=1.0, max_zoom=None, legend=None,
                      viz=None):
         """An XYZ tile service: ``url_template`` has ``{z}``, ``{x}`` and
-        ``{y}``. ``legend`` ({name: hex}, or ``viz["classLegendDict"]``) names
-        its classes.
+        ``{y}``, or ``{bbox-epsg-3857}`` (``{bbox}`` is the same), which the
+        viewer fills with each map tile's box in Web Mercator meters, so a
+        WMS GetMap URL draws one image per tile. ``legend`` ({name: hex}, or
+        ``viz["classLegendDict"]``) names its classes.
 
         With ``viz={"canAreaChart": True}`` Chart area reads the layer's own
         tiles over the area (the tile server must allow it: CORS) at the map
@@ -750,7 +831,8 @@ class mapper:
         level and the layer's title. Keys given in ``viz`` win. See
         ``georest.tiles``."""
         if not _is_template(str(url_template)):
-            raise ValueError(f"url_template must contain {{x}}, {{y}} and {{z}}; got {url_template!r}")
+            raise ValueError(f"url_template must contain {{x}}, {{y}} and {{z}}, or a tile's box "
+                             f"({{bbox-epsg-3857}}); got {url_template!r}")
         viz = dict(viz or {})
         if viz.get("autoViz"):
             from ..tiles import autoviz
@@ -1144,7 +1226,8 @@ class mapper:
             want_frame = open_iframe if open_iframe is not None else not open_browser
         doc = self.document()
         secured = any((l.get("viz") or {}).get("esri", {}).get("secured") for l in doc["layers"])
-        has_cog = any(str(l.get("type", "")).startswith(("cog", "vector", "lidar")) for l in doc["layers"])
+        has_cog = any(str(l.get("type", "")).startswith(("cog", "vector", "lidar", "tilearchive"))
+                      for l in doc["layers"])
         local = view_assets() == "local"
         inline = want_frame and in_notebook and not secured and not has_cog and not local
         if inline:
@@ -1199,7 +1282,7 @@ class mapper:
         doc = self.document()
         if title:
             doc["title"] = title
-        if any(str(lay.get("type", "")).startswith(("cog", "vector")) for lay in doc["layers"]):
+        if any(str(lay.get("type", "")).startswith(("cog", "vector", "tilearchive")) for lay in doc["layers"]):
             from ._bake import COG_TILE_BUDGET, bake
             doc = bake(doc, filename, inline=inline,
                        tile_budget=COG_TILE_BUDGET if tile_budget is None else int(tile_budget))

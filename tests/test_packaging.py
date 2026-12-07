@@ -211,6 +211,10 @@ class TestNoThirdPartyImports(unittest.TestCase):
                                    "sqlite3", "tempfile", "fsspec"}
         if path.name == "storage.py" and path.parent.name == "georest":
             return self.ALLOWED | {"fsspec", "shutil"}
+        # georest.tilearchive reads PMTiles (pmtiles) by range and MBTiles
+        # (sqlite3), inside functions
+        if path.name == "tilearchive.py" and path.parent.name == "georest":
+            return self.ALLOWED | {"pmtiles", "sqlite3", "gzip"}
         if path.name == "tiles.py" and path.parent.name == "georest":
             return self.ALLOWED | {"PIL", "hashlib", "base64"}
         if path.name == "lidar.py" and path.parent.name == "georest":
@@ -276,10 +280,10 @@ class TestNoThirdPartyImports(unittest.TestCase):
     #: (GDAL), rio-tiler and rio-cogeo for rasters, COGs and weather;
     #: fsspec with gcsfs, s3fs and adlfs for every store (georest.storage);
     #: google-cloud-storage, which geeViz uses; Pillow for tile legends;
-    #: scikit-learn for learned downscaling. WindNinja is a separate program, found on the machine.
+    #: scikit-learn for learned downscaling; pmtiles for PMTiles archives. WindNinja is a separate program, found on the machine.
     RUNTIME = {"pandas", "numpy", "rasterio", "rio-tiler", "rio-cogeo", "google-cloud-storage", "scikit-learn",
                "laspy", "lazrs", "pillow", "fsspec", "gcsfs", "s3fs", "adlfs", "scipy", "geopandas", "pyogrio",
-               "pyarrow", "shapely", "pyproj"}
+               "pyarrow", "shapely", "pyproj", "pmtiles"}
 
     def _pyproject(self):
         import tomllib

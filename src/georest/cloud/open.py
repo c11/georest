@@ -25,8 +25,6 @@ from . import stac
 
 #: formats found in catalogs that georest opens in a later release
 LATER = {
-    "pmtiles-vector": ("PMTiles", "the PMTiles release"),
-    "pmtiles-raster": ("PMTiles", "the PMTiles release"),
     "zarr": ("Zarr", "the multidimensional rasters release (read in place, never converted)"),
     "copc": ("COPC lidar", "the lidar release"),
 }
@@ -159,6 +157,8 @@ def _open_one(catalog, collection, files, key, coll_doc):
         raise NotImplementedError(f"{name} ({key}) opens in georest's {when}; for now its link is "
                                   f"{a['href']}.")
     href = a["href"]
+    if kind in ("pmtiles-raster", "pmtiles-vector"):
+        return _open_pmtiles(catalog, collection, key, href)
     if kind in ("geoparquet", "flatgeobuf", "vector"):
         from ..vector import VectorSource
         _check_href(key, href)
@@ -183,6 +183,28 @@ def _open_one(catalog, collection, files, key, coll_doc):
     return src
 
 
+def _open_pmtiles(catalog, collection, key, href):
+    """A PMTiles asset: a TileArchive for pictures, a VectorSource for vector
+    tiles (what the archive's own header says, whatever the catalog says)."""
+    from .. import tilearchive
+    _check_href(key, href)
+    options, signer, env = {}, None, {}
+    if catalog is not None:
+        env = stac.gdal_env_for(catalog, collection, href)
+        if env.get("AWS_NO_SIGN_REQUEST") == "YES":
+            options["anon"] = True
+        if env.get("GDAL_HTTP_HEADERS"):
+            lines = env["GDAL_HTTP_HEADERS"].splitlines()
+            options["headers"] = dict(h.split(": ", 1) for h in lines if ": " in h)
+        signer = stac.signer_for(catalog, collection, href)
+    archive = tilearchive.PMTilesArchive(href, storage_options=options, signer=signer)
+    if archive.info()["kind"] == "vector":
+        from ..vector import VectorSource
+        path = str(signer()[0]) if signer is not None else href
+        return VectorSource(path, storage_options=options, gdal_env=env or None)
+    return archive
+
+
 def _vector_href(href, media_type, kind):
     """A vector asset's href, with the extension georest.vector reads it by
     when its media type, not its name, says what it is."""
@@ -201,7 +223,9 @@ def open_asset(scene: Any, asset: Any = None):
     """A georest source for a scene's (or a collection's) file.
 
     Vector files (GeoParquet, FlatGeobuf, GeoPackage, ...) open as a
-    ``georest.vector.VectorSource``.
+    ``georest.vector.VectorSource``; a PMTiles archive as a
+    ``georest.tilearchive.PMTilesArchive`` (pictures, a tile layer on the
+    map) or, for vector tiles, a ``VectorSource`` of its features.
 
     ``scene`` is a row of ``stac.search`` (a scene), or of ``stac.collections``
     or ``stac.find_collections`` (a collection's own files, as Portolan keeps
@@ -240,7 +264,7 @@ def _open(scene, asset, docs):
             docs[key] = _collection_doc(catalog, collection)
         coll_doc = docs[key]
     if asset is None:
-        for kind in ("cog", "raster"):
+        for kind in ("cog", "raster", "pmtiles-raster"):
             hit = files[files["opens_as"] == kind]
             if len(hit):
                 asset = hit.iloc[0]["key"]

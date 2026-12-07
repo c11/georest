@@ -4,8 +4,28 @@
 // the same templates (engine/tilechart.js).
 import { legendFor } from "./viz.js";
 
-// A template's tile URL: {z}, {x} and {y} filled in (every occurrence).
-export const templateUrl = (tmpl) => (c, z) => String(tmpl).split("{z}").join(z).split("{x}").join(c.x).split("{y}").join(c.y);
+// Web Mercator's half width, in meters.
+const HALF = 20037508.342789244;
+
+// A map tile's box in Web Mercator meters, "west,south,east,north": what a
+// WMS GetMap per tile asks for.
+export function tileBox3857(x, y, z) {
+  const size = (2 * HALF) / Math.pow(2, z);
+  const w = -HALF + x * size;
+  const n = HALF - y * size;
+  return `${w},${n - size},${w + size},${n}`;
+}
+
+// A template's tile URL: {z}, {x} and {y} filled in (every occurrence), and
+// {bbox-epsg-3857} (or {bbox}, the same) the tile's box in Web Mercator.
+export const templateUrl = (tmpl) => (c, z) => {
+  let u = String(tmpl).split("{z}").join(z).split("{x}").join(c.x).split("{y}").join(c.y);
+  if (u.indexOf("{bbox") > -1) {
+    const box = tileBox3857(Number(c.x), Number(c.y), Number(z));
+    u = u.split("{bbox-epsg-3857}").join(box).split("{bbox}").join(box);
+  }
+  return u;
+};
 
 // Past maxZoom a tile server has no tiles: the map tile shows its piece of
 // the maxZoom tile holding it, scaled up (engine/tiles.js block tiles).
