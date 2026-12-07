@@ -54,6 +54,7 @@ def test_csv_with_coordinates_or_wkt(tmp_path):
     (tmp_path / "pts.csv").write_text("name,lon,lat\na,-105.2,40.0\nb,-105.1,40.1\n")
     df = vector.read_vector(str(tmp_path / "pts.csv"))
     assert list(df["name"]) == ["a", "b"] and df.geometry.iloc[1].x == pytest.approx(-105.1)
+    assert df.crs.to_epsg() == 4326  # a CSV's coordinates are degrees
     (tmp_path / "wkt.csv").write_text('id,wkt\n1,"POINT (-105 40)"\n')
     assert vector.read_vector(str(tmp_path / "wkt.csv")).geometry.iloc[0].y == pytest.approx(40)
 

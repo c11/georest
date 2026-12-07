@@ -443,6 +443,8 @@ class VectorSource:
         if _ext(self.src) in _UTF8:
             kw["encoding"] = "UTF-8"  # the format's own encoding, not this machine's
         df = self._run(pyogrio.read_dataframe, self.path, layer=self.layer, fid_as_index=True, **kw)
+        if geometry and getattr(df, "crs", None) is None and _ext(self.src) in _UTF8:
+            df = df.set_crs(4326)  # coordinates in a CSV (and GeoJSON, KML, GPX) are degrees
         if geometry and getattr(df, "crs", None) is not None and not _is_wgs84(df.crs):
             df = df.to_crs(4326)
         if geometry and simplify:
