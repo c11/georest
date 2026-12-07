@@ -25,9 +25,6 @@ from . import stac
 
 #: formats found in catalogs that georest opens in a later release
 LATER = {
-    "geoparquet": ("GeoParquet", "the vector sources release"),
-    "flatgeobuf": ("FlatGeobuf", "the vector sources release"),
-    "vector": ("This vector format", "the vector sources release"),
     "pmtiles-vector": ("PMTiles", "the PMTiles release"),
     "pmtiles-raster": ("PMTiles", "the PMTiles release"),
     "zarr": ("Zarr", "the multidimensional rasters release (read in place, never converted)"),
@@ -161,9 +158,14 @@ def _open_one(catalog, collection, files, key, coll_doc):
         name, when = LATER[kind]
         raise NotImplementedError(f"{name} ({key}) opens in georest's {when}; for now its link is "
                                   f"{a['href']}.")
+    href = a["href"]
+    if kind in ("geoparquet", "flatgeobuf", "vector"):
+        from ..vector import VectorSource
+        _check_href(key, href)
+        env = {} if catalog is None else stac.gdal_env_for(catalog, collection, href)
+        return VectorSource(_vector_href(href, a["type"], kind), gdal_env=env or None)
     if kind not in ("cog", "raster"):
         raise ValueError(f"Asset {key!r} ({a['type']}) is not a raster georest opens.")
-    href = a["href"]
     _check_href(key, href)
     if catalog is None:
         src = COGSource(href)
@@ -181,8 +183,25 @@ def _open_one(catalog, collection, files, key, coll_doc):
     return src
 
 
+def _vector_href(href, media_type, kind):
+    """A vector asset's href, with the extension georest.vector reads it by
+    when its media type, not its name, says what it is."""
+    from ..vector import EXTENSIONS, _ext
+    if _ext(str(href)) in EXTENSIONS:
+        return href
+    ext = {"geoparquet": ".parquet", "flatgeobuf": ".fgb"}.get(kind)
+    if ext is None:
+        t = str(media_type or "").lower()
+        ext = ".gpkg" if "geopackage" in t else ".kml" if "kml" in t else ".zip" if "shapefile" in t else ".geojson"
+    sep = "&" if "?" in str(href) else "?"
+    return f"{href}{sep}georest_format={ext}" if ext else href
+
+
 def open_asset(scene: Any, asset: Any = None):
     """A georest source for a scene's (or a collection's) file.
+
+    Vector files (GeoParquet, FlatGeobuf, GeoPackage, ...) open as a
+    ``georest.vector.VectorSource``.
 
     ``scene`` is a row of ``stac.search`` (a scene), or of ``stac.collections``
     or ``stac.find_collections`` (a collection's own files, as Portolan keeps

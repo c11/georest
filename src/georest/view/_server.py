@@ -278,7 +278,18 @@ def _handler_for(server: ViewServer):
             status, data, ctype, headers = handle(method, parts.path, parts.query, body)
             self._send(status, data, ctype, headers)
 
+        def _vector(self, method):
+            from ._vectorroutes import handle
+            parts = urllib.parse.urlsplit(self.path)
+            body = None
+            if method == "POST":
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            status, data, ctype, headers = handle(method, parts.path, parts.query, body)
+            self._send(status, data, ctype, headers)
+
         def do_OPTIONS(self):
+            if urllib.parse.urlsplit(self.path).path.startswith("/vector/"):
+                return self._vector("OPTIONS")
             if urllib.parse.urlsplit(self.path).path.startswith("/cog/"):
                 return self._cog("OPTIONS")
             self._send(404, b"not found")
@@ -287,6 +298,8 @@ def _handler_for(server: ViewServer):
             path = urllib.parse.urlsplit(self.path).path
             if path.startswith("/cog/"):
                 return self._cog("GET")
+            if path.startswith("/vector/"):
+                return self._vector("GET")
             if path == "/proxy":
                 return self._proxy("GET")
             if path.startswith("/maps/") and path.endswith(".json"):
@@ -307,6 +320,8 @@ def _handler_for(server: ViewServer):
             path = urllib.parse.urlsplit(self.path).path
             if path.startswith("/cog/"):
                 return self._cog("POST")
+            if path.startswith("/vector/"):
+                return self._vector("POST")
             if path == "/proxy":
                 return self._proxy("POST")
             self._send(404, b"not found")

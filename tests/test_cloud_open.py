@@ -120,11 +120,16 @@ def test_open_a_list_stacks_bands_named_by_asset_on_the_first_grid(files):
     assert df.loc[0, "red"] == 100 and df.loc[0, "nir"] == 300
 
 
-def test_a_later_phase_format_says_when(files):
+def test_a_vector_asset_opens_as_a_vector_source(files):
+    from georest.vector import VectorSource
     it = scene("c", "s2", {"red": files["red"]})
     it["assets"]["table"] = {"href": "https://x/t.parquet", "type": "application/vnd.apache.parquet"}
-    with patched_stac(fetch_json=web_for(files, [it])), pytest.raises(NotImplementedError, match="GeoParquet"):
-        cloud_open.open_asset(row("c", cid="s2"), "table")
+    it["assets"]["roads"] = {"href": "https://x/roads", "type": "application/flatgeobuf"}
+    with patched_stac(fetch_json=web_for(files, [it])):
+        table = cloud_open.open_asset(row("c", cid="s2"), "table")
+        roads = cloud_open.open_asset(row("c", cid="s2"), "roads")
+    assert isinstance(table, VectorSource) and table.src == "https://x/t.parquet"
+    assert isinstance(roads, VectorSource) and roads.src.endswith("georest_format=.fgb")
 
 
 def test_an_unknown_asset_names_the_ones_there(files):

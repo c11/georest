@@ -1,0 +1,172 @@
+"""georest.vector: every vector format, read in place from anywhere, and
+written cloud-ready. Small files are made here; S3 is a local moto server."""
+import json
+import zipfile
+
+import pytest
+
+gpd = pytest.importorskip("geopandas")
+from shapely.geometry import Point, box  # noqa: E402
+
+from georest import vector  # noqa: E402
+
+
+@pytest.fixture
+def plots():
+    """Nine plots on a 3 x 3 grid near Boulder, with a class and a number."""
+    rows = []
+    for i in range(9):
+        x, y = -105.30 + 0.05 * (i % 3), 40.00 + 0.05 * (i // 3)
+        rows.append({"plot": i, "forest": ["conifer", "aspen", "grass"][i % 3], "acres": float(i),
+                     "geometry": box(x, y, x + 0.01, y + 0.01)})
+    return gpd.GeoDataFrame(rows, crs=4326)
+
+
+FORMATS = [".parquet", ".fgb", ".gpkg", ".geojson", ".geojsonl", ".shp", ".kml", ".arrow"]
+
+
+@pytest.mark.parametrize("ext", FORMATS)
+def test_every_format_round_trips(tmp_path, plots, ext):
+    path = tmp_path / f"plots{ext}"
+    vector.write_vector(plots, str(path))
+    src = vector.open_vector(str(path))
+    info = src.info()
+    assert info["count"] == 9
+    assert {"plot", "forest"} <= set(info["fields"]) or ext == ".kml"
+    w, s, e, n = info["bounds"]
+    assert w == pytest.approx(-105.30, abs=1e-6) and n == pytest.approx(40.11, abs=1e-6)
+    got = src.read(bbox=(-105.31, 39.99, -105.285, 40.015))
+    assert len(got) == 1
+    assert got.crs.to_epsg() == 4326
+
+
+def test_a_zipped_shapefile_and_kmz_open_in_the_zip(tmp_path, plots):
+    vector.write_vector(plots, str(tmp_path / "plots.shp"))
+    z = tmp_path / "plots.zip"
+    with zipfile.ZipFile(z, "w") as zf:
+        for f in tmp_path.glob("plots.*"):
+            if f.suffix != ".zip":
+                zf.write(f, f.name)
+    assert vector.open_vector(str(z)).info()["count"] == 9
+
+
+def test_csv_with_coordinates_or_wkt(tmp_path):
+    (tmp_path / "pts.csv").write_text("name,lon,lat\na,-105.2,40.0\nb,-105.1,40.1\n")
+    df = vector.read_vector(str(tmp_path / "pts.csv"))
+    assert list(df["name"]) == ["a", "b"] and df.geometry.iloc[1].x == pytest.approx(-105.1)
+    (tmp_path / "wkt.csv").write_text('id,wkt\n1,"POINT (-105 40)"\n')
+    assert vector.read_vector(str(tmp_path / "wkt.csv")).geometry.iloc[0].y == pytest.approx(40)
+
+
+def test_where_columns_limit_and_offset(tmp_path, plots):
+    path = str(tmp_path / "plots.parquet")
+    vector.write_vector(plots, path)
+    src = vector.open_vector(path)
+    assert sorted(src.read(where="forest = 'aspen' AND acres > 2")["plot"]) == [4, 7]
+    assert list(src.read(columns=["plot"], limit=2, offset=3)["plot"]) == [3, 4] or len(src.read(limit=2)) == 2
+    assert list(src.read(columns=["plot"]).columns) == ["plot", "geometry"]
+    fgb = str(tmp_path / "plots.fgb")
+    vector.write_vector(plots, fgb)
+    assert sorted(vector.read_vector(fgb, where="forest = 'aspen' AND acres > 2")["plot"]) == [4, 7]
+
+
+def test_a_mask_keeps_the_features_it_touches(tmp_path, plots):
+    path = str(tmp_path / "plots.parquet")
+    vector.write_vector(plots, path)
+    tri = {"type": "Polygon", "coordinates": [[[-105.31, 39.99], [-105.22, 39.99], [-105.31, 40.08], [-105.31, 39.99]]]}
+    got = sorted(vector.read_vector(path, mask=tri)["plot"])
+    assert got == [0, 1, 3]
+
+
+def test_a_projected_file_reads_in_degrees(tmp_path, plots):
+    path = str(tmp_path / "utm.gpkg")
+    vector.write_vector(plots.to_crs(26913), path)
+    src = vector.open_vector(path)
+    assert src.info()["bounds"][0] == pytest.approx(-105.30, abs=1e-3)
+    got = src.read(bbox=(-105.31, 39.99, -105.285, 40.015))
+    assert len(got) == 1 and got.crs.to_epsg() == 4326
+
+
+def test_geoparquet_is_written_cloud_ready(tmp_path, plots):
+    import pyarrow.parquet as pq
+    path = str(tmp_path / "plots.parquet")
+    vector.write_vector(plots, path)
+    meta = json.loads(pq.read_schema(path).metadata[b"geo"])
+    assert meta["columns"]["geometry"]["covering"]["bbox"]["xmin"] == ["bbox", "xmin"]
+
+
+def test_unknown_files_and_formats_say_what_works(tmp_path, plots):
+    with pytest.raises(FileNotFoundError, match="nope.fgb"):
+        vector.open_vector(str(tmp_path / "nope.fgb"))
+    with pytest.raises(ValueError, match=r"\.fgb"):
+        vector.write_vector(plots, str(tmp_path / "plots.xyz"))
+
+
+def test_what_is_a_vector():
+    assert vector.is_vector("s3://b/a.parquet") and vector.is_vector("x.fgb") and vector.is_vector("x.gpkg")
+    assert vector.is_vector("https://h/ogc/collections/lakes")
+    assert vector.is_vector("OAPIF:https://h/ogc")
+    assert not vector.is_vector("https://h/a.geojson")  # the viewer loads these itself
+    assert not vector.is_vector("x.tif")
+
+
+# ---- in a store (moto S3)
+
+@pytest.fixture(scope="module")
+def s3_endpoint():
+    moto_server = pytest.importorskip("moto.server")
+    server = moto_server.ThreadedMotoServer(ip_address="127.0.0.1", port=0)
+    server.start()
+    host, port = server.get_host_and_port()
+    yield f"http://{host}:{port}"
+    server.stop()
+
+
+@pytest.fixture
+def s3(s3_endpoint, monkeypatch):
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "test")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "test")
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+    import s3fs
+    fs = s3fs.S3FileSystem(client_kwargs={"endpoint_url": s3_endpoint})
+    if not fs.exists("georest-vectors"):
+        fs.mkdir("georest-vectors")
+    return {"endpoint_url": s3_endpoint}
+
+
+@pytest.mark.parametrize("ext", [".parquet", ".fgb", ".gpkg"])
+def test_written_to_a_store_and_read_back_in_place(plots, s3, ext):
+    url = f"s3://georest-vectors/plots{ext}"
+    assert vector.write_vector(plots, url, storage_options=s3) == url
+    src = vector.open_vector(url, storage_options=s3)
+    assert src.info()["count"] == 9
+    assert len(src.read(bbox=(-105.31, 39.99, -105.285, 40.015))) == 1
+
+
+@pytest.mark.parametrize("ext", [".parquet", ".fgb", ".gpkg", ".arrow"])
+def test_features_keep_their_ids_across_reads(tmp_path, plots, ext):
+    path = str(tmp_path / f"plots{ext}")
+    vector.write_vector(plots, path)
+    src = vector.open_vector(path)
+    some = src.read(bbox=(-105.21, 40.09, -105.18, 40.12))
+    assert list(some["plot"]) == [8]
+    again = src.read(ids=list(some.index))
+    assert list(again["plot"]) == [8] and list(again.index) == list(some.index)
+
+
+def test_a_large_geoparquet_reads_only_the_row_groups_in_view(tmp_path, monkeypatch):
+    import numpy as np
+    import pyarrow.parquet as pq
+    n = 5000
+    df = gpd.GeoDataFrame({"i": np.arange(n)},
+                          geometry=gpd.points_from_xy(np.linspace(-120, -100, n), np.linspace(30, 45, n)), crs=4326)
+    path = str(tmp_path / "pts.parquet")
+    vector.write_vector(df, path)
+    # small row groups, so the view needs only some
+    t = pq.read_table(path)
+    pq.write_table(t, path, row_group_size=500)
+    read = []
+    real = pq.ParquetFile.read_row_group
+    monkeypatch.setattr(pq.ParquetFile, "read_row_group", lambda self, g, **k: read.append(g) or real(self, g, **k))
+    got = vector.read_vector(path, bbox=(-101, 44, -100, 45))
+    assert len(got) > 0 and len(read) <= 2

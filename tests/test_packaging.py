@@ -172,6 +172,9 @@ class TestNoThirdPartyImports(unittest.TestCase):
     HRRR_EXTRA = COG_EXTRA | {"google", "IPython", "glob", "shutil", "subprocess", "tempfile", "sklearn"}
 
     def _allowed_for(self, path):
+        # the view server's vector routes answer from georest.vector's tables
+        if path.name in ("_vectorroutes.py", "_vectorlayer.py") and "view" in path.parts:
+            return self.ALLOWED | self.VIEW_EXTRA | {"shapely", "pandas", "numpy"}
         # georest.frames turns esri's GeoJSON into DataFrames; it is the one
         # module outside usgs/usfs that may import pandas (inside to_frame).
         if path.name == "frames.py" and path.parent.name == "georest":
@@ -201,6 +204,11 @@ class TestNoThirdPartyImports(unittest.TestCase):
         # georest.storage writes and reads every store through fsspec, and
         # georest.tiles reads ArcGIS legend swatches with Pillow, both inside
         # functions
+        # georest.vector reads every vector format (pyogrio, pyarrow,
+        # geopandas, shapely, pyproj), inside functions
+        if path.name == "vector.py" and path.parent.name == "georest":
+            return self.ALLOWED | {"geopandas", "pyogrio", "pyarrow", "shapely", "pyproj", "pandas", "numpy",
+                                   "sqlite3", "tempfile", "fsspec"}
         if path.name == "storage.py" and path.parent.name == "georest":
             return self.ALLOWED | {"fsspec", "shutil"}
         if path.name == "tiles.py" and path.parent.name == "georest":
@@ -270,7 +278,8 @@ class TestNoThirdPartyImports(unittest.TestCase):
     #: google-cloud-storage, which geeViz uses; Pillow for tile legends;
     #: scikit-learn for learned downscaling. WindNinja is a separate program, found on the machine.
     RUNTIME = {"pandas", "numpy", "rasterio", "rio-tiler", "rio-cogeo", "google-cloud-storage", "scikit-learn",
-               "laspy", "lazrs", "pillow", "fsspec", "gcsfs", "s3fs", "adlfs", "scipy"}
+               "laspy", "lazrs", "pillow", "fsspec", "gcsfs", "s3fs", "adlfs", "scipy", "geopandas", "pyogrio",
+               "pyarrow", "shapely", "pyproj"}
 
     def _pyproject(self):
         import tomllib

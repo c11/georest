@@ -103,6 +103,12 @@ function addOne(api, layer, doc) {
     const base = doc && doc.cog && doc.cog.base ? String(doc.cog.base).replace(/\/$/, "") : null;
     return api.addLayer({ lidar: { base, id: src.id, bounds: src.bounds } }, { ...viz, layerType: "lidarPoints", canAreaChart: viz.canAreaChart !== false }, name, visible);
   }
+  if (t === "vector") {
+    // a vector file served by the view server as a feature layer (one view at a time)
+    const base = doc && doc.cog && doc.cog.base ? String(doc.cog.base).replace(/\/$/, "") : "";
+    if (!src.id) throw new Error("A vector layer needs its id in its source.");
+    return api.addEsriLayer(`${base}/vector/${src.id}/FeatureServer/0`, { ...viz, esriKind: "esri.feature", esri: { ...(viz.esri || {}) } }, name, visible);
+  }
   if (t.startsWith("esri.")) {
     return api.addEsriLayer(src.url, { ...viz, esriKind: t === "esri.timelapse" ? viz.esriKind : t, esri: { ...(src.options || {}), ...(viz.esri || {}) }, timelapse: t === "esri.timelapse" }, name, visible);
   }

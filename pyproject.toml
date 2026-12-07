@@ -80,6 +80,11 @@ dependencies = [
     "gcsfs>=2024.6",                  # gs:// (Google Cloud Storage, which Earth Engine reads)
     "s3fs>=2024.6",                   # s3:// (Amazon S3 and S3-compatible stores)
     "adlfs>=2024.4",                  # az:// and abfs:// (Azure Blob Storage)
+    "geopandas>=1.0",                 # vector data as tables (georest.vector)
+    "pyogrio>=0.10",                  # every OGR vector format, read by area (GDAL)
+    "pyarrow>=16.0",                  # GeoParquet and GeoArrow, read by row group
+    "shapely>=2.0",                   # geometries
+    "pyproj>=3.6",                    # coordinate systems
 ]
 
 [project.optional-dependencies]

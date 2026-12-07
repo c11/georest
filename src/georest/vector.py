@@ -1,0 +1,619 @@
+"""Vector data in any format, read in place from anywhere.
+
+One reader (GDAL, through pyogrio) for every vector format georest meets:
+
+- cloud-native: GeoParquet (with its bbox covering, so a view reads only the
+  row groups it needs), FlatGeobuf (its spatial index), GeoArrow (Arrow
+  IPC files);
+- files: GeoPackage, Shapefile (``.shp``, or a ``.zip`` holding one),
+  GeoJSON and GeoJSON sequences, KML and KMZ, GPX, CSV with coordinate or
+  WKT columns;
+- services: OGC API Features (``"OAPIF:https://.../collections/<id>"``, or a
+  URL ending in ``/collections/<id>``) and WFS (``"WFS:https://..."``).
+
+Anywhere: a local path, ``https://``, ``gs://``, ``s3://`` (and
+S3-compatible stores), ``az://``, read by range where the format allows it,
+with the store's own sign-in (``georest.storage``).
+
+``Map.addLayer`` takes any of these: a small layer goes to the map whole
+(as GeoJSON does); a large one is served by the local view server one view
+at a time, as an ArcGIS feature layer would be, so it draws, answers Query
+and charts at any size.
+
+Example::
+
+    from georest import vector
+
+    parcels = vector.open_vector("s3://bucket/parcels.parquet")
+    parcels.info()["count"]
+    parcels.read(bbox=(-105.3, 40.0, -105.2, 40.1), where="acres > 5")
+    vector.write_vector(parcels.read(), "gs://bucket/parcels.fgb")
+
+Copyright 2026 Ryan Rock and Ian Housman
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+"""
+from __future__ import annotations
+
+import os
+import pathlib
+import re
+import tempfile
+import threading
+import urllib.parse
+from typing import Any
+
+from . import storage
+
+__all__ = ["VectorSource", "open_vector", "read_vector", "write_vector", "is_vector", "EXTENSIONS", "WRITERS",
+           "SMALL_FEATURES"]
+
+#: file extensions read as vectors, and what each is
+EXTENSIONS = {
+    ".parquet": "GeoParquet", ".geoparquet": "GeoParquet", ".fgb": "FlatGeobuf", ".gpkg": "GeoPackage",
+    ".shp": "Shapefile", ".zip": "a zipped Shapefile (or other vector files)", ".geojson": "GeoJSON",
+    ".json": "GeoJSON", ".geojsonl": "GeoJSON sequence", ".geojsons": "GeoJSON sequence",
+    ".ndgeojson": "GeoJSON sequence", ".kml": "KML", ".kmz": "KMZ", ".gpx": "GPX", ".csv": "CSV",
+    ".arrow": "GeoArrow (Arrow IPC)", ".arrows": "GeoArrow (Arrow IPC stream)", ".feather": "GeoArrow (Feather)",
+    ".gml": "GML", ".gdb": "a File Geodatabase", ".tab": "MapInfo",
+}
+
+#: writers by extension: GDAL driver and pyogrio options
+WRITERS = {
+    ".parquet": ("Parquet", {}), ".geoparquet": ("Parquet", {}), ".fgb": ("FlatGeobuf", {}),
+    ".gpkg": ("GPKG", {}), ".geojson": ("GeoJSON", {}), ".json": ("GeoJSON", {}),
+    ".geojsonl": ("GeoJSONSeq", {}), ".shp": ("ESRI Shapefile", {}), ".kml": ("KML", {}), ".csv": ("CSV", {}),
+    ".arrow": ("Arrow", {}), ".feather": ("Arrow", {}),
+}
+
+#: a layer with at most this many features goes to the map whole (GeoJSON);
+#: more are served one view at a time
+SMALL_FEATURES = 20000
+
+_CSV_OPTIONS = {"X_POSSIBLE_NAMES": "lon,longitude,long,lng,x,easting", "Y_POSSIBLE_NAMES": "lat,latitude,y,northing",
+                "GEOM_POSSIBLE_NAMES": "geometry,geom,wkt,the_geom", "KEEP_GEOM_COLUMNS": "NO"}
+_ENV_LOCK = threading.Lock()
+
+
+def _ext(path: str) -> str:
+    u = urllib.parse.urlsplit(str(path))
+    hint = urllib.parse.parse_qs(u.query).get("georest_format")
+    if hint and hint[0].lower() in EXTENSIONS:
+        return hint[0].lower()
+    p = u.path.lower().rstrip("/")
+    for ext in sorted(EXTENSIONS, key=len, reverse=True):
+        if p.endswith(ext):
+            return ext
+    return ""
+
+
+def _service(src: str) -> str | None:
+    """The GDAL connection string for an OGC API Features or WFS source."""
+    s = str(src).strip()
+    if s.upper().startswith(("OAPIF:", "WFS:")):
+        return s
+    if re.match(r"^https?://", s) and re.search(r"/collections/[^/?#]+/?(\?.*)?$", s):
+        return "OAPIF:" + s
+    return None
+
+
+def is_vector(src: Any) -> bool:
+    """Whether ``src`` (a path or URL) is one georest reads as vectors."""
+    if isinstance(src, VectorSource):
+        return True
+    if not isinstance(src, (str, os.PathLike)):
+        return False
+    s = str(src)
+    if _service(s):
+        return True
+    ext = _ext(s)
+    if ext in (".json", ".geojson") and re.match(r"^https?://", s):
+        return False  # the viewer loads GeoJSON URLs itself
+    return ext != ""
+
+
+def _strip_hint(src: str) -> str:
+    """``src`` without the georest_format hint (open_asset's, for a file
+    whose name does not say its format)."""
+    u = urllib.parse.urlsplit(str(src))
+    if "georest_format=" not in u.query:
+        return str(src)
+    q = [(k, v) for k, v in urllib.parse.parse_qsl(u.query, keep_blank_values=True) if k != "georest_format"]
+    return urllib.parse.urlunsplit(u._replace(query=urllib.parse.urlencode(q)))
+
+
+def _gdal_path(src: str) -> str:
+    service = _service(src)
+    if service:
+        return service
+    s = _strip_hint(str(src))
+    path = storage.gdal_path(s) if "://" in s else s
+    ext = _ext(s)
+    if ext == ".zip":
+        return "/vsizip/" + path if not path.startswith("/vsizip/") else path
+    if ext == ".kmz":
+        return "/vsizip/" + path
+    return path
+
+
+class VectorSource:
+    """A vector file or service, read in place.
+
+    Args:
+        src: A path or URL (see the module), or ``"OAPIF:..."``/``"WFS:..."``.
+        layer: The layer (table) for a file with several (a GeoPackage).
+        gdal_env: GDAL settings for this source (credentials, endpoints).
+            Defaults to the store's sign-in for gs://, s3:// and az:// URLs.
+        storage_options: Options for the store (``endpoint_url``, ``anon``,
+            ...), as in ``georest.storage``.
+    """
+
+    def __init__(self, src: Any, layer: Any = None, gdal_env: dict | None = None,
+                 storage_options: dict | None = None):
+        self.src = str(src)
+        self.layer = layer
+        self.storage_options = dict(storage_options or {})
+        self.gdal_env = dict(gdal_env) if gdal_env else (
+            storage.gdal_env(self.src, self.storage_options) if "://" in self.src and not _service(self.src) else {})
+        self.path = _gdal_path(self.src)
+        if not _service(self.src) and "://" not in self.src and not os.path.exists(self.src):
+            raise FileNotFoundError(f"No file at {self.src}.")
+        self._info = None
+
+    def __repr__(self):
+        return f"VectorSource({self.src!r})"
+
+    def _options(self) -> dict:
+        return dict(_CSV_OPTIONS) if _ext(self.src) == ".csv" else {}
+
+    def _run(self, fn, *a, **k):
+        import pyogrio
+        with _ENV_LOCK:
+            old = pyogrio.get_gdal_config_option
+            keep = {key: old(key) for key in self.gdal_env}
+            pyogrio.set_gdal_config_options(dict(self.gdal_env))
+            try:
+                return fn(*a, **k)
+            finally:
+                pyogrio.set_gdal_config_options(keep)
+
+    @property
+    def _arrow(self) -> bool:
+        """GeoParquet and GeoArrow read through pyarrow (GDAL's Parquet and
+        Arrow drivers are not in every GDAL build)."""
+        return _ext(self.src) in _ARROW
+
+    def _fs_path(self):
+        """(filesystem or None, path) for pyarrow."""
+        if "://" not in self.src:
+            return None, self.src
+        scheme = self.src.split("://", 1)[0].lower()
+        if scheme in ("http", "https"):
+            import fsspec
+            return fsspec.filesystem(scheme), _strip_hint(self.src)
+        fs = storage.filesystem(self.src, self.storage_options)
+        return fs, _strip_hint(self.src).split("://", 1)[1]
+
+    def _arrow_info(self) -> dict:
+        import json as _json
+
+        import pyarrow.parquet as pq
+        fs, path = self._fs_path()
+        if _ext(self.src) in (".parquet", ".geoparquet"):
+            f = fs.open(path, "rb") if fs is not None else path
+            try:
+                pf = pq.ParquetFile(f)
+                schema, count = pf.schema_arrow, pf.metadata.num_rows
+            finally:
+                if fs is not None:
+                    f.close()
+        else:
+            df = self._arrow_read()
+            schema, count = None, len(df)
+        if schema is not None:
+            geo = _json.loads((schema.metadata or {}).get(b"geo", b"{}") or b"{}")
+            col = geo.get("primary_column", "geometry")
+            meta = (geo.get("columns") or {}).get(col, {})
+            crs = meta.get("crs", "OGC:CRS84")
+            if isinstance(crs, dict):
+                ident = crs.get("id") or {}
+                crs = f"{ident.get('authority', 'EPSG')}:{ident.get('code')}" if ident.get("code") else _json.dumps(crs)
+            fields = {n: str(t) for n, t in zip(schema.names, schema.types) if n not in (col, "bbox")}
+            types = meta.get("geometry_types") or []
+            bounds = meta.get("bbox")
+            if bounds is None or crs is None:
+                df = self._arrow_read()
+                bounds = list(df.total_bounds)
+                crs = df.crs.to_string() if df.crs is not None else crs
+            gtype = types[0] if len(types) == 1 else ("Unknown" if not types else "Mixed")
+        else:
+            fields = {c: str(t) for c, t in df.dtypes.items() if c != df.geometry.name}
+            bounds, crs = list(df.total_bounds), (df.crs.to_string() if df.crs is not None else None)
+            gtype = str(df.geom_type.iloc[0]) if len(df) else "Unknown"
+        if bounds is not None and crs and not _is_wgs84(crs):
+            bounds = _to_degrees(bounds, crs)
+        return {"name": _stem(self.src), "fields": fields, "geometry_type": gtype, "crs": crs,
+                "bounds": [float(v) for v in bounds] if bounds is not None else None, "count": int(count)}
+
+    def _arrow_read(self, bbox=None, columns=None, ids=None):
+        """A GeoDataFrame indexed by each row's place in the file (its id)."""
+        import geopandas as gpd
+        import numpy as np
+        fs, path = self._fs_path()
+        if _ext(self.src) in (".parquet", ".geoparquet"):
+            f = fs.open(path, "rb") if fs is not None else path
+            try:
+                return _parquet_rows(f, bbox, columns, ids)
+            finally:
+                if fs is not None:
+                    f.close()
+        f = fs.open(path, "rb") if fs is not None else path
+        try:
+            df = gpd.read_feather(f, columns=columns)
+        finally:
+            if fs is not None:
+                f.close()
+        df.index = np.arange(len(df))
+        if ids is not None:
+            df = df.loc[[i for i in ids if 0 <= i < len(df)]]
+        if bbox is not None:
+            from shapely.geometry import box
+            df = df[df.intersects(box(*bbox))]
+        return df
+
+    def layers(self) -> list[str]:
+        """The layers (tables) the source holds."""
+        import pyogrio
+        return [str(n) for n, _ in self._run(pyogrio.list_layers, self.path)]
+
+    def info(self) -> dict:
+        """``{"name", "fields": {name: dtype}, "geometry_type", "crs",
+        "bounds": [west, south, east, north] in degrees, "count"}``."""
+        if self._info is None and self._arrow:
+            self._info = self._arrow_info()
+        if self._info is None:
+            import pyogrio
+            i = self._run(pyogrio.read_info, self.path, layer=self.layer, force_feature_count=True,
+                          force_total_bounds=True, **self._options())
+            bounds = i.get("total_bounds")
+            crs = i.get("crs")
+            if bounds is not None and crs and not _is_wgs84(crs):
+                bounds = _to_degrees(bounds, crs)
+            name = self.layer or _stem(self.src) or i.get("layer_name") or self.src
+            self._info = {"name": str(name), "fields": dict(zip(map(str, i["fields"]), map(str, i["dtypes"]))),
+                          "geometry_type": i.get("geometry_type"), "crs": crs,
+                          "bounds": [float(v) for v in bounds] if bounds is not None else None,
+                          "count": int(i.get("features", -1))}
+        return self._info
+
+    def read(self, bbox: Any = None, where: str | None = None, columns: Any = None, limit: int | None = None,
+             offset: int = 0, mask: Any = None, simplify: float | None = None, geometry: bool = True,
+             ids: Any = None):
+        """Features as a GeoDataFrame in degrees (EPSG:4326), indexed by
+        each feature's id in the source (stable across reads).
+
+        Args:
+            bbox: ``(west, south, east, north)`` in degrees: only features
+                touching it (read by the file's index where it has one).
+            where: An SQL condition on the fields (``"acres > 5"``).
+            columns: The fields to read (all by default).
+            limit, offset: At most ``limit`` features, after skipping
+                ``offset`` (in the file's order).
+            mask: A shapely geometry or GeoJSON in degrees: only features
+                touching it.
+            simplify: Simplify geometries to this tolerance in degrees.
+            geometry: False reads the fields only.
+            ids: Only these features (ids from an earlier read's index).
+        """
+        if self._arrow:
+            return self._read_arrow(bbox, where, columns, limit, offset, mask, simplify, geometry, ids)
+        import pyogrio
+        info = self.info()
+        crs = info.get("crs")
+        kw: dict[str, Any] = dict(self._options())
+        if bbox is not None:
+            b = tuple(float(v) for v in bbox)
+            kw["bbox"] = _from_degrees(b, crs) if crs and not _is_wgs84(crs) else b
+        if mask is not None:
+            import shapely.geometry
+            m = mask if hasattr(mask, "geom_type") else shapely.geometry.shape(mask.get("geometry", mask))
+            if crs and not _is_wgs84(crs):
+                m = _shape_from_degrees(m, crs)
+            kw["mask"] = m
+        if where:
+            kw["where"] = where
+        if columns is not None:
+            kw["columns"] = list(columns)
+        if limit is not None:
+            kw["max_features"] = int(limit)
+        if offset:
+            kw["skip_features"] = int(offset)
+        kw["read_geometry"] = bool(geometry)
+        if ids is not None:
+            for k in ("bbox", "mask", "where", "max_features", "skip_features"):
+                kw.pop(k, None)
+            kw["fids"] = [int(i) for i in ids]
+            if not kw["fids"]:
+                return self.read(limit=0, columns=columns, geometry=geometry)
+        df = self._run(pyogrio.read_dataframe, self.path, layer=self.layer, fid_as_index=True, **kw)
+        if geometry and getattr(df, "crs", None) is not None and not _is_wgs84(df.crs):
+            df = df.to_crs(4326)
+        if geometry and simplify:
+            df = df.copy()
+            df["geometry"] = df.geometry.simplify(float(simplify), preserve_topology=True)
+        return df
+
+    def _read_arrow(self, bbox, where, columns, limit, offset, mask, simplify, geometry, ids=None):
+        import shapely.geometry
+        crs = self.info().get("crs")
+        b = None
+        if bbox is not None:
+            b = tuple(float(v) for v in bbox)
+            b = _from_degrees(b, crs) if crs and not _is_wgs84(crs) else b
+        need = None
+        if columns is not None:
+            need = list(dict.fromkeys(list(columns) + (_where_fields(where, self.info()["fields"]) if where else [])))
+            need.append(_geometry_column(self))
+        df = self._arrow_read(bbox=b, columns=need, ids=None if ids is None else [int(i) for i in ids])
+        if ids is not None:
+            where = None
+        if mask is not None:
+            m = mask if hasattr(mask, "geom_type") else shapely.geometry.shape(mask.get("geometry", mask))
+            if crs and not _is_wgs84(crs):
+                m = _shape_from_degrees(m, crs)
+            df = df[df.intersects(m)]
+        if where and where.strip() not in ("1=1", ""):
+            df = df[_where_mask(df, where)]
+        if offset:
+            df = df.iloc[int(offset):]
+        if limit is not None:
+            df = df.iloc[:int(limit)]
+        if columns is not None:
+            df = df[[c for c in columns if c in df.columns] + [df.geometry.name]]
+        if df.crs is not None and not _is_wgs84(df.crs):
+            df = df.to_crs(4326)
+        if simplify:
+            df = df.copy()
+            df["geometry"] = df.geometry.simplify(float(simplify), preserve_topology=True)
+        if not geometry:
+            import pandas as pd
+            return pd.DataFrame(df.drop(columns=df.geometry.name))
+        return df
+
+    @property
+    def __geo_interface__(self):
+        """The whole source as GeoJSON (read once; large sources go to the
+        map one view at a time instead)."""
+        return _geojson(self.read())
+
+
+_ARROW = (".parquet", ".geoparquet", ".arrow", ".arrows", ".feather")
+
+
+def _parquet_rows(f, bbox, columns, ids):
+    """Rows of a GeoParquet file as a GeoDataFrame indexed by row number,
+    reading only the row groups a bbox (by the bbox covering column's
+    statistics) or a list of ids can be in."""
+    import json as _json
+
+    import geopandas as gpd
+    import numpy as np
+    import pyarrow.parquet as pq
+    import shapely
+    pf = pq.ParquetFile(f)
+    md = pf.metadata
+    geo = _json.loads((pf.schema_arrow.metadata or {}).get(b"geo", b"{}") or b"{}")
+    gcol = geo.get("primary_column", "geometry")
+    meta = (geo.get("columns") or {}).get(gcol, {})
+    cover = (meta.get("covering") or {}).get("bbox")
+    starts = np.cumsum([0] + [md.row_group(i).num_rows for i in range(md.num_row_groups)])
+    groups = list(range(md.num_row_groups))
+    if ids is not None:
+        want = np.asarray(sorted(set(ids)), dtype=np.int64)
+        groups = sorted({int(np.searchsorted(starts, i, side="right") - 1) for i in want if 0 <= i < starts[-1]})
+    elif bbox is not None and cover:
+        paths = {k: ".".join(v) for k, v in cover.items()}
+        keep = []
+        for g in groups:
+            rg = md.row_group(g)
+            stats = {}
+            for c in range(rg.num_columns):
+                col = rg.column(c)
+                for k, pth in paths.items():
+                    if col.path_in_schema == pth and col.statistics is not None and col.statistics.has_min_max:
+                        stats[k] = (col.statistics.min, col.statistics.max)
+            if len(stats) < 4 or not (stats["xmax"][1] < bbox[0] or stats["xmin"][0] > bbox[2]
+                                      or stats["ymax"][1] < bbox[1] or stats["ymin"][0] > bbox[3]):
+                keep.append(g)
+        groups = keep
+    names = pf.schema_arrow.names
+    cols = None
+    if columns is not None:
+        cols = [c for c in dict.fromkeys(list(columns) + [gcol]) if c in names]
+    frames = []
+    for g in groups:
+        t = pf.read_row_group(g, columns=cols)
+        df = t.drop([gcol]).to_pandas() if gcol in t.column_names else t.to_pandas()
+        geom = t.column(gcol)
+        if str(geom.type) in ("binary", "large_binary") or meta.get("encoding", "WKB").upper() == "WKB":
+            gs = shapely.from_wkb(np.asarray(geom.to_pylist(), dtype=object))
+        else:
+            gs = gpd.GeoSeries.from_arrow(geom).values
+        df = gpd.GeoDataFrame(df.drop(columns=["bbox"], errors="ignore"), geometry=gs, crs=_parquet_crs(meta))
+        df.index = np.arange(starts[g], starts[g] + len(df))
+        frames.append(df)
+    if not frames:
+        empty = pf.schema_arrow.empty_table()
+        df = empty.drop([gcol]).to_pandas().drop(columns=["bbox"], errors="ignore")
+        if cols is not None:
+            df = df[[c for c in cols if c != gcol and c in df.columns]]
+        return gpd.GeoDataFrame(df, geometry=gpd.GeoSeries([], crs=_parquet_crs(meta)), crs=_parquet_crs(meta))
+    import pandas as pd
+    df = gpd.GeoDataFrame(pd.concat(frames), geometry="geometry", crs=frames[0].crs)
+    if ids is not None:
+        df = df.loc[[i for i in dict.fromkeys(ids) if i in df.index]]
+    if bbox is not None:
+        df = df[df.intersects(shapely.box(*bbox))]
+    return df
+
+
+def _parquet_crs(meta):
+    import json as _json
+    crs = meta.get("crs", "OGC:CRS84")
+    if crs is None:
+        return "OGC:CRS84"
+    if isinstance(crs, dict):
+        ident = crs.get("id") or {}
+        return f"{ident.get('authority', 'EPSG')}:{ident.get('code')}" if ident.get("code") else _json.dumps(crs)
+    return crs
+
+
+def _geometry_column(src) -> str:
+    return "geometry"
+
+
+def _where_fields(where: str, fields: dict) -> list[str]:
+    return [f for f in fields if re.search(rf"\b{re.escape(f)}\b", where)]
+
+
+def _where_mask(df, where: str):
+    """Rows of ``df`` matching an SQL condition, by SQLite (standard
+    library), so the condition means what it means to every SQL reader."""
+    import sqlite3
+
+    import numpy as np
+    attrs = df.drop(columns=[df.geometry.name]).copy()
+    for c in attrs.columns:
+        if attrs[c].dtype == object:
+            attrs[c] = attrs[c].map(lambda v: v if v is None or isinstance(v, (str, int, float)) else str(v))
+    attrs["__row"] = np.arange(len(attrs))
+    with sqlite3.connect(":memory:") as con:
+        attrs.to_sql("t", con, index=False)
+        try:
+            rows = {r for (r,) in con.execute(f"SELECT __row FROM t WHERE {where}")}
+        except sqlite3.Error as e:
+            raise ValueError(f"where {where!r}: {e}") from None
+    return np.array([i in rows for i in range(len(attrs))], dtype=bool)
+
+
+def _stem(src: str) -> str:
+    """A source's name: its file name without the extension."""
+    s = str(src)
+    if _service(s):
+        return s.rstrip("/").rsplit("/", 1)[-1]
+    path = urllib.parse.urlsplit(s).path if "://" in s else s
+    name = pathlib.PurePath(path.replace("\\", "/")).name
+    ext = _ext(name)
+    return name[: -len(ext)] if ext else name
+
+
+def _is_wgs84(crs) -> bool:
+    try:
+        from pyproj import CRS
+        return CRS.from_user_input(crs).equals(CRS.from_epsg(4326), ignore_axis_order=True)
+    except Exception:  # noqa: BLE001
+        return str(crs).upper() in ("EPSG:4326", "OGC:CRS84", "WGS84")
+
+
+def _to_degrees(bounds, crs):
+    from pyproj import Transformer
+    t = Transformer.from_crs(crs, 4326, always_xy=True)
+    return t.transform_bounds(*bounds, densify_pts=21)
+
+
+def _from_degrees(bounds, crs):
+    from pyproj import Transformer
+    t = Transformer.from_crs(4326, crs, always_xy=True)
+    return t.transform_bounds(*bounds, densify_pts=21)
+
+
+def _shape_from_degrees(geom, crs):
+    import shapely.ops
+    from pyproj import Transformer
+    t = Transformer.from_crs(4326, crs, always_xy=True)
+    return shapely.ops.transform(t.transform, geom)
+
+
+def _geojson(df) -> dict:
+    import json
+    return json.loads(df.to_json(drop_id=True, to_wgs84=True))
+
+
+def open_vector(src: Any, layer: Any = None, gdal_env: dict | None = None,
+                storage_options: dict | None = None) -> VectorSource:
+    """A :class:`VectorSource` for ``src`` (returned as is when it is one)."""
+    if isinstance(src, VectorSource):
+        return src
+    return VectorSource(src, layer=layer, gdal_env=gdal_env, storage_options=storage_options)
+
+
+def read_vector(src: Any, **kw):
+    """Features from ``src`` as a GeoDataFrame in degrees (see
+    :meth:`VectorSource.read`; ``layer``, ``gdal_env`` and
+    ``storage_options`` open it)."""
+    opts = {k: kw.pop(k) for k in ("layer", "gdal_env", "storage_options") if k in kw}
+    return open_vector(src, **opts).read(**kw)
+
+
+def write_vector(data: Any, dest: Any, storage_options: dict | None = None, layer: str | None = None) -> str:
+    """Write features to ``dest`` (a path or any store URL), in the format
+    its extension names: GeoParquet (``.parquet``, with a bbox covering
+    column so readers fetch only the row groups a view needs, rows sorted
+    along a Hilbert curve so nearby features share row groups), FlatGeobuf
+    (``.fgb``, with its spatial index), GeoPackage, GeoJSON, GeoJSON
+    sequence, Shapefile, KML, CSV or GeoArrow. Written locally first, then
+    put whole in the store. Returns ``dest``.
+
+    ``data``: a GeoDataFrame, a :class:`VectorSource`, or anything
+    ``Map.addLayer`` takes as GeoJSON."""
+    import geopandas as gpd
+    ext = _ext(str(dest))
+    if ext not in WRITERS:
+        raise ValueError(f"{dest!r}: write to one of " + ", ".join(sorted(WRITERS)) + ".")
+    if isinstance(data, VectorSource):
+        df = data.read()
+    elif isinstance(data, gpd.GeoDataFrame):
+        df = data
+    else:
+        from .view._map import _features
+        gj = _features(data)
+        if gj is None:
+            raise TypeError("write_vector takes a GeoDataFrame, a VectorSource, or GeoJSON.")
+        feats = gj["features"] if gj.get("type") == "FeatureCollection" else [gj]
+        df = gpd.GeoDataFrame.from_features(feats, crs=4326)
+    if df.crs is None:
+        df = df.set_crs(4326)
+    st, name = _split(str(dest), storage_options)
+    with tempfile.TemporaryDirectory() as tmp:
+        local = os.path.join(tmp, "out" + ext) if not st.is_local else None
+        target = local or st.path(name)
+        pathlib.Path(target).parent.mkdir(parents=True, exist_ok=True)
+        if ext in (".arrow", ".feather"):
+            df.to_feather(target)
+        elif ext in (".parquet", ".geoparquet"):
+            if len(df):
+                df = df.iloc[df.geometry.hilbert_distance().argsort()]
+            part = target + ".part" if st.is_local else target
+            df.to_parquet(part, write_covering_bbox=True, schema_version="1.1.0", index=False)
+            if st.is_local:
+                os.replace(part, target)
+        else:
+            import pyogrio
+            driver, opts = WRITERS[ext]
+            if ext == ".fgb":
+                opts = {**opts, "SPATIAL_INDEX": "YES"}
+            if st.is_local and os.path.exists(target):
+                os.remove(target)
+            pyogrio.write_dataframe(df, target, driver=driver, layer=layer, **opts)
+        if local:
+            st.put(local, name)
+    return str(dest)
+
+
+def _split(dest: str, storage_options):
+    parent, _, name = dest.replace("\\", "/").rstrip("/").rpartition("/")
+    return storage.Store(parent or ".", storage_options), name

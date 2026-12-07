@@ -38,7 +38,7 @@ LAYER_TYPES = (
     "ee.image", "ee.imageCollection", "ee.vectorImage", "ee.vector", "ee.timelapse",
     "ee.select", "ee.areaChart", "geojson", "geojson.timelapse", "xyz", "xyz.timelapse",
     "esri.feature", "esri.map", "esri.tile", "esri.image", "esri.timelapse",
-    "cog", "cog.timelapse", "lidar.points",
+    "cog", "cog.timelapse", "lidar.points", "vector",
 )
 
 #: The map commands a document may ask for: the viewer's Map methods that

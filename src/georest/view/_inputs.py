@@ -16,8 +16,9 @@ from urllib.parse import parse_qs, urlparse
 
 ACCEPTED = ("an ArcGIS service URL (.../FeatureServer, MapServer or ImageServer), a tile URL with {z}, {x} "
             "and {y}, a GeoJSON URL (.geojson, .json or f=geojson), GeoJSON (text, a dict or features), "
-            "a COG (a .tif path or URL, s3://, gs:// or /vsi), or, in geeViz, an Earth Engine asset id or "
-            "object")
+            "a COG (a .tif path or URL, s3://, gs://, az:// or /vsi), a vector file anywhere (GeoParquet, "
+            "FlatGeobuf, GeoPackage, Shapefile, KML, GPX, CSV, ...) or OGC API Features collection, or, in "
+            "geeViz, an Earth Engine asset id or object")
 
 _ESRI = re.compile(r"/rest/services/.+/(FeatureServer|MapServer|ImageServer)(/\d+)?$", re.I)
 _ASSET = re.compile(r"^[A-Za-z0-9_-]+(/[A-Za-z0-9_.-]+)+$")
@@ -54,7 +55,10 @@ def _is_source(obj) -> bool:
 
 
 def classify(obj, missing_tif_as_asset=False):
-    """(kind, value) for addLayer's first argument. kind is "esri", "xyz",
+    """(kind, value) for addLayer's first argument. kind is "vector" (a
+    vector file or service georest.vector reads: GeoParquet, FlatGeobuf,
+    GeoPackage, Shapefile, KML, GPX, CSV, OGC API Features, ... anywhere),
+    "esri", "xyz",
     "geojson_url", "geojson" (parsed GeoJSON text), "cog" (a COG: an existing
     local .tif, a .tif URL, an s3://, gs:// or /vsi path, or a georest
     source), "asset" (an Earth Engine asset id), or None for anything that is
@@ -73,9 +77,15 @@ def classify(obj, missing_tif_as_asset=False):
         obj = str(obj["url"] or "")
         if not obj:
             raise ValueError("this search result has no service url")
-    if not isinstance(obj, str):
+    if not isinstance(obj, (str, os.PathLike)):
+        from ..vector import VectorSource
+        if isinstance(obj, VectorSource):
+            return "vector", obj
         return None, obj
-    s = obj.strip()
+    s = str(obj).strip()
+    from ..vector import is_vector
+    if s[:1] not in ("{", "[") and is_vector(s):
+        return "vector", s
     if s[:1] in ("{", "["):
         try:
             return "geojson", json.loads(s)

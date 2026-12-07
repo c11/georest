@@ -58,6 +58,53 @@ def _frames(layer):
     return src["frames"]
 
 
+#: The most features a served vector layer may put into a saved page.
+VECTOR_BAKE_MAX = 200000
+
+
+def _bake_vector(layer):
+    """A served vector layer, as the GeoJSON layer it becomes in a saved
+    page (which has no server to ask for each view): its features, filtered
+    by its where, with its renderer's legend."""
+    from .. import vector
+    from ._vectorroutes import _REGISTRY
+    entry = _REGISTRY.get(layer["source"].get("id"))
+    if entry is None:
+        raise ValueError(f"{layer['name']}: its vector source is no longer registered; add the layer again.")
+    src = entry["source"]
+    esri = (layer.get("viz") or {}).get("esri") or {}
+    count = src.info()["count"]
+    if count > VECTOR_BAKE_MAX and not esri.get("where"):
+        raise ValueError(f"{layer['name']} has {count:,} features, more than a saved page holds "
+                         f"({VECTOR_BAKE_MAX:,}). Filter it with viz['where'], or save a smaller area "
+                         "(georest.vector.read_vector(..., bbox=...)).")
+    df = src.read(where=esri.get("where"))
+    if len(df) > VECTOR_BAKE_MAX:
+        raise ValueError(f"{layer['name']}: {len(df):,} features pass its where, more than a saved page holds "
+                         f"({VECTOR_BAKE_MAX:,}).")
+    viz = {k: v for k, v in (layer.get("viz") or {}).items() if k not in ("esri",)}
+    drawing = entry.get("drawingInfo") or {}
+    r = drawing.get("renderer") or {}
+    if r.get("type") == "uniqueValue":
+        infos = r["uniqueValueInfos"]
+        viz.update({"classProperty": r["field1"], "class_values": [i["value"] for i in infos],
+                    "class_names": [i["label"] for i in infos],
+                    "class_palette": ["".join(f"{c:02x}" for c in i["symbol"]["color"][:3]) for i in infos]})
+        viz["legend"] = {"type": "classes", "title": layer["name"],
+                         "items": [{"label": i["label"], "color": "#" + c} for i, c in
+                                   zip(infos, viz["class_palette"])]}
+    elif r.get("type") == "classBreaks":
+        breaks = r["classBreakInfos"]
+        viz.update({"colorProperty": r["field"], "min": r.get("minValue"), "max": breaks[-1]["classMaxValue"],
+                    "palette": ["".join(f"{c:02x}" for c in b["symbol"]["color"][:3]) for b in breaks]})
+        viz["legend"] = {"type": "ramp", "title": layer["name"], "min": viz["min"], "max": viz["max"],
+                         "palette": ["#" + c for c in viz["palette"]], "labels": [f"{viz['min']:g}", f"{viz['max']:g}"]}
+    layer["type"] = "geojson"
+    layer["source"] = {"geojson": vector._geojson(df)}
+    layer["viz"] = viz
+    print(f"Saved {len(df):,} features of {layer['name']} in the page.", flush=True)
+
+
 def bake(doc, filename=None, inline=False, tile_budget=COG_TILE_BUDGET) -> dict:
     """A copy of ``doc`` whose COG layers carry baked tiles: written under
     ``<stem>_tiles/`` beside ``filename``, or inline (``inline=True`` or no
@@ -73,6 +120,9 @@ def bake(doc, filename=None, inline=False, tile_budget=COG_TILE_BUDGET) -> dict:
     used = 0
     size = 0
     for layer in doc["layers"]:
+        if layer.get("type") == "vector":
+            _bake_vector(layer)
+            continue
         if not str(layer.get("type", "")).startswith("cog"):
             continue
         frames = _frames(layer)

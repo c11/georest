@@ -617,6 +617,18 @@ class mapper:
         ramp), ``maxZoom``, ``canAreaChart`` and ``areaChartParams``: see
         ``addTileLayer`` for what Chart area does with each.
 
+        Vector files and services anywhere (a local path, ``https://``,
+        ``gs://``, ``s3://``, ``az://``): GeoParquet, FlatGeobuf,
+        GeoPackage, Shapefile (or a ``.zip`` of one), GeoJSON sequences,
+        KML/KMZ, GPX, CSV with coordinate or WKT columns, GeoArrow, an OGC
+        API Features collection URL, or a ``georest.vector.VectorSource``.
+        Up to ``georest.vector.SMALL_FEATURES`` features go to the map whole
+        and are styled as GeoJSON is; more (or ``viz={"serve": True}``) are
+        served one view at a time by the local view server as a feature
+        layer, colored by ``classProperty`` or ``colorProperty`` and
+        filtered by ``where``. ``viz["layer"]`` picks a GeoPackage's table,
+        ``viz["storage_options"]`` opens a store (``endpoint_url``, ...).
+
         A COG (Cloud Optimized GeoTIFF): a local ``.tif`` path, a ``.tif``
         URL, ``s3://``, ``gs://`` or a ``/vsi`` path, or a georest source
         (``viz={"layerType": "cog"}`` forces any URL). It is drawn by the
@@ -655,10 +667,19 @@ class mapper:
         if viz.get("layerType") == "cog":
             return cog_layer(self._doc, obj, viz, name=name, visible=visible)
         kind, value = classify(obj)
+        if kind == "vector":
+            from ._vectorlayer import vector_layer
+            return vector_layer(self._doc, value, viz, name, visible,
+                                lambda gj, v, n, vis: self.addLayer(gj, v, n, vis))
         if kind == "cog":
             return cog_layer(self._doc, value, viz, name=name, visible=visible)
         if kind == "stac":
             source = stac_source(value, viz)
+            from ..vector import VectorSource
+            if isinstance(source, VectorSource):
+                from ._vectorlayer import vector_layer
+                return vector_layer(self._doc, source, viz, name, visible,
+                                    lambda gj, v, n, vis: self.addLayer(gj, v, n, vis))
             return cog_layer(self._doc, source, viz, name=name, visible=visible)
         if kind == "esri":
             time = viz.pop("time", None)
@@ -1123,7 +1144,7 @@ class mapper:
             want_frame = open_iframe if open_iframe is not None else not open_browser
         doc = self.document()
         secured = any((l.get("viz") or {}).get("esri", {}).get("secured") for l in doc["layers"])
-        has_cog = any(str(l.get("type", "")).startswith("cog") for l in doc["layers"])
+        has_cog = any(str(l.get("type", "")).startswith(("cog", "vector", "lidar")) for l in doc["layers"])
         local = view_assets() == "local"
         inline = want_frame and in_notebook and not secured and not has_cog and not local
         if inline:
@@ -1178,7 +1199,7 @@ class mapper:
         doc = self.document()
         if title:
             doc["title"] = title
-        if any(str(lay.get("type", "")).startswith("cog") for lay in doc["layers"]):
+        if any(str(lay.get("type", "")).startswith(("cog", "vector")) for lay in doc["layers"]):
             from ._bake import COG_TILE_BUDGET, bake
             doc = bake(doc, filename, inline=inline,
                        tile_budget=COG_TILE_BUDGET if tile_budget is None else int(tile_budget))
