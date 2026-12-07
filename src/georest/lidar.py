@@ -189,8 +189,7 @@ def _header(href):
     import laspy
     if _is_3dep(href):
         from .cloud import stac
-        with laspy.open(stac.sign(href, COLLECTION)) as f:
-            return f.header
+        href = stac.sign(href, COLLECTION)
     with _open_stream(href) as stream:
         with laspy.open(stream) as f:
             return f.header

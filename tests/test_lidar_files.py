@@ -144,3 +144,19 @@ def test_trees_from_a_raster_in_a_store(laz, s3):
     # the store's endpoint stays with its URL: trees reads the raster with it
     t = lidar.trees(files)
     assert len(t.tops) == 1 and t.tops["height_m"].iloc[0] == pytest.approx(10, abs=0.5)
+
+
+def test_a_files_header_is_read_over_https(laz, monkeypatch):
+    """laspy opens only local files and streams: a URL's header is read
+    through a range-reading stream."""
+    import fsspec
+    from georest import storage
+    data = open(laz, "rb").read()
+    memory = fsspec.filesystem("memory")
+    memory.pipe("/web/plot.laz", data)
+    monkeypatch.setattr(storage, "filesystem", lambda url, storage_options=None: memory)
+    real = lidar._open_stream
+    monkeypatch.setattr(lidar, "_open_stream", lambda href: memory.open("/web/plot.laz", "rb")
+                        if href.startswith("https://") else real(href))
+    w, s, e, n = lidar.bounds_of_files(["https://example.test/plot.laz"])
+    assert -105.29 < w < e < -105.27
