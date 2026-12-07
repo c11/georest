@@ -249,7 +249,7 @@ def getGFS(region, start, end, variables=None, out=None, hourStep=1, now=None, m
         variables: :data:`VARIABLES` keys, ``"wind"`` (``u`` and ``v``), or
             a list. Defaults to temperature, relative humidity, wind and
             gusts. ``"surface_height"`` is the model's terrain.
-        out: A local folder or ``"gs://bucket/prefix"`` (default
+        out: A local folder or any store URL (``"gs://bucket/prefix"``, ``"s3://..."``; see ``georest.storage``) (default
             ``$GEOREST_CACHE/hrrr``; files go under ``gfs/``).
         hourStep: Take every Nth hour (6 gives only analyses, for past
             windows starting at 00, 06, 12 or 18).

@@ -32,13 +32,15 @@ _VSI = ("/vsicurl/", "/vsis3/", "/vsigs/", "/vsiaz/", "/vsiadls/", "/vsioss/", "
 
 
 def gdal_path(src) -> str:
-    """The path GDAL reads: s3:// and gs:// become /vsis3/ and /vsigs/,
+    """The path GDAL reads: s3://, gs:// and az:// become /vsis3/, /vsigs/ and /vsiaz/,
     http(s) URLs /vsicurl/; local paths and /vsi paths are unchanged."""
     s = str(src)
     if s.startswith("s3://"):
         return "/vsis3/" + s[5:]
     if s.startswith("gs://"):
         return "/vsigs/" + s[5:]
+    if s.startswith(("az://", "abfs://")):
+        return "/vsiaz/" + s.split("://", 1)[1]
     if s.startswith(("http://", "https://")):
         return "/vsicurl/" + s
     return s

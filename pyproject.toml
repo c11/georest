@@ -70,16 +70,22 @@ dependencies = [
     "rasterio>=1.3",                  # GDAL: GeoTIFFs and COGs, and the GRIB driver that reads HRRR and GFS
     "rio-tiler>=7.0",                 # map tiles, points and statistics from any COG, local or remote
     "rio-cogeo>=5.0",                 # checking files are COGs, and converting them
-    "google-cloud-storage>=2.0",      # weather files written to gs:// (geeViz's Earth Engine reads them there)
+    "google-cloud-storage>=2.0",      # Cloud Storage for geeViz, which puts files where Earth Engine reads them
     "scikit-learn>=1.3",              # learned downscaling (random forest)
+    "scipy>=1.10",                    # lidar tree crowns and canopy smoothing (scikit-learn brings it too)
     "laspy>=2.5",                     # lidar point clouds (COPC), read by area and level of detail
     "lazrs>=0.6",                     # LAZ decompression for laspy
     "Pillow>=10.0",                   # legend swatches of ArcGIS tile caches (georest.tiles)
+    "fsspec>=2024.6",                 # every store georest writes to and reads in place (georest.storage)
+    "gcsfs>=2024.6",                  # gs:// (Google Cloud Storage, which Earth Engine reads)
+    "s3fs>=2024.6",                   # s3:// (Amazon S3 and S3-compatible stores)
+    "adlfs>=2024.4",                  # az:// and abfs:// (Azure Blob Storage)
 ]
 
 [project.optional-dependencies]
 dev = [
     "pytest>=7.0",
+    "moto[server]>=5.0",              # a local S3 stand-in for the storage tests
     "pytest-cov>=4.0",
     "ruff>=0.6",
     "build>=1.0",

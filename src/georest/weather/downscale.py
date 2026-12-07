@@ -584,7 +584,7 @@ def downscaleWind(region, start, end, method="micromet", resolution=100, out=Non
             geometry or Feature (its bounds). Lower 48 US states (HRRR).
         start, end: The window, as for :func:`georest.weather.hrrr.getHRRR`.
         resolution: Output cell size in meters (default 100; 3DEP is 30).
-        out: A folder or ``"gs://bucket/prefix"`` (default
+        out: A folder or any store URL (``"gs://bucket/prefix"``, ``"s3://..."``; see ``georest.storage``) (default
             ``$GEOREST_CACHE/hrrr``): HRRR, elevation and the results.
         hourStep: Take every Nth hour.
         max_hours: Refuse windows with more hours than this.
@@ -643,7 +643,7 @@ def downscaleTemperature(region, start, end, resolution=100, lapse_rate=None, ou
             geometry or Feature (its bounds). Lower 48 US states (HRRR).
         start, end: The window, as for :func:`georest.weather.hrrr.getHRRR`.
         resolution: Output cell size in meters (default 100; 3DEP is 30).
-        out: A folder or ``"gs://bucket/prefix"`` (default
+        out: A folder or any store URL (``"gs://bucket/prefix"``, ``"s3://..."``; see ``georest.storage``) (default
             ``$GEOREST_CACHE/hrrr``): HRRR, elevation and the results.
         hourStep: Take every Nth hour.
         max_hours: Refuse windows with more hours than this.
@@ -671,7 +671,7 @@ def downscaleDewpoint(region, start, end, resolution=100, lapse_rate=None, out=N
             geometry or Feature (its bounds). Lower 48 US states (HRRR).
         start, end: The window, as for :func:`georest.weather.hrrr.getHRRR`.
         resolution: Output cell size in meters (default 100; 3DEP is 30).
-        out: A folder or ``"gs://bucket/prefix"`` (default
+        out: A folder or any store URL (``"gs://bucket/prefix"``, ``"s3://..."``; see ``georest.storage``) (default
             ``$GEOREST_CACHE/hrrr``): HRRR, elevation and the results.
         hourStep: Take every Nth hour.
         max_hours: Refuse windows with more hours than this.
@@ -701,7 +701,7 @@ def downscalePrecipitation(region, start, end, resolution=100, chi=None, max_rat
             geometry or Feature (its bounds). Lower 48 US states (HRRR).
         start, end: The window, as for :func:`georest.weather.hrrr.getHRRR`.
         resolution: Output cell size in meters (default 100; 3DEP is 30).
-        out: A folder or ``"gs://bucket/prefix"`` (default
+        out: A folder or any store URL (``"gs://bucket/prefix"``, ``"s3://..."``; see ``georest.storage``) (default
             ``$GEOREST_CACHE/hrrr``): HRRR, elevation and the results.
         hourStep: Take every Nth hour.
         max_hours: Refuse windows with more hours than this.

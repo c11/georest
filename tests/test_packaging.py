@@ -139,7 +139,7 @@ class TestNoThirdPartyImports(unittest.TestCase):
         "dataclasses", "datetime", "difflib", "hashlib", "html", "http", "importlib", "ipaddress",
         "io", "json", "logging", "math", "os", "pathlib", "pkgutil", "re", "secrets", "sys", "threading",
         "time", "typing", "unittest",
-        "urllib", "uuid", "warnings", "webbrowser", "xml", "georest",
+        "urllib", "uuid", "warnings", "webbrowser", "xml", "georest", "functools", "shutil", "copy", "heapq",
     }
     #: usfs returns DataFrames, and its LCMS-over-a-geometry path uses
     #: Earth Engine, the optional "ee" extra.
@@ -198,8 +198,15 @@ class TestNoThirdPartyImports(unittest.TestCase):
             return self.ALLOWED | self.COG_EXTRA
         if "cloud" in path.parts:
             return self.ALLOWED | self.CLOUD_EXTRA
+        # georest.storage writes and reads every store through fsspec, and
+        # georest.tiles reads ArcGIS legend swatches with Pillow, both inside
+        # functions
+        if path.name == "storage.py" and path.parent.name == "georest":
+            return self.ALLOWED | {"fsspec", "shutil"}
+        if path.name == "tiles.py" and path.parent.name == "georest":
+            return self.ALLOWED | {"PIL", "hashlib", "base64"}
         if path.name == "lidar.py" and path.parent.name == "georest":
-            return self.ALLOWED | self.COG_EXTRA | {"laspy", "concurrent", "tempfile", "struct"}
+            return self.ALLOWED | self.COG_EXTRA | {"laspy", "concurrent", "tempfile", "struct", "scipy"}
         if "weather" in path.parts:
             return self.ALLOWED | self.HRRR_EXTRA
         return self.ALLOWED
@@ -259,10 +266,11 @@ class TestNoThirdPartyImports(unittest.TestCase):
 
     #: What ``pip install georest`` brings: pandas for tables; numpy, rasterio
     #: (GDAL), rio-tiler and rio-cogeo for rasters, COGs and weather;
-    #: google-cloud-storage to write gs://; scikit-learn for learned
-    #: downscaling. WindNinja is a separate program, found on the machine.
+    #: fsspec with gcsfs, s3fs and adlfs for every store (georest.storage);
+    #: google-cloud-storage, which geeViz uses; Pillow for tile legends;
+    #: scikit-learn for learned downscaling. WindNinja is a separate program, found on the machine.
     RUNTIME = {"pandas", "numpy", "rasterio", "rio-tiler", "rio-cogeo", "google-cloud-storage", "scikit-learn",
-               "laspy", "lazrs"}
+               "laspy", "lazrs", "pillow", "fsspec", "gcsfs", "s3fs", "adlfs", "scipy"}
 
     def _pyproject(self):
         import tomllib

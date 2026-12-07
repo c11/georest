@@ -282,29 +282,18 @@ def test_without_out_files_go_to_the_georest_cache(fake_noaa, tmp_path, monkeypa
 
 
 def test_a_gs_prefix_writes_to_cloud_storage_and_skips_what_is_there(fake_noaa, monkeypatch):
-    uploaded, present = {}, set()
+    import fsspec
 
-    class Blob:
-        def __init__(self, name):
-            self.name = name
-
-        def exists(self):
-            return self.name in present
-
-        def upload_from_filename(self, path):
-            uploaded[self.name] = open(path, "rb").read()
-            present.add(self.name)
-
-    class Bucket:
-        def blob(self, name):
-            return Blob(name)
-
-    monkeypatch.setattr(hrrr, "_storage_bucket", lambda name: Bucket())
+    from georest import storage
+    memory = fsspec.filesystem("memory")
+    memory.store.clear()
+    # the bucket: fsspec's memory store standing in for Cloud Storage
+    monkeypatch.setattr(storage, "filesystem", lambda url, storage_options=None: memory)
     files = hrrr.getHRRR(MARSHALL, "2021-12-30T18:00", "2021-12-30T19:00", "wind", out="gs://b/hrrr",
                          verbose=False)
     (path,) = files.values()
-    (name,) = uploaded
-    assert path == f"gs://b/{name}" and name.startswith(f"hrrr/{hrrr.CACHE_VERSION}/2021123018_f00_")
+    (name,) = [f.lstrip("/") for f in memory.find("/b")]
+    assert path == f"gs://{name}" and name.startswith(f"b/hrrr/{hrrr.CACHE_VERSION}/2021123018_f00_")
     monkeypatch.setattr(hrrr, "_get", lambda *a, **k: pytest.fail("fetched a cached hour"))
     hrrr.getHRRR(MARSHALL, "2021-12-30T18:00", "2021-12-30T19:00", "wind", out="gs://b/hrrr", verbose=False)
 
@@ -361,9 +350,16 @@ def test_a_region_can_be_a_geojson_polygon():
     assert hrrr.bounds_of({"type": "Feature", "geometry": poly, "properties": {}}) == pytest.approx(MARSHALL)
 
 
-def test_s3_output_says_it_is_not_supported_yet():
-    with pytest.raises(ValueError, match="s3"):
-        hrrr.getHRRR(MARSHALL, "2021-12-30T18:00", "2021-12-30T19:00", "wind", out="s3://b/p", verbose=False)
+def test_an_s3_prefix_writes_there_too(fake_noaa, monkeypatch):
+    import fsspec
+
+    from georest import storage
+    memory = fsspec.filesystem("memory")
+    memory.store.clear()
+    monkeypatch.setattr(storage, "filesystem", lambda url, storage_options=None: memory)
+    (path,) = hrrr.getHRRR(MARSHALL, "2021-12-30T18:00", "2021-12-30T19:00", "wind", out="s3://b/p",
+                           verbose=False).values()
+    assert path.startswith(f"s3://b/p/{hrrr.CACHE_VERSION}/") and memory.exists(path.split("://", 1)[1])
 
 
 # ---------------------------------------------------------------- status

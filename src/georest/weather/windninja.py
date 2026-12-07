@@ -314,7 +314,7 @@ def getWindNinja(region, start, end, resolution=100, vegetation="grass", height=
             roughness WindNinja assumes everywhere.
         height: Output wind height above the vegetation, meters (HRRR's is
             10; fire behavior models often use 6.1, which is 20 ft).
-        out: A local folder or ``"gs://bucket/prefix"``, as for ``getHRRR``
+        out: A local folder or any store URL (``"gs://bucket/prefix"``, ``"s3://..."``; see ``georest.storage``), as for ``getHRRR``
             (default ``$GEOREST_CACHE/hrrr``). HRRR files, the elevation grid
             and WindNinja's files all go there.
         hourStep: Take every Nth hour.

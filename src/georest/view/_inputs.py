@@ -22,7 +22,7 @@ ACCEPTED = ("an ArcGIS service URL (.../FeatureServer, MapServer or ImageServer)
 _ESRI = re.compile(r"/rest/services/.+/(FeatureServer|MapServer|ImageServer)(/\d+)?$", re.I)
 _ASSET = re.compile(r"^[A-Za-z0-9_-]+(/[A-Za-z0-9_.-]+)+$")
 _TIF = (".tif", ".tiff")
-_COG_PREFIXES = ("s3://", "gs://", "/vsi")
+_COG_PREFIXES = ("s3://", "gs://", "az://", "abfs://", "/vsi")
 _GEOJSON_TYPES = {"Feature", "FeatureCollection", "Point", "MultiPoint", "LineString", "MultiLineString",
                   "Polygon", "MultiPolygon", "GeometryCollection"}
 

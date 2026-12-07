@@ -10,8 +10,8 @@ for a region and a time window it
    index (about 1.5 MB per field per hour instead of a 160 MB file),
 3. crops them to the region, converts units, rotates the wind to true
    north, resamples them onto a WGS84 grid (see Pitfalls) and writes one
-   small Cloud Optimized GeoTIFF per hour, to a local folder or a
-   ``gs://`` prefix, and
+   small Cloud Optimized GeoTIFF per hour, to a local folder or any
+   store ``georest.storage`` writes to (``gs://``, ``s3://``, ``az://``), and
 4. returns the files as ``{valid time: file}``, with a table of each
    hour's run, lead and source. That goes straight to
    ``Map.addWindTimeLapse`` / ``Map.addTimeLapse`` and to
@@ -62,7 +62,8 @@ written (:func:`to_output_grid`).
 unless told not to; the table's offsets assume raw values.
 
 Requires the ``cog`` extra (``rasterio``, with GDAL's GRIB driver, which its
-wheels include). Writing to ``gs://`` needs ``google-cloud-storage``.
+wheels include). Stores are written with ``georest.storage`` (Earth Engine
+reads only ``gs://``).
 
 Copyright 2026 Ryan Rock and Ian Housman
 
@@ -416,7 +417,7 @@ def file_name(step, bands, bbox):
 
 
 # --------------------------------------------------------------------------
-# Where files go: a local folder or a gs:// prefix
+# Where files go: a local folder or a store URL (georest.storage)
 # --------------------------------------------------------------------------
 
 def default_out() -> pathlib.Path:
@@ -425,73 +426,9 @@ def default_out() -> pathlib.Path:
     return pathlib.Path(root) / "hrrr"
 
 
-_CLIENT = []
-
-
-def _storage_bucket(name):
-    """A Cloud Storage bucket, from one client per process (resolving
-    credentials takes seconds)."""
-    if not _CLIENT:
-        try:
-            from google.cloud import storage
-        except ImportError:
-            raise ImportError("Writing to gs:// needs google-cloud-storage: pip install google-cloud-storage") from None
-        # project=None: reading and writing objects needs no project, and
-        # looking one up is most of the client's start-up time
-        _CLIENT.append(storage.Client(project=None))
-    return _CLIENT[0].bucket(name)
-
-
-class Store:
-    """A local folder or a ``gs://bucket/prefix``: where an hour's file is,
-    whether it is there yet, and putting it there."""
-
-    def __init__(self, out):
-        text = str(out)
-        if text.startswith("s3://"):
-            raise ValueError("Writing HRRR files to s3:// is not supported yet; use a local folder or gs://.")
-        if text.startswith("gs://"):
-            name, _, prefix = text[len("gs://"):].partition("/")
-            self.bucket_name, self.prefix, self.root = name, prefix.strip("/"), None
-            self._bucket = None
-        else:
-            self.bucket_name, self.prefix, self.root = None, "", pathlib.Path(out)
-
-    @property
-    def bucket(self):
-        if self._bucket is None:
-            self._bucket = _storage_bucket(self.bucket_name)
-        return self._bucket
-
-    def key(self, name):
-        return f"{self.prefix}/{name}" if self.prefix else name
-
-    def path(self, name) -> str:
-        if self.root is not None:
-            return str(self.root / name)
-        return f"gs://{self.bucket_name}/{self.key(name)}"
-
-    def exists(self, name) -> bool:
-        if self.root is not None:
-            return (self.root / name).exists()
-        return self.bucket.blob(self.key(name)).exists()
-
-    def put(self, local, name):
-        if self.root is not None:
-            dst = self.root / name
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            part = dst.with_name(dst.name + ".part")
-            shutil.copyfile(local, part)
-            os.replace(part, dst)  # never a half-written file under the final name
-        else:
-            self.bucket.blob(self.key(name)).upload_from_filename(str(local))
-
-    def fetch(self, name, local):
-        """A local copy of a stored file."""
-        if self.root is not None:
-            return str(self.root / name)
-        self.bucket.blob(self.key(name)).download_to_filename(str(local))
-        return str(local)
+# A local folder or any store URL (gs://, s3://, az://, https://):
+# georest.storage, shared with lidar, WindNinja, GFS and the downscaling.
+from ..storage import Store  # noqa: E402,F401
 
 
 # --------------------------------------------------------------------------
@@ -744,8 +681,10 @@ def getHRRR(region, start, end, variables=None, out=None, hourStep=1, now=None, 
         variables: :data:`VARIABLES` keys, ``"wind"`` (``u`` and ``v``),
             or a list. Defaults to temperature, relative humidity, wind and
             gusts.
-        out: A local folder or ``"gs://bucket/prefix"``. Defaults to
-            :func:`default_out` (``$GEOREST_CACHE/hrrr``).
+        out: A local folder, a store URL prefix (``"gs://bucket/prefix"``,
+            ``"s3://bucket/prefix"``, ``"az://container/prefix"``) or a
+            :class:`georest.storage.Store`. Defaults to :func:`default_out`
+            (``$GEOREST_CACHE/hrrr``).
         hourStep: Take every Nth hour of the window.
         now: Override the clock (UTC), for replaying a past forecast.
         max_hours: Refuse windows with more hours than this.

@@ -347,7 +347,7 @@ def rasters(region, resolution=1.0, start=None, end=None, out=None, workers=4, v
             apart, so 10 m over a county reads far fewer than 1 m over a
             hillside.
         start, end: Only collections flown in this window.
-        out: A folder or ``"gs://bucket/prefix"`` for the rasters (default
+        out: A folder or any store URL (``"gs://bucket/prefix"``, ``"s3://..."``; see ``georest.storage``) for the rasters (default
             ``$GEOREST_CACHE/lidar``). Made once, then read.
         workers: Tiles read at once.
         verbose: Print what is read.

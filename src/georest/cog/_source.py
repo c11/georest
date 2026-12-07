@@ -161,6 +161,15 @@ def _resolution_m(ds) -> float:
     return res * unit
 
 
+def _store_env(src: str) -> dict:
+    from ..storage import gdal_env
+    if src.startswith(("gs://", "s3://", "az://", "abfs://")):
+        return gdal_env(src)
+    if src.startswith("/vsigs/"):
+        return gdal_env("gs://" + src[len("/vsigs/"):])
+    return {}
+
+
 class COGSource(Source):
     """A COG at ``src``: a local path, ``https://``, ``s3://``, ``gs://`` or a
     GDAL ``/vsi`` path. The file is checked once here (see
@@ -173,7 +182,9 @@ class COGSource(Source):
 
     def __init__(self, src, gdal_env=None, signer=None):
         self.src = str(src)
-        self.gdal_env = dict(gdal_env or {})
+        # a file in a store reads with the store's sign-in (georest.storage);
+        # settings given for the file replace it
+        self.gdal_env = dict(gdal_env) if gdal_env else _store_env(self.src)
         self._signer = signer
         self._expiry = None
         if signer is not None:
