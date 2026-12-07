@@ -323,6 +323,24 @@ class VectorSource:
             df = df[df.intersects(box(*bbox))]
         return df
 
+    def _archive_info(self) -> dict:
+        """A vector tile archive's description from its own metadata: GDAL
+        counts an archive's features tile by tile however it is asked (a
+        minute for a national one), so the count is left unknown (-1)."""
+        from .tilearchive import open_tiles
+        a = open_tiles(_strip_hint(self.src), storage_options=self.storage_options)
+        about, meta = a.info(), a.metadata()
+        layers = meta.get("vector_layers") or []
+        lyr = next((v for v in layers if v.get("id") == self.layer), layers[0] if layers else {})
+        types = {"number": "float64", "boolean": "bool", "string": "object"}
+        fields = {"mvt_id": "int64"}
+        fields.update({str(k): types.get(str(v).lower(), "object") for k, v in (lyr.get("fields") or {}).items()})
+        stats = next((t for t in (meta.get("tilestats") or {}).get("layers", []) if t.get("layer") == lyr.get("id")), {})
+        gtype = {"polygon": "MultiPolygon", "linestring": "MultiLineString", "point": "Point"}.get(
+            str(stats.get("geometry", "")).lower(), "Unknown")
+        return {"name": str(self.layer or lyr.get("id") or about["name"]), "fields": fields, "geometry_type": gtype,
+                "crs": "EPSG:3857", "bounds": [float(v) for v in about["bounds"]], "count": -1}
+
     def layers(self) -> list[str]:
         """The layers (tables) the source holds."""
         import pyogrio
@@ -333,10 +351,13 @@ class VectorSource:
         "bounds": [west, south, east, north] in degrees, "count"}``."""
         if self._info is None and self._arrow:
             self._info = self._arrow_info()
+        if self._info is None and _ext(self.src) in _ARCHIVES:
+            self._info = self._archive_info()
         if self._info is None:
             import pyogrio
             # a service is not counted or measured feature by feature (that pages through all of it)
-            whole = not _service(self.src)
+            # nor a tile archive (its features are spread over every tile of its deepest zoom)
+            whole = not _service(self.src) and _ext(self.src) not in (".pmtiles", ".mbtiles")
             i = self._run(pyogrio.read_info, self.path, layer=self.layer, force_feature_count=whole,
                           force_total_bounds=whole, **self._options())
             bounds = i.get("total_bounds")
