@@ -473,3 +473,17 @@ def test_a_date_slice_keeps_every_step_of_those_days(tmp_path):
     assert len(two.labels) == 2
     with pytest.raises(KeyError, match="no steps"):
         open_multidim(ds, "sst", select={"time": slice("2030-01-01", "2030-01-02")})
+
+
+def test_telling_what_a_layer_is_loads_no_raster_readers():
+    """classify runs on every addLayer: asking whether something is a data
+    cube must not import the COG and xarray readers (an environment without
+    them still maps GeoJSON)."""
+    import subprocess
+    import sys
+    code = ("import sys; from georest.view._inputs import classify; "
+            "classify({'type': 'Feature', 'properties': {}, 'geometry': {'type': 'Point', 'coordinates': [0, 0]}}); "
+            "classify('x.zarr'); "
+            "print(sorted(m for m in ('georest.cog', 'xarray', 'rio_tiler', 'georest.multidim._open') if m in sys.modules))")
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout.strip()
+    assert out == "[]"

@@ -45,8 +45,21 @@ You may obtain a copy of the License at
 MAX_READ_CHUNKS = 256
 
 from ._detect import is_multidim, kind_of  # noqa: E402
-from ._open import MAP_KEYS, ArrayCollection, from_dataset, open_for_map, open_multidim  # noqa: E402
-from ._source import ArraySource  # noqa: E402
+
+# The readers (xarray, and the COG code they share) load on first use:
+# georest.view asks is_multidim of every layer it is given, and that must
+# not load them (a machine without them still maps GeoJSON).
+_LAZY = {"MAP_KEYS": "._open", "ArrayCollection": "._open", "from_dataset": "._open", "open_for_map": "._open",
+         "open_multidim": "._open", "ArraySource": "._source"}
+
+
+def __getattr__(name):
+    if name in _LAZY:
+        import importlib
+        value = getattr(importlib.import_module(_LAZY[name], __name__), name)
+        globals()[name] = value
+        return value
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 __all__ = ["MAX_READ_CHUNKS", "ArrayCollection", "ArraySource", "MAP_KEYS", "from_dataset", "is_multidim", "kind_of",
            "open_for_map", "open_multidim"]
