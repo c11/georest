@@ -134,7 +134,8 @@ def _cached_copy(src: str, ext: str, storage_options=None) -> str:
 SMALL_FEATURES = 20000
 
 _CSV_OPTIONS = {"X_POSSIBLE_NAMES": "lon,longitude,long,lng,x,easting", "Y_POSSIBLE_NAMES": "lat,latitude,y,northing",
-                "GEOM_POSSIBLE_NAMES": "geometry,geom,wkt,the_geom", "KEEP_GEOM_COLUMNS": "NO"}
+                "GEOM_POSSIBLE_NAMES": "geometry,geom,wkt,the_geom", "KEEP_GEOM_COLUMNS": "NO",
+                "AUTODETECT_TYPE": "YES"}  # numbers and dates as numbers and dates, not text
 _ENV_LOCK = threading.Lock()
 
 
