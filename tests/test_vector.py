@@ -195,3 +195,15 @@ def test_a_remote_text_file_is_fetched_once_and_an_error_page_is_not_kept(tmp_pa
 def test_csv_with_non_ascii_text_reads_as_utf8(tmp_path):
     (tmp_path / "q.csv").write_text("place,lon,lat\n\"10 km NE of Ōtaki, New Zealand\",175.2,-40.7\n", encoding="utf-8")
     assert vector.read_vector(str(tmp_path / "q.csv"))["place"].iloc[0] == "10 km NE of Ōtaki, New Zealand"
+
+
+def test_csv_numbers_and_dates_are_typed_and_go_to_the_map(tmp_path):
+    (tmp_path / "q.csv").write_text("time,mag,lon,lat
+2026-12-01T10:00:00Z,2.5,-105.2,40.0
+"
+                                    "2026-12-02T11:30:00Z,3.1,-105.1,40.1
+")
+    df = vector.read_vector(str(tmp_path / "q.csv"))
+    assert df["mag"].dtype.kind == "f"
+    gj = vector._geojson(df)
+    assert gj["features"][0]["properties"]["time"].startswith("2026-12-01T10:00:00")

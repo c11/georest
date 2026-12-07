@@ -700,7 +700,9 @@ def _shape_from_degrees(geom, crs):
 
 def _geojson(df) -> dict:
     import json
-    return json.loads(df.to_json(drop_id=True, to_wgs84=True))
+    # dates and times as ISO text (GeoJSON has no date type)
+    return json.loads(df.to_json(drop_id=True, to_wgs84=True,
+                                 default=lambda v: v.isoformat() if hasattr(v, "isoformat") else str(v)))
 
 
 def open_vector(src: Any, layer: Any = None, gdal_env: dict | None = None,
