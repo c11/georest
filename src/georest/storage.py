@@ -49,7 +49,8 @@ import shutil
 import urllib.parse
 from typing import Any
 
-__all__ = ["Store", "upload", "download", "gdal_path", "gdal_env", "filesystem", "open_raster", "PROTOCOLS"]
+__all__ = ["Store", "upload", "download", "gdal_path", "gdal_env", "filesystem", "open_raster", "rasterio_env",
+           "PROTOCOLS"]
 
 #: the URL schemes a Store takes, and what each is
 PROTOCOLS = {
@@ -427,6 +428,31 @@ def open_raster(url: Any, storage_options: dict | None = None):
         with rasterio.open(s) as d:
             yield d
         return
-    with rasterio.Env(**gdal_env(s, storage_options)):
+    with rasterio_env(gdal_env(s, storage_options)):
         with rasterio.open(gdal_path(s)) as d:
             yield d
+
+
+#: AWS settings rasterio takes only through its AWS session, not as GDAL settings
+_AWS_SESSION_KEYS = {"AWS_ACCESS_KEY_ID": "aws_access_key_id", "AWS_SECRET_ACCESS_KEY": "aws_secret_access_key",
+                     "AWS_SESSION_TOKEN": "aws_session_token", "AWS_PROFILE": "profile_name",
+                     "AWS_REGION": "region_name"}
+
+
+def rasterio_env(env: dict | None = None, **more):
+    """A ``rasterio.Env`` with GDAL settings (``gdal_env``'s): AWS keys,
+    profile and region go through rasterio's AWS session, which is the only
+    way rasterio takes them; the rest (endpoints, headers) as GDAL settings."""
+    import rasterio
+    settings = {**dict(env or {}), **more}
+    session_args = {arg: settings.pop(k) for k, arg in _AWS_SESSION_KEYS.items() if k in settings}
+    unsigned = str(settings.get("AWS_NO_SIGN_REQUEST", "")).upper() == "YES"
+    if session_args or unsigned:
+        from rasterio.session import AWSSession
+        endpoint = settings.get("AWS_S3_ENDPOINT")
+        if endpoint:
+            session_args["endpoint_url"] = endpoint
+        if unsigned:
+            session_args["aws_unsigned"] = True
+        return rasterio.Env(session=AWSSession(**session_args), **settings)
+    return rasterio.Env(**settings)

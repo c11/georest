@@ -205,7 +205,8 @@ class COGSource(Source):
         return f"COGSource({self.src!r})"
 
     def _env(self):
-        return rasterio.Env(**{**GDAL_DEFAULTS, **self.gdal_env})
+        from ..storage import rasterio_env
+        return rasterio_env({**GDAL_DEFAULTS, **self.gdal_env})
 
     def _reader(self):
         self._fresh()

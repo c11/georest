@@ -245,12 +245,10 @@ class VectorSource:
         import numpy as np
         fs, path = self._fs_path()
         if _ext(self.src) in (".parquet", ".geoparquet"):
-            f = fs.open(path, "rb") if fs is not None else path
-            try:
-                return _parquet_rows(f, bbox, columns, ids)
-            finally:
-                if fs is not None:
-                    f.close()
+            def open_file():
+                return fs.open(path, "rb") if fs is not None else open(path, "rb")
+            key = (self.src, os.path.getmtime(path) if fs is None else None)
+            return _parquet_rows(open_file, key, bbox, columns, ids)
         f = fs.open(path, "rb") if fs is not None else path
         try:
             df = gpd.read_feather(f, columns=columns)
@@ -394,19 +392,61 @@ class VectorSource:
 _ARROW = (".parquet", ".geoparquet", ".arrow", ".arrows", ".feather")
 
 
-def _parquet_rows(f, bbox, columns, ids):
+#: row groups read from GeoParquet files, most recently used last, kept up to
+#: this many rows in all: a map panning over one area reads them once
+PARQUET_CACHE_ROWS = 4_000_000
+#: row groups fetched at once
+PARQUET_WORKERS = 8
+_PQ_META: dict = {}
+_PQ_GROUPS: "dict" = {}
+_PQ_LOCK = threading.Lock()
+
+
+def _parquet_meta(open_file, key):
+    """(metadata, arrow schema) of a Parquet file, read once per file."""
+    import pyarrow.parquet as pq
+    with _PQ_LOCK:
+        hit = _PQ_META.get(key)
+    if hit is None:
+        with open_file() as f:
+            pf = pq.ParquetFile(f)
+            hit = (pf.metadata, pf.schema_arrow)
+        with _PQ_LOCK:
+            _PQ_META[key] = hit
+    return hit
+
+
+def _row_group(open_file, key, md, g, cols):
+    """One row group's table (the columns asked for), from the cache or read."""
+    import pyarrow.parquet as pq
+    ck = (key, g, None if cols is None else tuple(cols))
+    with _PQ_LOCK:
+        t = _PQ_GROUPS.pop(ck, None)
+        if t is not None:
+            _PQ_GROUPS[ck] = t  # most recently used last
+            return t
+    with open_file() as f:
+        t = pq.ParquetFile(f, metadata=md).read_row_group(g, columns=cols)
+    with _PQ_LOCK:
+        _PQ_GROUPS[ck] = t
+        while len(_PQ_GROUPS) > 1 and sum(x.num_rows for x in _PQ_GROUPS.values()) > PARQUET_CACHE_ROWS:
+            _PQ_GROUPS.pop(next(iter(_PQ_GROUPS)))
+    return t
+
+
+def _parquet_rows(open_file, key, bbox, columns, ids):
     """Rows of a GeoParquet file as a GeoDataFrame indexed by row number,
     reading only the row groups a bbox (by the bbox covering column's
-    statistics) or a list of ids can be in."""
+    statistics) or a list of ids can be in, several at once, and keeping
+    recent ones for the next read."""
+    import concurrent.futures
     import json as _json
 
     import geopandas as gpd
     import numpy as np
-    import pyarrow.parquet as pq
     import shapely
-    pf = pq.ParquetFile(f)
-    md = pf.metadata
-    geo = _json.loads((pf.schema_arrow.metadata or {}).get(b"geo", b"{}") or b"{}")
+    md, schema = _parquet_meta(open_file, key)
+    geo = _json.loads((schema.metadata or {}).get(b"geo", b"{}") or b"{}")
     gcol = geo.get("primary_column", "geometry")
     meta = (geo.get("columns") or {}).get(gcol, {})
     cover = (meta.get("covering") or {}).get("bbox")
@@ -430,13 +470,25 @@ def _parquet_rows(f, bbox, columns, ids):
                                       or stats["ymax"][1] < bbox[1] or stats["ymin"][0] > bbox[3]):
                 keep.append(g)
         groups = keep
-    names = pf.schema_arrow.names
+    names = schema.names
     cols = None
     if columns is not None:
         cols = [c for c in dict.fromkeys(list(columns) + [gcol]) if c in names]
+        if bbox is not None and cover and cover["xmin"][0] in names:
+            cols.append(cover["xmin"][0])  # the bbox column: rows are filtered before their geometry is decoded
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(PARQUET_WORKERS, len(groups)))) as pool:
+        tables = list(pool.map(lambda g: _row_group(open_file, key, md, g, cols), groups))
     frames = []
-    for g in groups:
-        t = pf.read_row_group(g, columns=cols)
+    for g, t in zip(groups, tables):
+        rows = None
+        if bbox is not None and cover and cover["xmin"][0] in t.column_names:
+            import pyarrow.compute as pc
+            box = t.column(cover["xmin"][0]).combine_chunks()
+            part = {k: box.field(v[1]) for k, v in cover.items()}
+            keep = pc.invert(pc.or_(pc.or_(pc.less(part["xmax"], bbox[0]), pc.greater(part["xmin"], bbox[2])),
+                                    pc.or_(pc.less(part["ymax"], bbox[1]), pc.greater(part["ymin"], bbox[3]))))
+            rows = np.nonzero(keep.to_numpy(zero_copy_only=False))[0]
+            t = t.take(rows)
         df = t.drop([gcol]).to_pandas() if gcol in t.column_names else t.to_pandas()
         geom = t.column(gcol)
         if str(geom.type) in ("binary", "large_binary") or meta.get("encoding", "WKB").upper() == "WKB":
@@ -444,10 +496,10 @@ def _parquet_rows(f, bbox, columns, ids):
         else:
             gs = gpd.GeoSeries.from_arrow(geom).values
         df = gpd.GeoDataFrame(df.drop(columns=["bbox"], errors="ignore"), geometry=gs, crs=_parquet_crs(meta))
-        df.index = np.arange(starts[g], starts[g] + len(df))
+        df.index = starts[g] + (rows if rows is not None else np.arange(len(df)))
         frames.append(df)
     if not frames:
-        empty = pf.schema_arrow.empty_table()
+        empty = schema.empty_table()
         df = empty.drop([gcol]).to_pandas().drop(columns=["bbox"], errors="ignore")
         if cols is not None:
             df = df[[c for c in cols if c != gcol and c in df.columns]]

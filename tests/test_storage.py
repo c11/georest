@@ -199,3 +199,24 @@ def test_a_stores_options_stay_with_its_urls():
     env = storage.gdal_env("s3://kept-bucket/runs/a/chm.tif")
     assert env["AWS_S3_ENDPOINT"] == "127.0.0.1:9999"
     assert "AWS_S3_ENDPOINT" not in storage.gdal_env("s3://other-bucket/a.tif")
+
+
+def test_gdal_reads_an_s3_compatible_store_with_keys_given(tmp_path, s3_endpoint):
+    """Keys given as storage options reach GDAL through rasterio's AWS
+    session (rasterio refuses them as plain GDAL settings)."""
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+    import s3fs
+    opts = {"endpoint_url": s3_endpoint, "key": "given", "secret": "given"}
+    s3fs.S3FileSystem(key="given", secret="given", client_kwargs={"endpoint_url": s3_endpoint}).mkdir("keyed")
+    tif = tmp_path / "k.tif"
+    with rasterio.open(tif, "w", driver="GTiff", width=2, height=2, count=1, dtype="uint8", crs="EPSG:4326",
+                       transform=from_origin(0, 2, 1, 1)) as d:
+        d.write(np.array([[[1, 2], [3, 4]]], dtype="uint8"))
+    st = storage.Store("s3://keyed/r", storage_options=opts)
+    st.put(tif, "k.tif")
+    with storage.open_raster(st.path("k.tif")) as d:
+        assert d.read(1)[1, 1] == 4
+    from georest.cog import COGSource
+    assert COGSource(st.path("k.tif")).describe().bands

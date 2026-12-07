@@ -125,7 +125,8 @@ def checked_path(src, gdal_env=None) -> str:
     remote = is_remote(src)
     if not remote and not os.path.exists(path):
         raise FileNotFoundError(f"No file at {src}.")
-    with rasterio.Env(**{**GDAL_DEFAULTS, **env}):
+    from ..storage import rasterio_env
+    with rasterio_env({**GDAL_DEFAULTS, **env}):
         with rasterio.open(path) as ds:
             if ds.crs is None:
                 raise ValueError(f"{src} has no coordinate system, so it cannot be placed on a map. Give it one "
