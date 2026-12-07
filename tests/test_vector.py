@@ -240,3 +240,19 @@ def test_reading_an_area_of_geoparquet_with_no_bbox_column_says_it_reads_all_of_
     with pytest.warns(UserWarning, match="no bounding box column"):
         got = vector.read_vector(path, bbox=(-105.31, 39.99, -105.285, 40.015))
     assert len(got) == 1
+
+
+def test_an_ogc_api_features_services_collections_can_be_searched(monkeypatch):
+    from georest.cloud import _http
+    doc = {"collections": [
+        {"id": "monitoring-locations", "title": "Monitoring locations", "description": "USGS water sites",
+         "extent": {"spatial": {"bbox": [[-180, -90, 180, 90]]}}},
+        {"id": "daily", "title": "Daily values", "description": "Daily statistics of water data"}]}
+    asked = []
+    monkeypatch.setattr(_http, "fetch_json", lambda url, params=None, **k: asked.append((url, params)) or doc)
+    df = vector.ogc_collections("https://api.example.gov/ogcapi/v0", "monitoring")
+    assert asked[0] == ("https://api.example.gov/ogcapi/v0/collections", {"f": "json"})
+    assert list(df["id"]) == ["monitoring-locations"]
+    assert df["url"].iloc[0] == "https://api.example.gov/ogcapi/v0/collections/monitoring-locations"
+    assert vector.is_vector(df["url"].iloc[0])
+    assert len(vector.ogc_collections("https://api.example.gov/ogcapi/v0")) == 2

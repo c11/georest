@@ -51,7 +51,8 @@ from typing import Any
 
 from . import storage
 
-__all__ = ["VectorSource", "open_vector", "read_vector", "write_vector", "is_vector", "EXTENSIONS", "WRITERS",
+__all__ = ["VectorSource", "open_vector", "read_vector", "write_vector", "is_vector", "ogc_collections", "EXTENSIONS",
+           "WRITERS",
            "SMALL_FEATURES"]
 
 #: file extensions read as vectors, and what each is
@@ -803,3 +804,25 @@ def write_vector(data: Any, dest: Any, storage_options: dict | None = None, laye
 def _split(dest: str, storage_options):
     parent, _, name = dest.replace("\\", "/").rstrip("/").rpartition("/")
     return storage.Store(parent or ".", storage_options), name
+
+
+def ogc_collections(api: str, query: str = "") -> Any:
+    """The collections of an OGC API Features service, searched by words in
+    their ids, titles and descriptions: ``id``, ``title``, ``description``
+    and ``url`` (the collection's address, which ``Map.addLayer``,
+    ``open_vector`` and ``read_vector`` take)."""
+    import pandas as pd
+
+    from .cloud import _http
+    root = str(api).rstrip("/")
+    if root.endswith("/collections"):
+        root = root[: -len("/collections")]
+    doc = _http.fetch_json(root + "/collections", {"f": "json"})
+    words = [w.lower() for w in str(query).split() if w]
+    rows = []
+    for c in doc.get("collections") or []:
+        text = " ".join(str(c.get(k) or "") for k in ("id", "title", "description")).lower()
+        if all(w in text for w in words):
+            rows.append({"id": c.get("id"), "title": c.get("title"), "description": c.get("description"),
+                         "url": f"{root}/collections/{c.get('id')}"})
+    return pd.DataFrame(rows, columns=["id", "title", "description", "url"])
