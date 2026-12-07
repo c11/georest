@@ -198,11 +198,8 @@ def test_csv_with_non_ascii_text_reads_as_utf8(tmp_path):
 
 
 def test_csv_numbers_and_dates_are_typed_and_go_to_the_map(tmp_path):
-    (tmp_path / "q.csv").write_text("time,mag,lon,lat
-2026-12-01T10:00:00Z,2.5,-105.2,40.0
-"
-                                    "2026-12-02T11:30:00Z,3.1,-105.1,40.1
-")
+    rows = ["time,mag,lon,lat", "2026-12-01T10:00:00Z,2.5,-105.2,40.0", "2026-12-02T11:30:00Z,3.1,-105.1,40.1"]
+    (tmp_path / "q.csv").write_text("".join(row + chr(10) for row in rows))
     df = vector.read_vector(str(tmp_path / "q.csv"))
     assert df["mag"].dtype.kind == "f"
     gj = vector._geojson(df)
