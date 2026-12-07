@@ -115,7 +115,7 @@ def classify(obj, missing_tif_as_asset=False):
         return "multidim", obj
     # a portal search result: a dict with a url, whose "type" (if any) is
     # the item's ("Map Service"), not a GeoJSON type
-    if isinstance(obj, dict) and obj.get("data_url") and not obj.get("url"):
+    if isinstance(obj, dict) and obj.get("data_url"):
         # a portal search result for a file (a shapefile, CSV, KML, GeoJSON)
         from ..esri.portal import FILE_TYPES
         name = str((obj.get("_raw") or {}).get("name") or "").lower()

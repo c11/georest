@@ -256,3 +256,27 @@ def test_an_ogc_api_features_services_collections_can_be_searched(monkeypatch):
     assert df["url"].iloc[0] == "https://api.example.gov/ogcapi/v0/collections/monitoring-locations"
     assert vector.is_vector(df["url"].iloc[0])
     assert len(vector.ogc_collections("https://api.example.gov/ogcapi/v0")) == 2
+
+
+def test_a_zip_with_its_data_in_a_folder_opens(tmp_path, plots):
+    vector.write_vector(plots, str(tmp_path / "plots.shp"))
+    z = tmp_path / "trails.zip"
+    with zipfile.ZipFile(z, "w") as zf:
+        for f in tmp_path.glob("plots.*"):
+            if f.suffix != ".zip":
+                zf.write(f, f"ANF_Trails/{f.name}")
+    assert vector.open_vector(str(z)).info()["count"] == 9
+
+
+def test_a_portal_kml_item_with_a_url_still_opens_as_a_file():
+    from georest.view._inputs import classify
+    hit = {"id": "k1", "title": "Trails", "type": "KML", "url": "https://www.arcgis.com/sharing/rest/content/items/k1/data",
+           "data_url": "https://www.arcgis.com/sharing/rest/content/items/k1/data", "_raw": {"name": "trails.kmz"}}
+    assert classify(hit) == ("vector", "https://www.arcgis.com/sharing/rest/content/items/k1/data?georest_format=.kmz")
+
+
+def test_a_kmz_opens(tmp_path, plots):
+    vector.write_vector(plots, str(tmp_path / "doc.kml"))
+    with zipfile.ZipFile(tmp_path / "plots.kmz", "w") as zf:
+        zf.write(tmp_path / "doc.kml", "doc.kml")
+    assert vector.open_vector(str(tmp_path / "plots.kmz")).info()["count"] == 9

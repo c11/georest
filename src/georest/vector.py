@@ -125,9 +125,40 @@ def _cached_copy(src: str, ext: str, storage_options=None) -> str:
         os.replace(part, local)
     with open(local, "rb") as f:
         zipped = f.read(2) == b"PK"
-    if ext == ".kmz" or zipped:  # a KMZ (or a zip named .kml): read inside the zip
-        return "/vsizip/" + local
+    if ext == ".kmz":
+        return local  # GDAL's KML driver reads a KMZ itself
+    if zipped:  # a zip named for what is inside it (a .kml that is a KMZ, a .geojson zipped)
+        if ext == ".kml":
+            os.replace(local, local[:-4] + ".kmz") if not os.path.exists(local[:-4] + ".kmz") else None
+            return local[:-4] + ".kmz"
+        return _in_zip(local)
     return local
+
+
+#: what GDAL opens inside a zip, first found first
+_IN_ZIP = (".shp", ".gpkg", ".geojson", ".json", ".kml", ".gml", ".fgb", ".csv", ".gpx")
+
+
+def _in_zip(path: str) -> str:
+    """The GDAL path of a zip's data: the zip itself when the data is at its
+    root, else the first shapefile (or other dataset, or File Geodatabase
+    folder) inside, in whatever folder (a zip often holds one)."""
+    path = path[len("/vsizip/"):] if path.startswith("/vsizip/") else path
+    if "://" in path or path.startswith("/vsi") or not os.path.isfile(path):
+        return "/vsizip/" + path
+    import zipfile
+    try:
+        names = zipfile.ZipFile(path).namelist()
+    except zipfile.BadZipFile:
+        return "/vsizip/" + path
+    gdb = sorted({n.split(".gdb/")[0] + ".gdb" for n in names if ".gdb/" in n.lower()})
+    if gdb:
+        return f"/vsizip/{path}/{gdb[0]}"
+    for ext in _IN_ZIP:
+        hits = sorted(n for n in names if n.lower().endswith(ext) and not n.startswith("__MACOSX"))
+        if hits:
+            return "/vsizip/" + path if "/" not in hits[0] else f"/vsizip/{path}/{hits[0]}"
+    return "/vsizip/" + path
 
 
 #: a layer with at most this many features goes to the map whole (GeoJSON);
@@ -197,10 +228,8 @@ def _gdal_path(src: str) -> str:
     path = storage.gdal_path(s) if "://" in s else s
     ext = _ext(s)
     if ext == ".zip":
-        return "/vsizip/" + path if not path.startswith("/vsizip/") else path
-    if ext == ".kmz":
-        return "/vsizip/" + path
-    return path
+        return _in_zip(path)
+    return path  # a KMZ is read by GDAL's KML driver itself
 
 
 class VectorSource:
