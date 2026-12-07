@@ -170,3 +170,22 @@ def test_a_large_geoparquet_reads_only_the_row_groups_in_view(tmp_path, monkeypa
     monkeypatch.setattr(pq.ParquetFile, "read_row_group", lambda self, g, **k: read.append(g) or real(self, g, **k))
     got = vector.read_vector(path, bbox=(-101, 44, -100, 45))
     assert len(got) > 0 and len(read) <= 2
+
+
+def test_a_remote_text_file_is_fetched_once_and_an_error_page_is_not_kept(tmp_path, monkeypatch):
+    from georest.cloud import _http
+    monkeypatch.setenv("GEOREST_CACHE", str(tmp_path))
+    calls = []
+
+    def fake(url, headers=None, **k):
+        calls.append(url)
+        if "missing" in url:
+            raise _http.CloudError(f"Request failed (404): {url}", status=404)
+        return b"name,lon,lat\na,-105.2,40.0\n"
+    monkeypatch.setattr(_http, "_request", fake)
+    src = vector.open_vector("https://example.test/pts.csv")
+    assert src.info()["count"] == 1 and vector.open_vector("https://example.test/pts.csv").info()["count"] == 1
+    assert calls == ["https://example.test/pts.csv"]
+    with pytest.raises(_http.CloudError, match="404"):
+        vector.open_vector("https://example.test/missing.csv").info()
+    assert len(list((tmp_path / "vector").glob("*.csv"))) == 1  # pts.csv only: no error page kept

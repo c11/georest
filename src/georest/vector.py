@@ -76,6 +76,43 @@ WRITERS = {
     ".arrow": ("Arrow", {}), ".feather": ("Arrow", {}),
 }
 
+#: formats with no partial reads: a remote one is fetched once and read locally
+WHOLE_FILE = (".csv", ".kml", ".kmz", ".gpx", ".geojson", ".json", ".geojsonl", ".geojsons", ".ndgeojson", ".gml")
+
+
+def _cached_copy(src: str, ext: str, storage_options=None) -> str:
+    """A local copy of a remote file (fetched once per URL, kept in
+    $GEOREST_CACHE/vector)."""
+    import hashlib
+    root = os.environ.get("GEOREST_CACHE") or os.path.join(os.path.expanduser("~"), ".cache", "georest")
+    local = os.path.join(root, "vector", hashlib.sha1(src.encode()).hexdigest()[:16] + ext)
+    if not os.path.exists(local):
+        os.makedirs(os.path.dirname(local), exist_ok=True)
+        clean = _strip_hint(src)
+        part = local + ".part"
+        if clean.startswith(("http://", "https://")):
+            from .cloud._http import _request  # raises on an HTTP error, so no error page is kept as the file
+            body = _request(clean, headers={"Accept": "*/*"})
+            with open(part, "wb") as out:
+                out.write(body)
+        else:
+            parent, _, name = clean.rpartition("/")
+            storage.Store(parent, storage_options).fetch(name, part)
+        with open(part, "rb") as f:
+            magic = f.read(2)
+        if magic == bytes([0x1F, 0x8B]):  # sent gzipped: kept unpacked
+            import gzip
+            with gzip.open(part, "rb") as f, open(part + ".unzipped", "wb") as out:
+                out.write(f.read())
+            os.replace(part + ".unzipped", part)
+        os.replace(part, local)
+    with open(local, "rb") as f:
+        zipped = f.read(2) == b"PK"
+    if ext == ".kmz" or zipped:  # a KMZ (or a zip named .kml): read inside the zip
+        return "/vsizip/" + local
+    return local
+
+
 #: a layer with at most this many features goes to the map whole (GeoJSON);
 #: more are served one view at a time
 SMALL_FEATURES = 20000
@@ -167,10 +204,25 @@ class VectorSource:
         self.storage_options = dict(storage_options or {})
         self.gdal_env = dict(gdal_env) if gdal_env else (
             storage.gdal_env(self.src, self.storage_options) if "://" in self.src and not _service(self.src) else {})
-        self.path = _gdal_path(self.src)
+        self._path = None
         if not _service(self.src) and "://" not in self.src and not os.path.exists(self.src):
             raise FileNotFoundError(f"No file at {self.src}.")
         self._info = None
+
+    @property
+    def path(self) -> str:
+        """The path GDAL reads. A remote file in a format with no partial reads
+        (CSV, KML, GPX, GeoJSON) is fetched once into the cache and read there;
+        cloud-native formats are read in place."""
+        if self._path is None:
+            ext = _ext(self.src)
+            if "://" in self.src and not _service(self.src) and ext in WHOLE_FILE:
+                self._path = _cached_copy(self.src, ext, self.storage_options)
+            else:
+                self._path = _gdal_path(self.src)
+            if ext == ".csv" and not self._path.upper().startswith("CSV:"):
+                self._path = "CSV:" + self._path
+        return self._path
 
     def __repr__(self):
         return f"VectorSource({self.src!r})"
@@ -283,8 +335,10 @@ class VectorSource:
             self._info = self._arrow_info()
         if self._info is None:
             import pyogrio
-            i = self._run(pyogrio.read_info, self.path, layer=self.layer, force_feature_count=True,
-                          force_total_bounds=True, **self._options())
+            # a service is not counted or measured feature by feature (that pages through all of it)
+            whole = not _service(self.src)
+            i = self._run(pyogrio.read_info, self.path, layer=self.layer, force_feature_count=whole,
+                          force_total_bounds=whole, **self._options())
             bounds = i.get("total_bounds")
             crs = i.get("crs")
             if bounds is not None and crs and not _is_wgs84(crs):
