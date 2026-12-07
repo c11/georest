@@ -173,3 +173,22 @@ def test_the_fields_hover_shows_are_fetched_with_a_served_layer(plots_path):
     layer, _ = _served(plots_path, {"hoverFields": ["forest", "acres"], "outFields": ["plot"]})
     assert layer["viz"]["esri"]["outFields"] == ["plot", "forest", "acres"]
     assert layer["viz"]["hoverFields"] == ["forest", "acres"]
+
+
+def test_add_select_layer_takes_geojson_and_vector_files(plots_path):
+    m = mapper()
+    m.addSelectLayer(plots_path, {"selectLayerNameProperty": "forest"}, "Plots to pick")
+    layer = m._doc["layers"][-1]
+    assert layer["type"] == "geojson" and layer["name"] == "Plots to pick"
+    assert layer["viz"]["selectLayer"] is True and layer["viz"]["selectLayerNameProperty"] == "forest"
+    assert len(layer["source"]["geojson"]["features"]) == 9
+    assert ["showSelectLayerAreaCharting"] in m._doc["commands"]
+
+
+def test_a_select_layer_is_picked_from_whole_features(plots_path, monkeypatch):
+    monkeypatch.setattr(vector, "SMALL_FEATURES", 5)
+    m = mapper()
+    with pytest.raises(ValueError, match="where"):
+        m.addSelectLayer(plots_path, {}, "Too many to pick")
+    m.addSelectLayer(plots_path, {"where": "acres < 3"}, "Some")
+    assert len(m._doc["layers"][-1]["source"]["geojson"]["features"]) == 3

@@ -408,10 +408,22 @@ export function createAreaSources(engine, store, charter, opts = {}) {
       return null;
     }
     const still = opToken("select");
-    const fc = await q.selectionCollection();
+    // the picked outlines, for the layers charted without Earth Engine
+    const features = sel.flatMap((x) => x.features || []);
+    const geojson = features.length ? { type: "FeatureCollection", features } : null;
+    // Earth Engine's geometry only when an Earth Engine layer charts (and an
+    // Earth Engine select layer's selection needs it)
+    const geojsonLayer = (x) => {
+      const l = store.get().layers.find((y) => y.id === x.layerId);
+      return !!l && l.kind !== "select" && !!(x.features && x.features.length);
+    };
+    const fromEE = sel.some((x) => !geojsonLayer(x));
+    const fc = fromEE
+      ? await q.selectionCollection()
+      : () => ee.FeatureCollection(features.map((f) => ee.Feature(f.geometry)));
     if (!still()) return null;
     const areaM2 = sel.every((x) => x.areaM2 !== null && x.areaM2 !== undefined) ? sel.reduce((a, x) => a + x.areaM2, 0) : null;
-    return run({ geometry: fc, label: sel.map((x) => x.label).join(", "), extra: { source: "select", areaM2 } });
+    return run({ geometry: fc, label: sel.map((x) => x.label).join(", "), extra: { source: "select", areaM2, geojson } });
   }
 
   // ---- reacting to the store ----

@@ -5,7 +5,7 @@
 // "Show as" switches and a settings panel (layers to chart, Sankey
 // transition periods: port of area-charting.js populateChartLayerSelect and
 // 2templates.js setupTransitionPeriodUI). Names are set as text.
-import { isChartOnly } from "../util.js";
+import { isChartOnly, isSelectLayer } from "../util.js";
 import { UPLOAD_ACCEPT } from "../engine/areasources.js";
 import { chartJobs, currentDefaults, insertPeriod, normalizePeriods, parsePeriodText, periodText, removePeriod, sankeyLayers, validatePeriods, yearRange } from "../engine/areachart.js";
 
@@ -42,7 +42,7 @@ export function toolAvailability(s) {
     query: s.layers.some((l) => l.queryable),
   };
 }
-export const hasSelectLayers = (s) => s.layers.some((l) => l.kind === "select");
+export const hasSelectLayers = (s) => s.layers.some((l) => isSelectLayer(l));
 
 // Transition periods in the url (the original's urlParams.transitionChartingYears).
 export const PERIODS_PARAM = "transitionChartingYears";

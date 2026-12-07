@@ -168,9 +168,10 @@ def test_center_object_on_an_earth_engine_object_points_to_geeviz():
         mapper().centerObject(Fake())
 
 
-def test_select_layers_and_lists_say_not_yet():
-    with pytest.raises(NotImplementedError, match="not supported yet"):
-        mapper().addSelectLayer(SQUARE)
+def test_select_layers_take_geojson_and_lists_say_not_yet():
+    m = mapper()
+    m.addSelectLayer(SQUARE)
+    assert m._doc["layers"][-1]["viz"]["selectLayer"] is True
     with pytest.raises(NotImplementedError, match="time-enabled ArcGIS service"):
         mapper().addTimeLapse([SQUARE])
     with pytest.raises(ValueError, match="feature layer"):

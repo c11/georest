@@ -8,7 +8,7 @@
 // change rebuilds the results from the cached raw reduction with no Earth
 // Engine call. A new area takes a new request token: answers for an older
 // area are dropped. Never touches the DOM or Google Maps.
-import { isChartOnly } from "../util.js";
+import { isChartOnly, isSelectLayer } from "../util.js";
 import { AREA_FORMAT_DICT, SPLIT_STR, areaChartInputs, getObjInfo, parseReduction, reducerName, zonalStats } from "./charts.js";
 import { SANKEY_MIN_PERCENTAGE, buildSankeyFromHistogram, ensureHexColor, formatPeriod, periodSpan, prepareSankeyData } from "./sankey.js";
 import { evaluateAsync, getObjType } from "./viz.js";
@@ -88,7 +88,7 @@ export function chartJobs(s) {
   const choices = s.chartChoices || {};
   const jobs = [];
   listOrder(s).forEach((layer) => {
-    if (!layer.chartable || layer.kind === "select") return;
+    if (!layer.chartable || isSelectLayer(layer)) return;
     const chosen = isChartOnly(layer) ? (given(choices[layer.id]) ? !!choices[layer.id] : !!layer.visible) : layer.visible && choices[layer.id] !== false;
     if (!chosen) return;
     const params = chartParams(layer);
@@ -325,7 +325,7 @@ export function validatePeriods(periods, range = null) {
 
 // Layers that draw Sankey charts (chartable, sankey on).
 export function sankeyLayers(s) {
-  return s.layers.filter((l) => l.chartable && l.kind !== "select" && chartParams(l).sankey);
+  return s.layers.filter((l) => l.chartable && !isSelectLayer(l) && chartParams(l).sankey);
 }
 
 // The valid year range for transition periods: the union of the years of

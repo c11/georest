@@ -1074,8 +1074,44 @@ class mapper:
         return frames
 
     def addSelectLayer(self, obj, viz=None, name=None):
-        raise NotImplementedError("addSelectLayer for GeoJSON and ArcGIS layers is not supported yet; add the "
-                                  "layer with addLayer and chart a drawn or uploaded area.")
+        """Polygons to pick as Chart area's area: with **Chart area** and its
+        **Select** source, clicking a polygon of this layer selects it (click
+        more to add them), and every chartable layer is charted over the
+        selected polygons. ``obj`` is anything ``addLayer`` takes as vectors:
+        GeoJSON, a table with a geometry column, or a vector file or service
+        anywhere (read whole: at most ``georest.vector.SMALL_FEATURES``
+        features; filter with ``viz["where"]``).
+
+        ``viz``: ``selectLayerNameProperty`` (the field that names a selected
+        polygon in the chart's title; default its name field), and the
+        styling keys of a GeoJSON layer (outlined by default)."""
+        viz = dict(viz or {})
+        viz.setdefault("strokeColor", "ffd400")
+        viz.setdefault("strokeWeight", 2)
+        viz.setdefault("fillOpacity", 0)
+        kind, value = classify(obj)
+        if kind == "vector":
+            from .. import vector
+            opts = {k: viz.pop(k) for k in ("layer", "storage_options", "gdal") if k in viz}
+            src = vector.open_vector(value, layer=opts.get("layer"), gdal_env=opts.get("gdal"),
+                                     storage_options=opts.get("storage_options"))
+            where = viz.pop("where", None)
+            count = src.info()["count"]
+            if not where and not 0 <= count <= vector.SMALL_FEATURES:
+                raise ValueError(f"{src.info()['name']} has {'more than ' if count < 0 else ''}"
+                                 f"{max(count, vector.SMALL_FEATURES):,} features: a select layer is read whole, "
+                                 f"so pick at most {vector.SMALL_FEATURES:,} with viz['where'].")
+            obj = vector._geojson(src.read(where=where) if where else src.read())
+            if len(obj["features"]) > vector.SMALL_FEATURES:
+                raise ValueError(f"{len(obj['features']):,} features pass that where; a select layer holds at most "
+                                 f"{vector.SMALL_FEATURES:,}.")
+            name = name or src.info()["name"]
+        elif kind not in (None, "geojson"):
+            raise ValueError("addSelectLayer takes GeoJSON, a table with a geometry column, or a vector file or "
+                             "service (for Earth Engine features, use geeViz).")
+        viz["selectLayer"] = True
+        self.addLayer(obj, viz, name or "Select layer")
+        self._cmd("showSelectLayerAreaCharting")
 
     def addAreaChartLayer(self, url_or_result, viz=None, name=None):
         """An ArcGIS image or feature service charted by Chart area, not drawn."""

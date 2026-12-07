@@ -10,6 +10,10 @@ export const isTimelapse = (layer) => !!layer && isTimelapseKind(layer.kind);
 // area-chart-only layer, or an ArcGIS layer added with chartOnly.
 export const isChartOnly = (layer) => !!layer && (layer.kind === "areaChartOnly" || !!layer.chartOnly);
 
+// A layer whose features are picked as Chart area's area (Select): Earth
+// Engine's select layers, and GeoJSON layers flagged selectLayer.
+export const isSelectLayer = (layer) => !!layer && (layer.kind === "select" || !!(layer.viz && layer.viz.selectLayer));
+
 export function escapeText(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) => ESCAPES[c]);
 }
