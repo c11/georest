@@ -230,3 +230,13 @@ def test_concurrent_reads_of_a_row_group_fetch_it_once(tmp_path, plots, monkeypa
     for t in threads:
         t.join()
     assert len(reads) == 1
+
+
+def test_reading_an_area_of_geoparquet_with_no_bbox_column_says_it_reads_all_of_it(tmp_path, plots):
+    import pyarrow.parquet as pq
+    path = str(tmp_path / "plain.parquet")
+    plots.to_parquet(path)  # geopandas' default: no bbox covering column
+    pq.write_table(pq.read_table(path), path, row_group_size=3)
+    with pytest.warns(UserWarning, match="no bounding box column"):
+        got = vector.read_vector(path, bbox=(-105.31, 39.99, -105.285, 40.015))
+    assert len(got) == 1

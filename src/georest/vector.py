@@ -580,7 +580,14 @@ def _parquet_rows(open_file, key, bbox, columns, ids):
     if ids is not None:
         want = np.asarray(sorted(set(ids)), dtype=np.int64)
         groups = sorted({int(np.searchsorted(starts, i, side="right") - 1) for i in want if 0 <= i < starts[-1]})
-    elif bbox is not None and cover:
+    elif bbox is not None and not cover and md.num_row_groups > 1:
+        import warnings
+        size = sum(md.row_group(i).total_byte_size for i in range(md.num_row_groups))
+        warnings.warn(f"This GeoParquet has no bounding box column (a 'covering'), so reading one area reads all "
+                      f"{md.num_row_groups:,} row groups (about {size / 1e9:.1f} GB uncompressed). Rewrite it with "
+                      "georest.vector.write_vector, which adds one, or use the dataset's PMTiles or partitioned "
+                      "files for maps.", UserWarning, stacklevel=4)
+    if ids is None and bbox is not None and cover:
         paths = {k: ".".join(v) for k, v in cover.items()}
         keep = []
         for g in groups:

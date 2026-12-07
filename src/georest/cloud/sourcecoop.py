@@ -180,3 +180,55 @@ def search(query: str = "", *, bbox: Any = None, max_items: int = 50,
     df = frame((row for _, row in scored[:int(max_items)]), _COLUMNS)
     df.attrs["total"] = len(scored)
     return df
+
+
+#: where Source Cooperative's files are, read as an S3-compatible store
+DATA_HOST = "https://data.source.coop"
+
+
+def _data_fs():
+    import fsspec
+    return fsspec.filesystem("s3", anon=True, client_kwargs={"endpoint_url": DATA_HOST})
+
+
+def files(dataset: Any, pattern: str | None = None) -> Any:
+    """A dataset's files: ``path`` (within the dataset), ``url`` (its
+    address on data.source.coop, which ``Map.addLayer`` and the georest
+    readers take), ``size_mb``, and ``opens_as`` (what georest opens it as:
+    "geoparquet", "flatgeobuf", "cog", "pmtiles-vector", ... or None).
+
+    Args:
+        dataset: A dataset id (``"cboettig/padus"``) or a row of
+            :func:`search`.
+        pattern: Only files matching this pattern (``"*.parquet"``,
+            ``"2024/*"``), as ``fnmatch`` reads it.
+    """
+    import fnmatch
+
+    import pandas as pd
+
+    from ._formats import opens_as
+    if isinstance(dataset, str):
+        ds = dataset.strip("/")
+    else:
+        get = dataset.get if hasattr(dataset, "get") else (lambda k, d=None: getattr(dataset, k, d))
+        ds = str(get("id") or "").strip("/")
+        url = str(get("data_url") or "")
+        if url.startswith(DATA_HOST):
+            ds = url[len(DATA_HOST):].strip("/") or ds
+    if not ds:
+        raise ValueError("files takes a dataset id (account/product) or a row of sourcecoop.search.")
+    fs = _data_fs()
+    found = fs.find(ds, detail=True)
+    rows = []
+    for key, info in sorted(found.items()):
+        key = str(key).lstrip("/")
+        path = key[len(ds):].lstrip("/") if key.startswith(ds) else key
+        if pattern and not fnmatch.fnmatch(path, pattern):
+            continue
+        url = f"{DATA_HOST}/{key}"
+        rows.append({"path": path, "url": url, "size_mb": round(float(info.get("size") or 0) / 1e6, 3),
+                     "opens_as": opens_as({"href": url})})
+    df = pd.DataFrame(rows, columns=["path", "url", "size_mb", "opens_as"])
+    df["opens_as"] = df["opens_as"].astype(object).where(df["opens_as"].notna(), None)
+    return df

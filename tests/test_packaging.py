@@ -164,7 +164,8 @@ class TestNoThirdPartyImports(unittest.TestCase):
     #: cloud returns DataFrames; pandas is imported inside functions.
     #: find_collections asks several catalogs at once (concurrent.futures);
     #: coverage samples footprints with numpy (pandas brings it).
-    CLOUD_EXTRA = {"pandas", "concurrent", "numpy"}
+    #: sourcecoop.files lists a dataset's files through fsspec (data.source.coop speaks S3).
+    CLOUD_EXTRA = {"pandas", "concurrent", "numpy", "fsspec", "fnmatch"}
     #: weather (hrrr, windninja, downscale): GRIB2 and COGs with rasterio;
     #: google-cloud-storage only to write gs://, IPython only for the
     #: notebook status bar, both inside functions

@@ -313,6 +313,12 @@ def _neutralize_free_text(text: str) -> str:
         return " ".join(re.sub(r'[()"]', " ", text).split())
 
 
+#: portal item types that are files (their data at .../content/items/<id>/data),
+#: with the extension georest reads each as
+FILE_TYPES = {"Shapefile": ".zip", "CSV": ".csv", "KML": ".kml", "GeoJson": ".geojson", "GeoPackage": ".gpkg",
+              "File Geodatabase": ".zip"}
+
+
 def searchPortal(
     query: str,
     portal: str = "iipp",
@@ -392,6 +398,9 @@ def searchPortal(
         - ``created`` (int): Unix timestamp (ms) of item creation.
         - ``modified`` (int): Unix timestamp (ms) of last modification.
         - ``thumbnail`` (str or None): Thumbnail URL, or ``None`` if absent.
+        - ``data_url`` (str | None): For a file item (Shapefile, CSV, KML,
+          GeoJSON, GeoPackage, File Geodatabase), where its data is;
+          ``Map.addLayer`` and ``georest.vector`` take the result itself.
         - ``_raw`` (dict): Full raw portal item dict for advanced access.
 
         An empty list means the search genuinely matched nothing - a
@@ -527,6 +536,9 @@ def searchPortal(
             "created": item.get("created"),
             "modified": item.get("modified"),
             "thumbnail": thumb,
+            # a file item (a shapefile, CSV, KML, GeoJSON, GeoPackage): where its data is
+            "data_url": (f"{base_url}/sharing/rest/content/items/{item.get('id', '')}/data"
+                         if item.get("type") in FILE_TYPES else None),
             "_raw": item,
         })
     return parsed

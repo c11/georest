@@ -237,3 +237,15 @@ class DocstringContractTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_file_items_carry_where_their_data_is(monkeypatch):
+    from georest.esri import portal
+    item = {"id": "f1", "title": "Fires", "type": "Shapefile", "url": None}
+    svc = {"id": "s1", "title": "Svc", "type": "Feature Service", "url": "https://x/FeatureServer"}
+    monkeypatch.setattr(portal, "_get_json", lambda *a, **k: {"results": [item, svc]}, raising=False)
+    monkeypatch.setattr(portal, "fetch_json", lambda *a, **k: {"results": [item, svc]}, raising=False)
+    hits = portal.searchPortal("fires", portal="agol", org_scoped=False)
+    by = {h["id"]: h for h in hits}
+    assert by["f1"]["data_url"] == "https://www.arcgis.com/sharing/rest/content/items/f1/data"
+    assert by["s1"].get("data_url") is None

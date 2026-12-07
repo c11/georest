@@ -192,3 +192,18 @@ def test_a_select_layer_is_picked_from_whole_features(plots_path, monkeypatch):
         m.addSelectLayer(plots_path, {}, "Too many to pick")
     m.addSelectLayer(plots_path, {"where": "acres < 3"}, "Some")
     assert len(m._doc["layers"][-1]["source"]["geojson"]["features"]) == 3
+
+
+def test_a_portal_search_result_for_a_file_opens_as_a_vector_file():
+    from georest.view._inputs import classify
+    hit = {"id": "abc123", "title": "States", "type": "Shapefile", "url": "",
+           "data_url": "https://www.arcgis.com/sharing/rest/content/items/abc123/data",
+           "_raw": {"name": "states.zip"}}
+    kind, value = classify(hit)
+    assert kind == "vector" and value == "https://www.arcgis.com/sharing/rest/content/items/abc123/data?georest_format=.zip"
+    csv = {**hit, "type": "CSV", "_raw": {"name": "quakes.csv"}}
+    assert classify(csv)[1].endswith("georest_format=.csv")
+    kml = {**hit, "type": "KML", "_raw": {"name": "zones.kmz"}}
+    assert classify(kml)[1].endswith("georest_format=.kmz")
+    with pytest.raises(ValueError, match="no service url"):
+        classify({"id": "x", "title": "A web map", "type": "Web Map", "url": ""})
