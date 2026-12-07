@@ -759,11 +759,25 @@ def _geojson(df) -> dict:
                                  default=lambda v: v.isoformat() if hasattr(v, "isoformat") else str(v)))
 
 
+def file_url(hit: dict) -> str:
+    """The address of an ArcGIS portal search result that is a file (a
+    shapefile, CSV, KML, GeoJSON, GeoPackage, File Geodatabase), with the
+    format georest reads it as."""
+    from .esri.portal import FILE_TYPES
+    name = str((hit.get("_raw") or {}).get("name") or "").lower()
+    ext = next((e for e in (".kmz", ".kml", ".zip", ".csv", ".geojson", ".json", ".gpkg") if name.endswith(e)),
+               FILE_TYPES.get(hit.get("type"), ".zip"))
+    return f"{hit['data_url']}?georest_format={ext}"
+
+
 def open_vector(src: Any, layer: Any = None, gdal_env: dict | None = None,
                 storage_options: dict | None = None) -> VectorSource:
-    """A :class:`VectorSource` for ``src`` (returned as is when it is one)."""
+    """A :class:`VectorSource` for ``src`` (returned as is when it is one): a
+    path or URL, or an ArcGIS portal search result for a file."""
     if isinstance(src, VectorSource):
         return src
+    if isinstance(src, dict) and src.get("data_url"):
+        src = file_url(src)
     return VectorSource(src, layer=layer, gdal_env=gdal_env, storage_options=storage_options)
 
 

@@ -117,11 +117,8 @@ def classify(obj, missing_tif_as_asset=False):
     # the item's ("Map Service"), not a GeoJSON type
     if isinstance(obj, dict) and obj.get("data_url"):
         # a portal search result for a file (a shapefile, CSV, KML, GeoJSON)
-        from ..esri.portal import FILE_TYPES
-        name = str((obj.get("_raw") or {}).get("name") or "").lower()
-        ext = next((e for e in (".kmz", ".kml", ".zip", ".csv", ".geojson", ".json", ".gpkg") if name.endswith(e)),
-                   FILE_TYPES.get(obj.get("type"), ".zip"))
-        return "vector", f"{obj['data_url']}?georest_format={ext}"
+        from ..vector import file_url
+        return "vector", file_url(obj)
     if isinstance(obj, dict) and "url" in obj and obj.get("type") not in _GEOJSON_TYPES:
         obj = str(obj["url"] or "")
         if not obj:
