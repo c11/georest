@@ -310,3 +310,30 @@ marked so the user can overrule it.
 - Page budgets, cache lifetimes and feature, point and tile budgets.
 - The exact keyword-matching rule for client-side collection search.
 - Which county or watershed layer the vector example clips.
+
+## Revisions (2026-12-07)
+
+The user, on finishing the formats: "do a full review of all data formats
+supportable and support them", "don't make things optional. this is
+foundational to what georest does", and that all of this was meant to be
+done already. So:
+
+- **No extras.** Every reader and writer library is a core dependency:
+  pyarrow, pyogrio, shapely, mapbox-vector-tile, pmtiles, zarr, xarray,
+  h5netcdf, laspy with lazrs, fsspec with gcsfs, s3fs and adlfs, Pillow.
+  This replaces the anti-goal "No new core dependency" and the extras
+  listed under Constraints.
+- **Writing vectors is in scope** (GeoParquet, FlatGeobuf, PMTiles), for
+  putting local results in the cloud (`2026-12-07-cloud-storage-design.md`).
+- **More formats from the review**, each in the phase of its family:
+  plain GeoTIFF and any GDAL raster (VRT, JPEG 2000, PNG/JPEG with world
+  files, ERDAS IMG, ASCII grid) in the raster path; MBTiles beside
+  PMTiles; GeoPackage, Shapefile (zip), KML/KMZ, GPX, CSV with coordinates
+  or WKT, GeoJSON sequences and GeoArrow (Arrow IPC) in the vector path;
+  OGC API Features and OGC API Tiles, WMS and WMTS as services;
+  Kerchunk/virtual Zarr references beside Zarr; LAS and LAZ beside COPC.
+- **All phases land now**, one after another, each with its section of
+  `examples/cloud_native_examples.ipynb` and of
+  `examples/geoview_starter.ipynb` (portal and STAC search, then every
+  format on the map, queried and charted), and every format readable from
+  local folders, `https://`, `gs://`, `s3://` and Azure.
