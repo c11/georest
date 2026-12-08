@@ -85,3 +85,18 @@ def test_notebooks_show_the_report_inline():
     r = report.Report("t")
     r.text("hello")
     assert "hello" in r._repr_html_()
+
+
+def test_a_map_takes_a_tile_budget():
+    """A map with a fine raster (lidar at 2 m) passes the inline page's size
+    at the default budget; the error says to lower tile_budget, so the report
+    must take one."""
+    seen = {}
+
+    class FakeMap:
+        def export_html(self, filename=None, inline=False, title=None, tile_budget=None):
+            seen["tile_budget"] = tile_budget
+            return "<!doctype html><html><body></body></html>"
+
+    report.Report("t").map(FakeMap(), tile_budget=300)
+    assert seen["tile_budget"] == 300

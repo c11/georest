@@ -190,9 +190,14 @@ class Report:
         self._plotly = True
         return self
 
-    def map(self, m: Any, caption: str = "", *, height: int = 560) -> Report:
-        """A georest.view (or geeViz) Map as it is now, in a frame, with its tiles inline."""
-        page = m.export_html(inline=True)
+    def map(self, m: Any, caption: str = "", *, height: int = 560, tile_budget: int | None = None) -> Report:
+        """A georest.view (or geeViz) Map as it is now, in a frame, with its tiles inline.
+
+        ``tile_budget`` caps the raster tiles baked into the page (see the
+        map's ``export_html``): lower it when a fine raster (lidar at a
+        meter or two) makes the page too large."""
+        page = (m.export_html(inline=True) if tile_budget is None
+                else m.export_html(inline=True, tile_budget=int(tile_budget)))
         cap = f"<figcaption>{_inline(caption)}</figcaption>" if caption else ""
         self._parts.append(f'<figure><iframe height="{int(height)}" loading="lazy" '
                            f'srcdoc="{_html.escape(page, quote=True)}"></iframe>{cap}</figure>')
