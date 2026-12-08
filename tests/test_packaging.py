@@ -187,7 +187,7 @@ class TestNoThirdPartyImports(unittest.TestCase):
             return self.ALLOWED | {"pandas"}
         # georest.discover asks every source at once, each in its own thread.
         if path.name == "discover.py" and path.parent.name == "georest":
-            return self.ALLOWED | {"queue", "concurrent"}
+            return self.ALLOWED | {"queue", "concurrent", "pandas"}
         # georest.mcp is the optional MCP server ("georest[mcp]"): it may use
         # the mcp SDK, and pandas through the clients it wraps.
         if "mcp" in path.parts:

@@ -342,6 +342,7 @@ def _harvest(entry: dict) -> None:
             _cache.put("failed-" + key, value)
         else:
             _cache.put(key, value)
+            _cache.forget("failed-" + key)  # it was slow, not failing
         with _LOCK:
             _HARVESTED[entry["url"]] = value
     finally:
@@ -373,6 +374,12 @@ def _collections_of(entries: list[dict], deadline: float) -> tuple[dict, list[st
         with _LOCK:
             pending = [e["name"] for e in entries if e["url"] in _IN_FLIGHT]
             if not pending or time.time() >= deadline:
+                for e in entries:
+                    if e["url"] in _IN_FLIGHT:
+                        # Not waited for again by the next process for a day,
+                        # unless it finishes here first (then its list is kept).
+                        _cache.put("failed-collections-" + e["url"],
+                                   {"error": "still being read when a search's time ran out"})
                 return {e["url"]: _HARVESTED.get(e["url"]) for e in entries}, pending
         time.sleep(0.05)
 
@@ -382,7 +389,7 @@ def _from_stac(query, bbox, when, limit):
     entries = _stac_catalogs()
     lists, pending = _collections_of(entries, getattr(_local, "deadline", time.time() + 25))
     _local.partial = pending
-    rows = []
+    rows, seen = [], set()
     for e in entries:
         rows.append({"title": e.get("title") or e["name"], "kind": f"STAC catalog ({e.get('kind', 'api')})",
                      "summary": stac._summary(e.get("notes")), "url": e["url"], "catalog": e["name"], "collection": None,
@@ -397,8 +404,9 @@ def _from_stac(query, bbox, when, limit):
                         continue
                 except (TypeError, ValueError):
                     pass
-            if not _in_time(c.get("interval"), when):
+            if not _in_time(c.get("interval"), when) or (e["name"], c["id"]) in seen:
                 continue
+            seen.add((e["name"], c["id"]))
             rows.append({"title": c.get("title") or c["id"], "kind": "STAC collection",
                          "summary": stac._summary(c.get("description")), "url": c.get("url"),
                          "catalog": e["name"], "collection": c["id"], "id": c["id"],
@@ -421,6 +429,34 @@ _SOURCES = {
 # --------------------------------------------------------------------------
 # The search
 # --------------------------------------------------------------------------
+
+#: the modules each source reads with, imported before the sources' threads
+#: start: two threads importing one package at once can deadlock
+#: (Python's _DeadlockError)
+_MODULES = {
+    "directory": ("georest.directory",),
+    "stac": ("georest.cloud.stac", "georest.cloud.catalogs", "georest.cloud._static"),
+    "sourcecoop": ("georest.cloud.sourcecoop", "georest.cloud.stac"),
+    "edw": ("georest.usfs.edw",),
+    "agol": ("georest.esri.portal",),
+    "iipp": ("georest.esri.portal",),
+    "sciencebase": ("georest.usgs.sciencebase",),
+}
+
+
+def _prepare(names) -> None:
+    import importlib
+    for name in names:
+        for module in _MODULES.get(name, ()):
+            importlib.import_module(module)
+    if "directory" in names:
+        from . import directory
+        for _ident, _title, _kind, source, _reader, _desc in directory._ENTRIES:
+            importlib.import_module(source.rsplit(".", 1)[0])
+        for module in directory._READER_MODULE.values():
+            importlib.import_module(module)
+    import pandas  # noqa: F401 - every source builds or reads a DataFrame
+
 
 def search(query: str = "", *, bbox: Any = None, datetime: Any = None, sources: Any = None,
            limit: int = 10, timeout: float = 30.0) -> Any:
@@ -474,6 +510,7 @@ def search(query: str = "", *, bbox: Any = None, datetime: Any = None, sources: 
     box = check_bbox(bbox) if bbox is not None else None
     when = _datetime_range(datetime) if datetime is not None else None
 
+    _prepare(names)
     started = time.time()
     deadline = started + float(timeout)
     done: queue.Queue = queue.Queue()
@@ -514,6 +551,8 @@ def search(query: str = "", *, bbox: Any = None, datetime: Any = None, sources: 
         for rank, row in enumerate(rows):
             text = f"{row.get('summary') or ''} {row.pop('text', '') or ''}"
             score = _score(query, row.get("title"), text)
+            if score > 0 and not row.get("summary"):
+                score = round(score - 0.5, 3)  # an untitled folder says less than a described dataset
             if score > 0:
                 kept.append((-score, rank, {**row, "source": name, "score": score}))
         kept.sort(key=lambda t: t[:2])

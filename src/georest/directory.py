@@ -79,10 +79,11 @@ _ENTRIES = [
      "Federal disaster and emergency declarations since 1953, by state, county, incident type and date."),
     ("nifc-wfigs", "WFIGS interagency fire perimeters", "ArcGIS feature layer",
      "georest.nifc.perimeters.WFIGS_URL", "find_fires",
-     "Wildland fire perimeters reported through IRWIN since 2016, with discovery and containment dates."),
+     "Wildland fire (wildfire) perimeters reported through IRWIN since 2016, with discovery and "
+     "containment dates."),
     ("nifc-history", "Interagency fire perimeter history", "ArcGIS feature layer",
      "georest.nifc.perimeters.HISTORY_URL", "find_fires",
-     "The long historical record of wildland fire perimeters, by year."),
+     "The long historical record of wildland fire (wildfire) perimeters, by year."),
     ("noaa-hrrr", "NOAA High-Resolution Rapid Refresh (HRRR)", "GRIB2 files in a public bucket",
      "georest.weather.hrrr.SOURCE_URL", "getHRRR",
      "Hourly 3 km weather model for the contiguous US: wind, temperature, humidity, precipitation, "

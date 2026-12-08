@@ -60,3 +60,11 @@ def put(key: str, value: Any) -> None:
         os.replace(part, path)
     except OSError:
         pass
+
+
+def forget(key: str) -> None:
+    """Remove what is stored under ``key``, if anything."""
+    try:
+        _path(key).unlink()
+    except OSError:
+        pass

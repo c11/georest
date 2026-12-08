@@ -366,3 +366,35 @@ def test_words_pick_the_collection_whose_title_holds_them():
     web.table["https://two.example/b/collection.json"]["description"] = "A terrain model, no NDVI here"
     with patched_stac(fetch_json=web):
         assert list(stac.search(H, query="ndvi")["id"]) == ["n1"]
+
+
+def test_a_catalog_still_being_read_at_the_deadline_is_not_waited_for_again(monkeypatch):
+    """A slow host held every new process for the whole timeout; it is now
+    remembered as slow (retried after a day) unless it finishes."""
+    import threading
+
+    from georest.cloud import _cache
+    gate = threading.Event()
+    monkeypatch.setattr(discover, "_read_collections", lambda e: gate.wait(5) and [])
+    entry = {"name": "slow", "url": "https://slow.example/stac", "kind": "api"}
+    lists, pending = discover._collections_of([entry], time.time() + 0.3)
+    assert pending == ["slow"]
+    assert _cache.get("failed-collections-https://slow.example/stac", 60) is not None
+    gate.set()
+
+
+def test_the_same_collection_twice_is_one_row(monkeypatch):
+    entry = {"name": "dup", "url": "https://dup.example/stac", "kind": "api", "title": "Dup", "notes": None}
+    monkeypatch.setattr(discover, "_stac_catalogs", lambda: [entry, dict(entry, url="https://dup.example/stac/")])
+    monkeypatch.setattr(discover, "_collections_of", lambda entries, deadline: (
+        {e["url"]: [{"id": "land_cover", "title": "land_cover"}] for e in entries}, []))
+    rows = discover._SOURCES["stac"]("land cover", None, None, 10)
+    assert [r["collection"] for r in rows if r.get("collection")] == ["land_cover"]
+
+
+def test_a_row_without_a_summary_ranks_below_one_with(monkeypatch):
+    for s in discover.SOURCES:
+        only(s, monkeypatch, [])
+    only("directory", monkeypatch, [{"title": "Land cover"}])
+    only("sciencebase", monkeypatch, [{"title": "Land cover", "summary": "Annual maps of land cover"}])
+    assert list(discover.search("land cover")["source"]) == ["sciencebase", "directory"]
