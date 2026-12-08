@@ -38,8 +38,19 @@ from typing import Any
 
 __all__ = ["Report"]
 
-#: the Plotly version the viewer uses
+#: plotly.js when the installed plotly.py does not say which it is made for
 PLOTLY_JS = "https://cdn.plot.ly/plotly-2.27.0.min.js"
+
+
+def _plotly_js() -> str:
+    """The plotly.js the installed plotly.py writes figures for: plotly.py 6 and
+    later write numpy arrays as base64 typed arrays, which older plotly.js
+    cannot read."""
+    try:
+        from plotly.offline import get_plotlyjs_version
+        return f"https://cdn.plot.ly/plotly-{get_plotlyjs_version()}.min.js"
+    except Exception:  # pragma: no cover - plotly missing or very old
+        return PLOTLY_JS
 
 _STYLE = """
 :root { --ink: #1d2420; --muted: #5b665f; --line: #d9ded9; --ground: #ffffff; --band: #f3f5f2; --accent: #2f6b4f; }
@@ -216,7 +227,7 @@ class Report:
             src = f"<h2>Data sources</h2><ul>{''.join(items)}</ul>"
         made = _dt.date.today().isoformat()
         by = f" by {_html.escape(self.author)}" if self.author else ""
-        script = f'<script src="{PLOTLY_JS}" charset="utf-8"></script>' if self._plotly else ""
+        script = f'<script src="{_plotly_js()}" charset="utf-8"></script>' if self._plotly else ""
         return ("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">"
                 '<meta name="viewport" content="width=device-width, initial-scale=1">'
                 f"<title>{_html.escape(self.title)}</title><style>{_STYLE}</style>{script}</head>"
