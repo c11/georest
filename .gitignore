@@ -140,3 +140,6 @@ dmypy.json
 # and examples/data is committed.
 /examples/outputs/
 georest_example_data/
+
+# tile benchmarks: services found by search at run time
+benchmarks/services.json
