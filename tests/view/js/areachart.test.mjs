@@ -24,6 +24,7 @@ import {
   chartCsv,
   chartTable,
   chartChoiceLayers,
+  readableTables,
   validatePeriods,
   normalizePeriods,
   createAreaCharter,
@@ -659,4 +660,45 @@ test("chartChoiceLayers: the chart settings list the layers in the Layers list's
   const s = { layers: [L("a"), L("b"), L("sel", { kind: "select" }), L("c"), L("plain", { chartable: false }), L("d")], order: ["d", "b", "c", "sel", "plain", "a"] };
   assert.deepEqual(chartChoiceLayers(s).map((l) => l.id), ["d", "b", "c", "a"]);
   assert.deepEqual(chartJobs(s).map((j) => j.layer.id), ["d", "b", "c", "a"]); // the charts come in the same order
+});
+
+test("readableTables: real class names, a note saying what the numbers are, matrices with totals and no empty classes", () => {
+  const params = chartParams({ kind: "ee", viz: { areaChartParams: { sankey: true } } });
+  const entry = { raw: SANKEY.raw, objInfo: SANKEY.objInfo, band: SANKEY.band, periods: SANKEY.periods, scale: 30 };
+  const s = sankeyResult({ id: "s", name: "LCMS" }, params, entry, { units: "metric", showAs: "pct", areaLabel: "Boulder", areaKey: "k", nominalScale: 30 });
+  const r = readableTables(s);
+  assert.equal(r.title, s.title);
+  assert.equal(r.note, "Boulder, 2016-2018 to 2020-2022, % of area, 30 m grid");
+  const key = Object.keys(s.data.matrix)[0];
+  const m = s.data.matrix[key];
+  const t = r.tables[0];
+  const [p1, p2] = key.split(" → ");
+  assert.equal(t.title, `${p1} to ${p2}`);
+  assert.deepEqual(t.matrix, { from: p1, to: p2 });
+  const head = t.rows[0];
+  assert.equal(head[0], "From");
+  assert.equal(head[head.length - 1], "Total");
+  // the class names as the layer gives them, not the CSV's
+  const names = SANKEY.objInfo.classInfo.Land_Cover.classNames;
+  head.slice(1, -1).forEach((n) => assert.ok(names.includes(n), n));
+  // a class with no area in either period is left out; the rest stay square, in class order
+  const empty = m.index.filter((n, i) => m.values[i].every((v) => !v) && m.values.every((row) => !row[m.columns.indexOf(n)]));
+  assert.ok(empty.length > 0);
+  empty.forEach((n) => assert.ok(!head.includes(n)));
+  assert.deepEqual(t.rows.slice(1, -1).map((row) => row[0]), head.slice(1, -1));
+  // totals: each row's, each column's, and the whole
+  const body = t.rows.slice(1, -1);
+  body.forEach((row) => assert.ok(Math.abs(row.slice(1, -1).reduce((a, v) => a + v, 0) - row[row.length - 1]) < 1e-6));
+  const last = t.rows[t.rows.length - 1];
+  assert.equal(last[0], "Total");
+  assert.ok(Math.abs(last[last.length - 1] - body.reduce((a, row) => a + row[row.length - 1], 0)) < 1e-6);
+  // JSON has no totals
+  const plain = readableTables(s, { totals: false }).tables[0];
+  assert.notEqual(plain.rows[0][plain.rows[0].length - 1], "Total");
+  assert.notEqual(plain.rows[plain.rows.length - 1][0], "Total");
+
+  const line = lineResult({ id: "l", name: "LCMS" }, chartParams({ kind: "ee", viz: {} }), lcmsEntry(30), { units: "metric", showAs: "pct", areaLabel: "Boulder", areaKey: "k", nominalScale: 30 });
+  const lr = readableTables(line);
+  assert.deepEqual(lr.tables[0].rows[0], ["Year"].concat(line.data.columns));
+  assert.match(lr.note, /^Boulder, 2015-\d{4}, % of area, 30 m grid$/);
 });

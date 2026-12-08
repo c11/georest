@@ -187,21 +187,71 @@ export function pngTitle(r, theme) {
   return { text, x: 0.01, xanchor: "left", y: 0.97, yanchor: "top", font: { size: 17, color: theme.ink, family: theme.font } };
 }
 
-// Save a chart as PNG (Plotly toImage), on the theme's solid background, at
-// twice the pixels (the original scaled fonts, lines and margins by 2 for the
-// same crispness; Plotly's own scale does it in one step).
-export async function chartPng(el, filename, theme, r) {
-  const plotEl = el && (el.classList.contains("achart-plot") ? el : el.querySelector(".achart-plot"));
-  if (!window.Plotly || !plotEl || !plotEl.data) return null;
+// The chart's formats to save: a picture (PNG), a drawing (SVG) and a page
+// that draws it again, interactive (HTML).
+export const IMAGE_FORMATS = [
+  { key: "png", label: "PNG", ext: ".png" },
+  { key: "svg", label: "SVG", ext: ".svg" },
+  { key: "html", label: "HTML", ext: ".html" },
+];
+
+const htmlText = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+// JSON safe inside a script element: no "</script>", no "<!--".
+const scriptJson = (v) => JSON.stringify(v).replace(/</g, "\\u003c");
+
+// A Plotly figure as a page of its own: the same Plotly version from its
+// CDN, the figure sized to the window, on the theme's background.
+export function plotlyHtml(figure, { title = "", version = "", solid = "#ffffff" } = {}) {
+  const { width, height, ...layout } = figure.layout || {};
+  const fig = { data: figure.data || [], layout: { ...layout, autosize: true } };
+  return [
+    "<!doctype html>",
+    '<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">',
+    `<title>${htmlText(title)}</title>`,
+    `<style>html,body{margin:0;height:100%;background:${solid}}#chart{width:100%;height:100vh}</style>`,
+    `<script src="https://cdn.plot.ly/plotly-${version || "2.27.0"}.min.js"></script>`,
+    '</head><body><div id="chart"></div><script>',
+    `const figure = ${scriptJson(fig)};`,
+    'Plotly.newPlot("chart", figure.data, figure.layout, { responsive: true, displaylogo: false });',
+    "</script></body></html>",
+    "",
+  ].join("\n");
+}
+
+// A Plotly chart's figure as saved: the card's traces and layout with the
+// title, the legend the card shows as HTML, and the theme's solid ground.
+function savedFigure(plotEl, theme, r) {
   const width = 900;
   const height = 600;
-  const title = pngTitle(r, theme);
+  const title = r ? pngTitle(r, theme) : null;
   const margin = { ...(plotEl.layout.margin || {}), t: title ? 72 : 20, l: 60, r: 24 };
-  const layout = { ...plotEl.layout, ...pngLegend(plotEl.data, theme), title: title || undefined, margin, paper_bgcolor: theme.solid, plot_bgcolor: theme.solid, width, height };
-  const url = await window.Plotly.toImage({ data: plotEl.data, layout }, { format: "png", width, height, scale: 2 });
-  downloadUrl(url, filename + ".png");
+  const layout = { ...plotEl.layout, ...pngLegend(plotEl.data, theme), title: title || plotEl.layout.title, margin, paper_bgcolor: theme.solid, plot_bgcolor: theme.solid, width, height };
+  return { data: plotEl.data, layout };
+}
+
+// Save a Plotly chart as PNG (twice the pixels: the original scaled fonts,
+// lines and margins by 2 for the same crispness; Plotly's scale does it in
+// one step), SVG, or HTML. el: the chart (or its card body); r: its result,
+// for the title (null: the chart's own title).
+export async function chartImage(el, filename, theme, r, format = "png") {
+  const plotEl = el && (el.classList.contains("achart-plot") || el.classList.contains("js-plotly-plot") ? el : el.querySelector(".achart-plot, .js-plotly-plot"));
+  if (!window.Plotly || !plotEl || !plotEl.data) return null;
+  const fig = savedFigure(plotEl, theme, r);
+  if (format === "html") {
+    const title = (r && (r.title || (r.data && r.data.layerName))) || filename;
+    const html = plotlyHtml(fig, { title, version: window.Plotly.version, solid: theme.solid });
+    const url = URL.createObjectURL(new Blob([html], { type: "text/html;charset=utf-8" }));
+    downloadUrl(url, filename + ".html");
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return url;
+  }
+  const svg = format === "svg";
+  const { width, height } = fig.layout;
+  const url = await window.Plotly.toImage(fig, { format: svg ? "svg" : "png", width, height, scale: svg ? 1 : 2 });
+  downloadUrl(url, filename + (svg ? ".svg" : ".png"));
   return url;
 }
+export const chartPng = (el, filename, theme, r) => chartImage(el, filename, theme, r, "png");
 
 // ---- figures: a query or chart card that brings its own Plotly traces ----
 

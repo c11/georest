@@ -282,6 +282,67 @@ export function chartTable(r) {
 
 export const chartCsv = (r) => toDelimited(chartTable(r), ",");
 
+const UNIT_WORDS = { Percentage: "% of area", Hectares: "hectares", Acres: "acres", Pixels: "pixels" };
+// Sum of values, rounded to the most decimals among them (no float noise).
+function sumOf(values) {
+  const nums = values.filter((v) => typeof v === "number" && Number.isFinite(v));
+  const places = Math.max(0, ...nums.map((v) => ((/\.(\d+)/.exec(String(v)) || [0, ""])[1].length)));
+  return Number(nums.reduce((a, v) => a + v, 0).toFixed(places));
+}
+
+// A chart's tables to read (Markdown, Excel, JSON; CSV keeps chartTable's,
+// the original's): {title, note, tables}. The note says what the numbers are
+// (area, years, unit, grid). Class names as the layer gives them. A Sankey
+// chart's transitions are matrices ({matrix: {from, to}}): rows the earlier
+// period's class, columns the later one's, a class with no area in either
+// left out, and with totals (opts.totals, default true) a Total column and
+// row.
+export function readableTables(r, opts = {}) {
+  const totals = opts.totals !== false;
+  const d = r.data;
+  const p = d.precision || {};
+  const fix = (v) => (v === null || v === undefined ? "" : smartToFixed(v, p.chartDecimalProportion, p.chartPrecision));
+  const grid = d.nominalScale ? `${d.nominalScale} m grid` : "";
+  const note = (span, unit) => [d.areaLabel, span, unit, grid].filter((x) => x !== undefined && x !== null && String(x).trim() !== "").join(", ");
+  const title = r.title || d.layerName || "";
+  if (r.kind === "sankey") {
+    const periods = d.periods || [];
+    const span = periods.length > 1 ? `${periods[0]} to ${periods[periods.length - 1]}` : periods[0] || "";
+    const tables = Object.keys(d.matrix).map((key) => {
+      const [from, to] = key.split(" → ");
+      const m = d.matrix[key];
+      const at = (a, b) => {
+        const i = m.index.indexOf(a);
+        const j = m.columns.indexOf(b);
+        return i < 0 || j < 0 ? 0 : Number(m.values[i][j]) || 0;
+      };
+      const all = m.index.concat(m.columns.filter((c) => m.index.indexOf(c) === -1));
+      const names = all.filter((n) => all.some((o) => at(n, o) !== 0 || at(o, n) !== 0));
+      const body = names.map((a) => {
+        const row = names.map((b) => at(a, b));
+        return totals ? [a, ...row, sumOf(row)] : [a, ...row];
+      });
+      const rows = [["From", ...names, ...(totals ? ["Total"] : [])], ...body];
+      if (totals) {
+        const cols = names.map((_, j) => sumOf(body.map((row) => row[j + 1])));
+        rows.push(["Total", ...cols, sumOf(cols)]);
+      }
+      return { title: `${from} to ${to}`, matrix: { from, to }, rows };
+    });
+    return { title, note: note(span, UNIT_WORDS[d.areaFormat] || d.unitText), tables };
+  }
+  const unit = d.isThematic ? UNIT_WORDS[d.areaFormat] || d.yLabel : d.yLabel;
+  if (d.isCollection) {
+    const xs = d.rows.map((row) => row.x);
+    const span = xs.length > 1 ? `${xs[0]}-${xs[xs.length - 1]}` : xs[0] || "";
+    const rows = [[d.xLabel || "Year", ...d.columns]].concat(d.rows.map((row) => [row.x, ...row.values.map(fix)]));
+    return { title, note: note(span, unit), tables: [{ title: "", rows }] };
+  }
+  const values = d.rows.length ? d.rows[0].values : [];
+  const rows = [["Class", d.yLabel]].concat(d.columns.map((c, i) => [c, fix(values[i])]));
+  return { title, note: note("", unit), tables: [{ title: "", rows }] };
+}
+
 // Transition periods as [start, end] pairs. Each entry is a year (1990, the
 // simple way, a period of that one year) or a list of years taken as a range
 // ([1985, 1988]: the first to the last, as periods were given before); a

@@ -7,17 +7,17 @@
 import { isChartOnly } from "../util.js";
 import { formatArea, smartToFixed } from "../util.js";
 import { breakLabels, resultCsv, resultText, isInfoWindowMode } from "../engine/query.js";
-import { chartTable } from "../engine/areachart.js";
+import { chartTable, readableTables } from "../engine/areachart.js";
 import { TABLE_FORMATS, tableDownload } from "../engine/tables.js";
 import { chartTheme } from "../charts/theme.js";
-import { renderChart, chartPng, renderFigure } from "../charts/plotly.js";
-import { renderSankey, sankeyPng } from "../charts/sankey.js";
+import { renderChart, chartImage, renderFigure, IMAGE_FORMATS } from "../charts/plotly.js";
+import { renderSankey, sankeyImage } from "../charts/sankey.js";
 
 const ACTIONS = {
   copy: { icon: "ti-copy", title: "Copy" },
   csv: { icon: "ti-file-spreadsheet", title: "Download CSV" },
   table: { icon: "ti-table-down", title: "Download table" },
-  png: { icon: "ti-photo-down", title: "Save PNG" },
+  png: { icon: "ti-photo-down", title: "Download chart image" },
   expand: { icon: "ti-arrows-maximize", title: "Expand" },
   clear: { icon: "ti-trash", title: "Clear" },
 };
@@ -378,17 +378,17 @@ export function mountOutput(store, { mountEl, whereEl, busyEl, notify, query, me
     } else if (name === "csv" && r.kind === "figure") {
       download(safeName(r.title + nameEnd(r)) + ".csv", r.data.csv || "", "text/csv;charset=utf-8");
     } else if (name.startsWith("table:") && isAreaChart(r)) {
-      const out = tableDownload(chartTable(r), name.slice(6), r.title || r.data.layerName);
+      const source = { csv: () => chartTable(r), readable: (o) => readableTables(r, o) };
+      const out = tableDownload(source, name.slice(6), r.title || r.data.layerName);
       download(chartFileName(r) + out.ext, out.data, out.type);
     } else if (name === "csv") {
       download(safeName(r.title + nameEnd(r)) + ".csv", resultCsv(r), "text/csv");
-    } else if (name === "png" && isAreaChart(r)) {
-      const save = r.kind === "sankey" ? sankeyPng : chartPng;
-      Promise.resolve(body && body._chart ? save(body._chart, chartFileName(r), chartTheme(), r) : null).catch((e) => say(String(e && e.message ? e.message : e)));
-    } else if (name === "png") {
-      if (window.Plotly && body && body._chart) {
-        window.Plotly.downloadImage(body._chart, { format: "png", width: 900, height: 600, filename: safeName(r.title + nameEnd(r)) });
-      }
+    } else if (name === "png" || name.startsWith("image:")) {
+      // the chart as PNG, SVG or HTML
+      const format = name === "png" ? "png" : name.slice(6);
+      const save = r.kind === "sankey" ? sankeyImage : chartImage;
+      const file = isAreaChart(r) ? chartFileName(r) : safeName(r.title + nameEnd(r));
+      Promise.resolve(body && body._chart ? save(body._chart, file, chartTheme(), r, format) : null).catch((e) => say(String(e && e.message ? e.message : e)));
     } else if (name === "clear") {
       if (getMeasure()) getMeasure().clear();
     } else if (name === "expand") {
@@ -396,24 +396,28 @@ export function mountOutput(store, { mountEl, whereEl, busyEl, notify, query, me
     }
   }
 
-  // The table download's formats: a row of buttons under the card's
-  // actions, shown by the table button; one click downloads and closes it.
-  function tableFormats(r, body, toggleBtn) {
+  // A download's formats (the table's, the chart image's): a row of buttons
+  // under the card's actions, shown by its button; one click downloads and
+  // closes it. what: "table" or "image".
+  function formatRow(r, body, toggleBtn, what) {
+    const formats = what === "table" ? TABLE_FORMATS : IMAGE_FORMATS;
+    const noun = what === "table" ? "the table" : "the chart";
     const row = el("div", "dl-formats");
+    row.dataset.what = what;
     row.hidden = true;
     row.setAttribute("role", "group");
-    row.setAttribute("aria-label", "Download the table as");
+    row.setAttribute("aria-label", `Download ${noun} as`);
     const show = (on) => {
       row.hidden = !on;
       toggleBtn.setAttribute("aria-expanded", String(on));
     };
-    TABLE_FORMATS.forEach((f) => {
+    formats.forEach((f) => {
       const b = el("button", "dl-format", f.label);
       b.type = "button";
       b.dataset.format = f.key;
-      b.title = `Download the table as ${f.label} (${f.ext})`;
+      b.title = `Download ${noun} as ${f.label} (${f.ext})`;
       b.addEventListener("click", () => {
-        act(r, "table:" + f.key, body);
+        act(r, `${what}:${f.key}`, body);
         show(false);
       });
       row.appendChild(b);
@@ -424,7 +428,7 @@ export function mountOutput(store, { mountEl, whereEl, busyEl, notify, query, me
         toggleBtn.focus();
       }
     });
-    return { el: row, toggle: () => show(row.hidden) };
+    return { el: row, show, toggle: () => show(row.hidden) };
   }
 
   function buildBody(r) {
@@ -466,22 +470,27 @@ export function mountOutput(store, { mountEl, whereEl, busyEl, notify, query, me
     const b = el("div", "b");
     const body = buildBody(r);
     const acts = el("div", "acts");
-    let formats = null;
+    const rows = [];
     (r.actions || []).forEach((a) => {
       const spec = ACTIONS[a];
       if (!spec) return;
       const btn = iconButton(spec.icon, spec.title, a);
-      if (a === "table") {
-        formats = tableFormats(r, body, btn);
+      if (a === "table" || a === "png") {
+        // a row of formats; opening one closes the other
+        const row = formatRow(r, body, btn, a === "table" ? "table" : "image");
+        rows.push(row);
         btn.setAttribute("aria-expanded", "false");
-        btn.addEventListener("click", () => formats.toggle());
+        btn.addEventListener("click", () => {
+          rows.forEach((x) => x !== row && x.show(false));
+          row.toggle();
+        });
       } else {
         btn.addEventListener("click", () => act(r, a, body));
       }
       acts.appendChild(btn);
     });
     b.append(body, acts);
-    if (formats) b.appendChild(formats.el);
+    rows.forEach((x) => b.appendChild(x.el));
     card.append(h, b);
     card.classList.toggle("closed", closed.has(r.id));
     h.setAttribute("aria-expanded", String(!closed.has(r.id)));

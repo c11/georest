@@ -262,7 +262,8 @@ const SUB = { size: 12, lead: 16 };
 // above the chart (the original saved it untitled). The diagram is drawn
 // again off screen at SANKEY_PNG_WIDTH, so a small card saves a full-size
 // chart with its type in proportion.
-export function sankeyPng(el, filename, theme, r) {
+// The saved drawing: {svg (text), W, H}, or null.
+function savedSvg(el, theme, r) {
   let svgEl = null;
   let scratch = null;
   if (r && window.d3 && window.d3.sankey) {
@@ -273,7 +274,7 @@ export function sankeyPng(el, filename, theme, r) {
     scratch.remove();
   }
   svgEl = svgEl || (el && el.querySelector("svg"));
-  if (!svgEl) return Promise.resolve(null);
+  if (!svgEl) return null;
   const NS = "http://www.w3.org/2000/svg";
   const W = Number(svgEl.getAttribute("width"));
   const chartH = Number(svgEl.getAttribute("height"));
@@ -315,7 +316,37 @@ export function sankeyPng(el, filename, theme, r) {
   const chart = svgEl.cloneNode(true);
   chart.setAttribute("y", head);
   clone.appendChild(chart);
-  const data = new XMLSerializer().serializeToString(clone);
+  return { svg: new XMLSerializer().serializeToString(clone), W, H };
+}
+
+const htmlText = (x) => String(x).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+// A Sankey drawing (SVG text) as a page of its own, on the theme's background.
+export function sankeyHtml(svg, { title = "", solid = "#ffffff" } = {}) {
+  return [
+    "<!doctype html>",
+    '<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">',
+    `<title>${htmlText(title)}</title>`,
+    `<style>html,body{margin:0;background:${solid}}svg{display:block;max-width:100%;height:auto}</style>`,
+    "</head><body>",
+    svg,
+    "</body></html>",
+    "",
+  ].join("\n");
+}
+
+// Save a Sankey chart as PNG (twice the pixels), SVG or HTML.
+export function sankeyImage(el, filename, theme, r, format = "png") {
+  const saved = savedSvg(el, theme, r);
+  if (!saved) return Promise.resolve(null);
+  const { svg, W, H } = saved;
+  const file = (text, type, ext) => {
+    const url = URL.createObjectURL(new Blob([text], { type }));
+    downloadUrl(url, filename + ext);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return Promise.resolve(url);
+  };
+  if (format === "svg") return file('<?xml version="1.0" encoding="UTF-8"?>\n' + svg, "image/svg+xml", ".svg");
+  if (format === "html") return file(sankeyHtml(svg, { title: (r && r.title) || filename, solid: theme.solid }), "text/html;charset=utf-8", ".html");
   const scale = 2;
   const canvas = document.createElement("canvas");
   canvas.width = W * scale;
@@ -331,6 +362,7 @@ export function sankeyPng(el, filename, theme, r) {
       resolve(url);
     };
     img.onerror = () => reject(new Error("The Sankey chart could not be drawn as an image"));
-    img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(data);
+    img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
   });
 }
+export const sankeyPng = (el, filename, theme, r) => sankeyImage(el, filename, theme, r, "png");

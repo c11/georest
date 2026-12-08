@@ -30,23 +30,62 @@ export function toDelimited(tables, sep) {
   return tables.map((t) => t.rows.map((r) => r.map(cell).join(sep)).join("\n") + "\n").join("\n");
 }
 
-// One Markdown table per table, under its title in bold when there are
-// several. Columns of numbers are right-aligned; the first column names the
-// rows (years, classes) and stays left.
-export function toMarkdown(tables) {
-  const cell = (v) => (blank(v) ? "" : String(v)).trim().replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
-  return tables
-    .map((t) => {
-      const [head = [], ...body] = t.rows;
-      const width = Math.max(head.length, ...body.map((r) => r.length));
-      const cols = Array.from({ length: width }, (_, i) => i);
-      const numeric = cols.map((i) => i > 0 && body.some((r) => !blank(r[i])) && body.every((r) => blank(r[i]) || asNumber(r[i]) !== null));
-      const line = (r) => "| " + cols.map((i) => cell(r[i])).join(" | ") + " |";
-      const rule = "| " + cols.map((i) => (numeric[i] ? "---:" : "---")).join(" | ") + " |";
-      const table = [line(head), rule].concat(body.map(line)).join("\n") + "\n";
-      return tables.length > 1 && t.title ? `**${t.title}**\n\n${table}` : table;
-    })
-    .join("\n");
+// Digits after the point.
+const decimals = (v) => {
+  const m = /\.(\d+)/.exec(String(v));
+  return m ? m[1].length : 0;
+};
+
+// A chart's tables as Markdown to read, raw or rendered: the chart's title
+// and a line with what the numbers are (area, years, unit, grid); each table
+// under its title; columns padded to line up, numbers right-aligned with the
+// same decimals down a column and thousands separators. A transition matrix
+// (table.matrix: {from, to}) says which way it reads, and its diagonal (the
+// area that stayed in its class) and Total row are in bold.
+export function toMarkdownReadable({ title = "", note = "", tables = [] } = {}) {
+  const esc = (v) => String(v).trim().replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
+  const out = [];
+  if (title) out.push(`### ${esc(title)}`, "");
+  if (note) out.push(esc(note), "");
+  tables.forEach((t) => {
+    if (t.matrix) {
+      out.push(`**${esc(t.title)}**. Rows: the ${esc(t.matrix.from)} class. Columns: the ${esc(t.matrix.to)} class. In bold: the area that stayed in its class.`, "");
+    } else if (tables.length > 1 && t.title) {
+      out.push(`**${esc(t.title)}**`, "");
+    }
+    const [head = [], ...body] = t.rows;
+    const width = Math.max(head.length, ...body.map((r) => r.length));
+    const cols = Array.from({ length: width }, (_, i) => i);
+    const numeric = cols.map((i) => i > 0 && body.some((r) => !blank(r[i])) && body.every((r) => blank(r[i]) || asNumber(r[i]) !== null));
+    const places = cols.map((i) => (numeric[i] ? Math.max(0, ...body.map((r) => (blank(r[i]) ? 0 : decimals(r[i])))) : 0));
+    const total = (r) => String(r[0]).trim() === "Total";
+    const text = (r, ri, i) => {
+      const v = r[i];
+      if (blank(v)) return "";
+      let s;
+      if (numeric[i]) {
+        const n = asNumber(v);
+        s = n === 0 ? "0" : n.toLocaleString("en-US", { minimumFractionDigits: places[i], maximumFractionDigits: places[i] });
+      } else {
+        s = esc(v);
+      }
+      const bold = t.matrix && ((i > 0 && i === ri + 1) || (i === 0 && total(r)) || (total(r) && i === width - 1 && String(head[i]).trim() === "Total"));
+      return bold ? `**${s}**` : s;
+    };
+    const cells = [head.map((h) => esc(blank(h) ? "" : h))].concat(body.map((r, ri) => cols.map((i) => text(r, ri, i))));
+    const w = cols.map((i) => Math.max(3, ...cells.map((r) => (r[i] || "").length)));
+    const line = (r) => "| " + cols.map((i) => (numeric[i] ? (r[i] || "").padStart(w[i]) : (r[i] || "").padEnd(w[i]))).join(" | ") + " |";
+    const rule = "| " + cols.map((i) => (numeric[i] ? "-".repeat(w[i] - 1) + ":" : "-".repeat(w[i]))).join(" | ") + " |";
+    out.push(line(cells[0]), rule, ...cells.slice(1).map(line), "");
+    // a matrix with totals: how much of the area stayed in its class
+    const last = body[body.length - 1];
+    if (t.matrix && last && total(last) && String(head[width - 1]).trim() === "Total") {
+      const whole = asNumber(last[width - 1]);
+      const stayed = body.slice(0, -1).reduce((a, r, ri) => a + (asNumber(r[ri + 1]) || 0), 0);
+      if (whole) out.push(`Stayed in its class: ${((100 * stayed) / whole).toFixed(1)}% of the area.`, "");
+    }
+  });
+  return out.join("\n");
 }
 
 // One table: a list of rows keyed by the header. Several: [{title, rows}].
@@ -212,10 +251,20 @@ function zipStored(entries) {
   return out;
 }
 
-// The table set in one format: {data (string or bytes), ext, type}.
-export function tableDownload(tables, key, name) {
+// A chart's table in one format: {data (string or bytes), ext, type}.
+// source: {csv() -> tables (the original's CSV table), readable(opts) ->
+// {title, note, tables} (real names, matrices with totals unless
+// opts.totals is false)}. CSV keeps the original's; Markdown and Excel are
+// for reading; JSON is the data, without totals.
+export function tableDownload(source, key, name) {
   const f = TABLE_FORMATS.find((x) => x.key === key) || TABLE_FORMATS[0];
   const data =
-    f.key === "xlsx" ? toXlsx(tables, name) : f.key === "md" ? toMarkdown(tables) : f.key === "json" ? toJson(tables) : toDelimited(tables, ",");
+    f.key === "xlsx"
+      ? toXlsx(source.readable().tables, name)
+      : f.key === "md"
+        ? toMarkdownReadable(source.readable())
+        : f.key === "json"
+          ? toJson(source.readable({ totals: false }).tables)
+          : toDelimited(source.csv(), ",");
   return { data, ext: f.ext, type: f.type };
 }

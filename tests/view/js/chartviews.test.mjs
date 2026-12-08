@@ -194,3 +194,31 @@ test("a saved Sankey is drawn at the line and bar charts' width, its type sized 
   assert.equal(nodeLabelShown({ col: 0, y0: 0, y1: 11 }, 3, big.minLabel), false);
   assert.equal(nodeLabelShown({ col: 0, y0: 0, y1: 14 }, 3, big.minLabel), true);
 });
+
+// ---- saved as HTML ----
+import { plotlyHtml } from "../../../src/georest/view/static/js/charts/plotly.js";
+import { sankeyHtml } from "../../../src/georest/view/static/js/charts/sankey.js";
+
+test("a chart as HTML: a page that draws it with the same Plotly version, data safe inside the script", () => {
+  const html = plotlyHtml({ data: [{ x: [1, 2], y: [3, 4], name: "</script><b>x</b>" }], layout: { title: { text: "A & B" }, width: 900, height: 600 } },
+    { title: "LCMS <over> time", version: "2.35.2", solid: "#faf8f6" });
+  assert.match(html, /^<!doctype html>/);
+  assert.match(html, /<title>LCMS &lt;over&gt; time<\/title>/);
+  assert.match(html, /<script src="https:\/\/cdn\.plot\.ly\/plotly-2\.35\.2\.min\.js"><\/script>/);
+  assert.equal((html.match(/<\/script>/g) || []).length, 2); // the trace name cannot close the script
+  assert.match(html, /\u003c\/script>/);
+  const json = JSON.parse(/const figure = (.*);\n/.exec(html)[1]);
+  assert.equal(json.data[0].name, "</script><b>x</b>");
+  // the page sizes the chart to the window
+  assert.equal(json.layout.width, undefined);
+  assert.equal(json.layout.autosize, true);
+  assert.match(html, /background:#faf8f6/);
+});
+
+test("a Sankey chart as HTML: its drawing inside a titled page", () => {
+  const html = sankeyHtml('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>', { title: "Land & cover", solid: "#111111" });
+  assert.match(html, /^<!doctype html>/);
+  assert.match(html, /<title>Land &amp; cover<\/title>/);
+  assert.match(html, /<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="10" height="10"><\/svg>/);
+  assert.match(html, /background:#111111/);
+});
