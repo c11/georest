@@ -185,6 +185,9 @@ class TestNoThirdPartyImports(unittest.TestCase):
         # module outside usgs/usfs that may import pandas (inside to_frame).
         if path.name == "frames.py" and path.parent.name == "georest":
             return self.ALLOWED | {"pandas"}
+        # georest.report writes tables and charts: pandas, numpy and plotly, imported when used.
+        if path.name == "report.py" and path.parent.name == "georest":
+            return self.ALLOWED | {"pandas", "numpy", "plotly"}
         # georest.discover asks every source at once, each in its own thread.
         if path.name == "discover.py" and path.parent.name == "georest":
             return self.ALLOWED | {"queue", "concurrent", "pandas"}

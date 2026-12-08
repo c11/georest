@@ -49,7 +49,7 @@ def test_every_public_service_constant_is_listed():
     constant = re.compile(r'^([A-Z][A-Z0-9_]*) *= *\(?f?"https://', re.M)
     missing = []
     for path in SRC.rglob("*.py"):
-        if "view" in path.parts or "cloud" in path.parts or path.name == "sample_data.py":
+        if "view" in path.parts or "cloud" in path.parts or path.name in ("sample_data.py", "report.py"):
             continue  # the viewer's assets, the catalogs stac and sourcecoop search, georest's own files
         rel = path.relative_to(SRC.parent).with_suffix("")
         module = ".".join(rel.parts).removesuffix(".__init__")
