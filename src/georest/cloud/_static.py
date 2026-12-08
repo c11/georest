@@ -86,14 +86,16 @@ def kind_of(doc) -> str | None:
     return None
 
 
-def walk(url, fetch, *, want="collections", page_budget=None, report=None):
+def walk(url, fetch, *, want="collections", page_budget=None, report=None, quiet=False):
     """(document, url) for each Collection (``want="collections"``) or Item
     (``want="items"``) at or under ``url``, a document's items before its
     child catalogs. ``fetch(url)`` returns parsed
     JSON. Each document is fetched once, so links that point back up are
     harmless; past ``page_budget`` documents (default PAGE_BUDGET) the walk
     stops with a warning, and ``report["stopped"]`` (when a dict is given)
-    says so. Only public web links are followed: a catalog cannot send
+    says so. ``quiet`` leaves out the warnings (a stop and a skipped child),
+    for a caller that walks in a thread: ``warnings.catch_warnings`` there
+    is undone by any other thread's. Only public web links are followed: a catalog cannot send
     georest to local files or internal addresses.
 
     What it copes with, found walking the catalogs STAC Index lists:
@@ -121,8 +123,9 @@ def walk(url, fetch, *, want="collections", page_budget=None, report=None):
         if fetched >= budget:
             if report is not None:
                 report["stopped"] = True
-            warnings.warn(f"Stopped walking {url} after {budget} documents; the catalog is larger "
-                          "(georest.cloud._static.PAGE_BUDGET sets the limit).", UserWarning, stacklevel=3)
+            if not quiet:
+                warnings.warn(f"Stopped walking {url} after {budget} documents; the catalog is larger "
+                              "(georest.cloud._static.PAGE_BUDGET sets the limit).", UserWarning, stacklevel=3)
             return
         _key, _n, here, depth, inside = heapq.heappop(heap)
         fetched += 1
@@ -132,7 +135,8 @@ def walk(url, fetch, *, want="collections", page_budget=None, report=None):
             if here == url:
                 raise  # the catalog itself: nothing to walk
             # one broken or unreachable child does not sink the whole catalog
-            warnings.warn(f"Skipped {here} while walking {url}: {e}", UserWarning, stacklevel=3)
+            if not quiet:
+                warnings.warn(f"Skipped {here} while walking {url}: {e}", UserWarning, stacklevel=3)
             continue
         kind = kind_of(doc)
         if kind is None:

@@ -500,3 +500,23 @@ def test_a_stac_collection_ranks_above_a_stac_catalog(monkeypatch):
     _set(monkeypatch, stac=[{"title": "Snow cover", "kind": "STAC catalog (api)", "summary": "x", "id": "cat"},
                             {"title": "Snow cover", "kind": "STAC collection", "summary": "x", "id": "col"}])
     assert list(discover.search("snow cover")["id"]) == ["col", "cat"]
+
+
+def test_a_catalog_walk_that_stops_warns_nothing_even_when_another_thread_resets_the_filters(monkeypatch):
+    # discover reads catalogs in threads; a catch_warnings around one walk is
+    # undone when another thread's ends (they share one filter list), so the
+    # walk's "Stopped walking" warning printed under the caller's cell.
+    import warnings
+
+    from georest.cloud import stac
+
+    def chain(url, params=None, **kwargs):
+        warnings.resetwarnings()          # what another thread's catch_warnings exit does
+        warnings.simplefilter("error")
+        n = int(url.split("/")[-2])
+        return {"type": "Catalog", "id": str(n), "stac_version": "1.0.0", "description": "",
+                "links": [{"rel": "child", "href": f"https://h.example/{n + 1}/catalog.json"}]}
+
+    monkeypatch.setattr(stac, "fetch_json", chain)
+    with warnings.catch_warnings():
+        assert discover._read_collections({"url": "https://h.example/0/catalog.json", "kind": "static"}) == []
