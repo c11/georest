@@ -356,7 +356,7 @@ def test_words_in_the_title_rank_above_words_in_the_summary(monkeypatch):
     for s in discover.SOURCES:
         only(s, monkeypatch, [])
     only("directory", monkeypatch, [{"title": "Fire atlas", "summary": "burn severity mosaics"}])
-    only("sciencebase", monkeypatch, [{"title": "Severity of burns in Montana"}])
+    only("sciencebase", monkeypatch, [{"title": "Severity of burns in Montana", "summary": "Maps", "files": 2}])
     assert list(discover.search("burn severity")["title"]) == ["Severity of burns in Montana", "Fire atlas"]
 
 
@@ -402,5 +402,92 @@ def test_a_row_without_a_summary_ranks_below_one_with(monkeypatch):
     for s in discover.SOURCES:
         only(s, monkeypatch, [])
     only("directory", monkeypatch, [{"title": "Land cover"}])
-    only("sciencebase", monkeypatch, [{"title": "Land cover", "summary": "Annual maps of land cover"}])
+    only("sciencebase", monkeypatch, [{"title": "Land cover", "summary": "Annual maps of land cover", "files": 1}])
     assert list(discover.search("land cover")["source"]) == ["sciencebase", "directory"]
+
+
+# --------------------------------------------------------------------------
+# Relevance: what can be opened ranks above what cannot; sources mix
+# --------------------------------------------------------------------------
+
+def _set(monkeypatch, **by_source):
+    for s in discover.SOURCES:
+        only(s, monkeypatch, by_source.get(s, []))
+
+
+def test_a_sciencebase_folder_ranks_below_a_stac_collection(monkeypatch):
+    _set(monkeypatch,
+         sciencebase=[{"title": "Land Cover", "kind": "Folder", "summary": "A folder", "files": 0}],
+         stac=[{"title": "Land cover of the United States", "kind": "STAC collection", "summary": "Annual maps",
+                "catalog": "pc", "collection": "lc"}])
+    assert list(discover.search("land cover")["source"]) == ["stac", "sciencebase"]
+
+
+def test_a_sciencebase_item_with_files_ranks_above_one_without(monkeypatch):
+    _set(monkeypatch, sciencebase=[{"title": "Lidar", "kind": "", "summary": "x", "files": 0, "id": "empty"},
+                                   {"title": "Lidar", "kind": "Data Release", "summary": "x", "files": 3,
+                                    "id": "release"}])
+    assert list(discover.search("lidar")["id"]) == ["release", "empty"]
+
+
+def test_an_arcgis_web_map_ranks_below_a_service(monkeypatch):
+    _set(monkeypatch, agol=[{"title": "TreeMap", "kind": "Web Map", "summary": "x", "id": "map"},
+                            {"title": "TreeMap", "kind": "Image Service", "summary": "x", "id": "svc"}])
+    assert list(discover.search("treemap")["id"]) == ["svc", "map"]
+
+
+def test_a_deprecated_collection_ranks_below_a_current_one(monkeypatch):
+    _set(monkeypatch, stac=[
+        {"title": "USFS TreeMap v2016 [deprecated]", "kind": "STAC collection", "summary": "x", "id": "old"},
+        {"title": "TreeMap 2023", "kind": "STAC collection", "summary": "x", "id": "new"}])
+    assert list(discover.search("treemap")["id"]) == ["new", "old"]
+
+
+def test_a_sourcecoop_dataset_with_a_catalog_or_known_files_ranks_first(monkeypatch):
+    _set(monkeypatch, sourcecoop=[
+        {"title": "Snow cover", "kind": "dataset", "summary": "x", "id": "a/none", "format": "md"},
+        {"title": "Snow cover", "kind": "dataset (tif)", "summary": "x", "id": "a/tif", "format": "tif"},
+        {"title": "Snow cover", "kind": "dataset with a STAC catalog", "summary": "x", "id": "a/stac",
+         "catalog": "https://data.source.coop/a/stac/catalog.json", "format": "tif"}])
+    assert list(discover.search("snow cover")["id"]) == ["a/stac", "a/tif", "a/none"]
+
+
+def test_close_scores_mix_sources_in_the_top_rows(monkeypatch):
+    _set(monkeypatch,
+         agol=[{"title": f"Radar imagery {i}", "kind": "Image Service", "summary": "radar"} for i in range(6)],
+         stac=[{"title": "Radar imagery, Sentinel-1", "kind": "STAC collection"}])  # half a point lower
+    top = list(discover.search("radar imagery")["source"])[:3]
+    assert "stac" in top and top.count("agol") == 2
+
+
+def test_hidden_ranking_fields_are_not_columns(monkeypatch):
+    _set(monkeypatch, sciencebase=[{"title": "Lidar", "summary": "x", "files": 2}])
+    assert list(discover.search("lidar").columns) == list(discover.COLUMNS)
+
+
+def test_sciencebase_and_sourcecoop_adapters_pass_what_ranking_needs(monkeypatch, coop):
+    import pandas as pd
+
+    from georest.usgs import sciencebase
+    monkeypatch.setattr(sciencebase, "search", lambda q, limit=None, **k: pd.DataFrame([
+        {"id": "5e", "title": "Lidar", "summary": "x", "item_type": "Folder", "files": 0, "url": "u"}]))
+    assert discover._SOURCES["sciencebase"]("lidar", None, None, 5)[0]["files"] == 0
+    with patched_stac(fetch_json=treemap_web()):
+        rows = discover._SOURCES["sourcecoop"]("treemap", None, None, 5)
+    assert rows[0]["format"] == "tif"
+
+
+def test_each_arcgis_kind_moves_its_own_way(monkeypatch):
+    """A service up, a web map down, each against an item type that is neither."""
+    _set(monkeypatch, agol=[{"title": "Lidar", "kind": "Vector Tile Package", "summary": "x", "id": "other"},
+                            {"title": "Lidar", "kind": "Feature Service", "summary": "x", "id": "svc"}])
+    assert list(discover.search("lidar")["id"]) == ["svc", "other"]
+    _set(monkeypatch, agol=[{"title": "Lidar", "kind": "Web Mapping Application", "summary": "x", "id": "app"},
+                            {"title": "Lidar", "kind": "Vector Tile Package", "summary": "x", "id": "other"}])
+    assert list(discover.search("lidar")["id"]) == ["other", "app"]
+
+
+def test_a_stac_collection_ranks_above_a_stac_catalog(monkeypatch):
+    _set(monkeypatch, stac=[{"title": "Snow cover", "kind": "STAC catalog (api)", "summary": "x", "id": "cat"},
+                            {"title": "Snow cover", "kind": "STAC collection", "summary": "x", "id": "col"}])
+    assert list(discover.search("snow cover")["id"]) == ["col", "cat"]

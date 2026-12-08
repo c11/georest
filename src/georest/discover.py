@@ -33,7 +33,11 @@ Every row has the same columns, whatever its source:
 ``score``
     How well the words matched: every word must appear (at the start of a
     word, ignoring case and plurals) in the title, summary or keywords;
-    words in the title count most.
+    words in the title count most. What georest can open directly ranks
+    up (a STAC collection, a service, a dataset with a STAC catalog or
+    files georest reads), and what it cannot ranks down (a folder, an item
+    with no files, a web map or app, anything deprecated). Rows are then
+    mixed so one source does not fill the top when scores are close.
 
 A source that fails or takes longer than ``timeout`` is listed in
 ``df.attrs["failed"]``, never raised; the others' rows are kept.
@@ -173,7 +177,8 @@ def _from_sciencebase(query, bbox, when, limit):
     from .usgs import sciencebase
     df = sciencebase.search(query, limit=limit)
     return [{"title": r.get("title"), "kind": r.get("item_type"), "summary": r.get("summary"), "url": r.get("url"),
-             "id": r.get("id"), "reader": "georest.usgs.sciencebase.files"} for r in df.to_dict("records")]
+             "id": r.get("id"), "reader": "georest.usgs.sciencebase.files", "files": r.get("files")}
+            for r in df.to_dict("records")]
 
 
 def _overlaps(box, bbox) -> bool:
@@ -230,7 +235,7 @@ def _from_sourcecoop(query, bbox, when, limit):
                      "url": sourcecoop._DATA_URL.format(account=rec["account_id"], product=rec["product_id"]),
                      "catalog": slugs.get(cat) or cat, "id": ds,
                      "reader": "georest.cloud.stac.search" if cat else "georest.cloud.sourcecoop.files",
-                     "text": text})
+                     "text": text, "format": fmt})
     return rows
 
 
@@ -434,6 +439,67 @@ _SOURCES = {
 # The search
 # --------------------------------------------------------------------------
 
+#: fields an adapter may add for ranking, not shown
+_HIDDEN = ("files", "format")
+
+#: what georest opens from Source Cooperative (the dataset's main file type)
+_OPENS = frozenset("tif tiff cog parquet geoparquet pmtiles fgb flatgeobuf zarr icechunk copc laz las gpkg "
+                   "geojson json nc nc4 h5 hdf5 csv shp zip".split())
+#: ArcGIS item types that show data but are not it
+_NOT_DATA = ("web map", "web mapping application", "application", "storymap", "dashboard", "web scene",
+             "document link", "pdf", "image", "map document", "layer package", "experience")
+#: ArcGIS file items georest reads (georest.esri.portal.FILE_TYPES)
+_FILE_ITEMS = ("shapefile", "csv", "kml", "geojson", "geopackage", "file geodatabase")
+#: how much one more row from the same source costs, when the top rows are chosen
+_SAME_SOURCE_COST = 0.3
+
+
+def _openness(source: str, row: dict) -> float:
+    """How directly georest can open what a row points to, as a score
+    adjustment: up for a STAC collection, a service, a dataset with a STAC
+    catalog or files georest reads; down for a folder, an item with no
+    files, a web map or app, anything marked deprecated."""
+    text = f"{row.get('title') or ''} {row.get('summary') or ''}".lower()
+    kind = str(row.get("kind") or "").lower()
+    adjust = -1.5 if "deprecated" in text or "superseded" in text else 0.0
+    if source in ("directory", "edw"):
+        return adjust + 0.5
+    if source == "stac":
+        return adjust + (0.5 if kind == "stac collection" else 0.0)
+    if source == "sourcecoop":
+        if row.get("catalog"):
+            return adjust + 0.5
+        return adjust + (0.25 if str(row.get("format") or "").lower() in _OPENS else -0.25)
+    if source in ("agol", "iipp"):
+        if "service" in kind:
+            return adjust + 0.5
+        if kind in _FILE_ITEMS:
+            return adjust + 0.25
+        if kind in _NOT_DATA:
+            return adjust - 1.0
+        return adjust
+    if source == "sciencebase":
+        files = row.get("files")
+        if "folder" in kind.split(", ") or not files:
+            return adjust - 1.0
+        return adjust + 0.25
+    return adjust
+
+
+def _interleave(rows: list[dict]) -> list[dict]:
+    """``rows`` (best first) reordered so one source does not fill the top
+    when another's scores are close: each pick costs its source's next row
+    :data:`_SAME_SOURCE_COST`. ``score`` keeps the row's own value."""
+    left, picked, used = list(rows), [], {}
+    while left:
+        best = max(range(len(left)), key=lambda i: (
+            left[i]["score"] - _SAME_SOURCE_COST * used.get(left[i]["source"], 0), -i))
+        row = left.pop(best)
+        used[row["source"]] = used.get(row["source"], 0) + 1
+        picked.append(row)
+    return picked
+
+
 #: the modules each source reads with, imported before the sources' threads
 #: start: two threads importing one package at once can deadlock
 #: (Python's _DeadlockError)
@@ -555,14 +621,17 @@ def search(query: str = "", *, bbox: Any = None, datetime: Any = None, sources: 
         for rank, row in enumerate(rows):
             text = f"{row.get('summary') or ''} {row.pop('text', '') or ''}"
             score = _score(query, row.get("title"), text)
-            if score > 0 and not row.get("summary"):
-                score = round(score - 0.5, 3)  # an untitled folder says less than a described dataset
             if score > 0:
+                if not row.get("summary"):
+                    score -= 0.5  # an undescribed row says less than a described one
+                score = round(score + _openness(name, row), 3)
+                for k in _HIDDEN:
+                    row.pop(k, None)  # used for ranking only
                 kept.append((-score, rank, {**row, "source": name, "score": score}))
         kept.sort(key=lambda t: t[:2])
         out += [(s, order[name], r, row) for s, r, row in kept[:limit]]
     out.sort(key=lambda t: t[:3])
-    df = frame((row for *_k, row in out), COLUMNS)
+    df = frame(_interleave([row for *_k, row in out]), COLUMNS)
     df = df.astype(object).where(df.notna(), None)
     if len(df):
         df["score"] = df["score"].astype(float)
