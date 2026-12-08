@@ -1080,12 +1080,21 @@ _TOKENS: dict = {}
 _RENEW_BEFORE_S = 300
 
 
+def _container(href: str) -> str:
+    """``account/container`` of a Planetary Computer storage link: what its
+    read token is issued for."""
+    parts = urllib.parse.urlsplit(href)
+    account = (parts.hostname or "")[:-len(_SIGNED_HOST_SUFFIX)]
+    return f"{account}/{parts.path.lstrip('/').split('/', 1)[0]}"
+
+
 def _token(collection: str) -> tuple[str, float | None]:
-    """Planetary Computer's read token for ``collection`` and its expiry."""
+    """Planetary Computer's read token for ``collection``, or for a storage
+    container named ``account/container``, and its expiry."""
     cached = _TOKENS.get(collection)
     if cached and (cached[1] is None or cached[1] - _RENEW_BEFORE_S > _now()):
         return cached
-    reply = fetch_json(_SIGN_TOKEN_URL + urllib.parse.quote(collection, safe=""))
+    reply = fetch_json(_SIGN_TOKEN_URL + urllib.parse.quote(collection, safe="/"))
     token = reply.get("token") if isinstance(reply, dict) else None
     if not token:
         raise CloudError(f"Planetary Computer did not issue a token for {collection!r}; "
@@ -1099,14 +1108,15 @@ def _token(collection: str) -> tuple[str, float | None]:
 
 
 def _sign_hrefs(hrefs: list[str], entry: dict, collection: str) -> list[str]:
-    """``hrefs`` with Planetary Computer's read token for ``collection`` added."""
+    """``hrefs`` with Planetary Computer's read token added: the token for
+    each link's storage account and container, which is what a file accepts."""
     if entry["assets"] != "sign":
         raise ValueError(f"catalog {entry['name']!r} does not need signed links "
                          f"(its files are {entry['assets']!r}); only Planetary Computer does")
-    if not any(_needs_token(h) for h in hrefs):
-        return list(hrefs)
-    token, _expiry = _token(collection)
-    return [h + ("&" if "?" in h else "?") + token if _needs_token(h) else h for h in hrefs]
+    # a token is for one storage container, and a collection's own token can
+    # be for another container than its files (MODIS's COGs refuse it)
+    tokens = {c: _token(c)[0] for c in {_container(h) for h in hrefs if _needs_token(h)}}
+    return [h + ("&" if "?" in h else "?") + tokens[_container(h)] if _needs_token(h) else h for h in hrefs]
 
 
 def _access(entry: dict, collection: str) -> str:
@@ -1124,7 +1134,7 @@ def signer_for(catalog: str, collection: str, href: str):
 
     def signer():
         signed = _sign_hrefs([href], entry, collection)[0]
-        return signed, _TOKENS.get(collection, (None, None))[1]
+        return signed, (_TOKENS.get(_container(href), (None, None))[1] if _needs_token(href) else None)
 
     return signer
 
@@ -1165,6 +1175,8 @@ def sign(href: Any, collection: str, *, catalog: str = "planetary-computer") -> 
     Args:
         href: One link, or a list of links.
         collection: The collection the files belong to ("sentinel-2-l2a").
+            The token itself is for each link's storage container, which is
+            what the file accepts.
         catalog: The catalog; only "planetary-computer" signs.
 
     Returns:

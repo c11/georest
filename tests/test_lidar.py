@@ -362,7 +362,7 @@ def test_tile_readers_are_kept_open_and_renewed_when_old(monkeypatch):
             opened.append(url)
 
     monkeypatch.setattr(lidar, "_open_copc", lambda href: Reader(href))
-    monkeypatch.setattr(lidar, "_token_left", lambda: float("inf"))
+    monkeypatch.setattr(lidar, "_token_left", lambda href: float("inf"))
     lidar._READERS.clear()
     a = lidar._reader("https://x/a.copc.laz")
     b = lidar._reader("https://x/a.copc.laz")
@@ -384,11 +384,11 @@ def test_a_reader_is_renewed_before_its_signed_link_expires(monkeypatch):
 
     monkeypatch.setattr(lidar, "_open_copc", lambda href: Reader(href))
     lidar._READERS.clear()
-    monkeypatch.setattr(lidar, "_token_left", lambda: 60.0)  # about to expire
+    monkeypatch.setattr(lidar, "_token_left", lambda href: 60.0)  # about to expire
     lidar._reader("https://usgslidareuwest.blob.core.windows.net/usgs-3dep-copc/a.copc.laz")
     lidar._reader("https://usgslidareuwest.blob.core.windows.net/usgs-3dep-copc/a.copc.laz")
     assert len(opened) == 2
-    monkeypatch.setattr(lidar, "_token_left", lambda: 3000.0)
+    monkeypatch.setattr(lidar, "_token_left", lambda href: 3000.0)
     lidar._reader("https://usgslidareuwest.blob.core.windows.net/usgs-3dep-copc/a.copc.laz")
     lidar._reader("https://usgslidareuwest.blob.core.windows.net/usgs-3dep-copc/a.copc.laz")
     assert len(opened) == 3

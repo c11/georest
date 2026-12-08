@@ -343,12 +343,13 @@ class _WholeFile:
 TOKEN_MARGIN_S = 120
 
 
-def _token_left():
-    """Seconds until the signing token readers open with now expires (tokens
-    are reused until near their expiry, so a new reader can get an old one)."""
+def _token_left(href):
+    """Seconds until the signing token a reader of ``href`` opens with now
+    expires (tokens are reused until near their expiry, so a new reader can
+    get an old one)."""
     from .cloud import stac
     try:
-        expiry = stac._token(COLLECTION)[1]
+        expiry = stac._token(stac._container(href))[1]
     except Exception:
         return float("inf")
     return float("inf") if expiry is None else expiry - stac._now()
@@ -363,7 +364,7 @@ def _reader(href):
         now = time.time()
         if hit is None or now - hit[2] > READER_TTL_S or now > hit[3]:
             # hit[3]: when its signing token runs out
-            left = _token_left() if _is_3dep(href) else float("inf")
+            left = _token_left(href) if _is_3dep(href) else float("inf")
             hit = (_open_copc(href), threading.Lock(), now, now + left - TOKEN_MARGIN_S)
             _READERS[href] = hit
     return hit[0], hit[1]

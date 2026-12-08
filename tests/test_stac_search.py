@@ -658,7 +658,7 @@ class TestAssets(unittest.TestCase):
                          "https://planetarycomputer.microsoft.com/api/data/v1/item/tilejson.json")
         tokens = [c for c in server.calls if "/sas/v1/token/" in c[1]]
         self.assertEqual(len(tokens), 1, "one token covers the whole scene")
-        self.assertTrue(tokens[0][1].endswith("/token/sentinel-2-l2a"))
+        self.assertTrue(tokens[0][1].endswith("/token/sentinel2l2a01/sentinel2-l2"))
 
     def test_sign_is_a_no_op_where_links_need_no_token(self):
         server = FakeStacSearch([stac_item("a")])
@@ -701,10 +701,10 @@ class TestSign(unittest.TestCase):
         with self.assertRaisesRegex(CloudError, "did not issue a token"):
             self.sign(TokenServer(token=None), BLOB, "nope")
 
-    def test_the_collection_id_is_quoted_in_the_token_url(self):
+    def test_the_token_is_for_the_links_storage_account_and_container(self):
         server = TokenServer()
-        self.sign(server, BLOB, "a/b")
-        self.assertTrue(server.calls[0][1].endswith("/token/a%2Fb"))
+        self.sign(server, BLOB, "sentinel-2-l2a")
+        self.assertTrue(server.calls[0][1].endswith("/token/sentinel2l2a01/sentinel2-l2"))
 
     def test_the_token_never_appears_in_an_error_or_a_table_it_was_not_asked_for(self):
         server = TokenServer([pc_item()])

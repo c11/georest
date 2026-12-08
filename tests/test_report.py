@@ -85,3 +85,23 @@ def test_notebooks_show_the_report_inline():
     r = report.Report("t")
     r.text("hello")
     assert "hello" in r._repr_html_()
+
+
+def test_charts_load_the_plotly_js_their_figures_are_written_for():
+    """plotly.py 6 and later write numpy arrays as base64 typed arrays ("bdata"), which
+    plotly.js before 2.28 cannot read: the chart draws garbage. The page loads the
+    plotly.js the installed plotly.py is made for."""
+    go = pytest.importorskip("plotly.graph_objects")
+    np = pytest.importorskip("numpy")
+    from plotly.offline import get_plotlyjs_version
+
+    r = report.Report("t")
+    r.chart(go.Figure(go.Scatter(x=np.arange(3), y=np.array([3.0, 1.0, 2.0]))))
+    html = r.html()
+    assert f"https://cdn.plot.ly/plotly-{get_plotlyjs_version()}.min.js" in html
+
+
+def test_a_list_item_can_wrap_onto_more_lines():
+    html = report.markdown("- first item,\n  wrapped onto a second line\n- second item")
+    assert "<li>first item, wrapped onto a second line</li>" in html
+    assert "<li>second item</li>" in html and "<p>" not in html
