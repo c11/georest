@@ -9,8 +9,12 @@ values; the server binds 127.0.0.1.
 
     GET  /cog/<id>/<z>/<x>/<y>.png
     GET  /cog/point?ids=a,b&lon=&lat=
-    POST /cog/stats        {"ids": [...], "geometry": GeoJSON, "stat": "histogram" | "mean" | ...}
-    POST /cog/transitions  {"ids": [...], "geometry": GeoJSON}
+    POST /cog/stats        {"ids": [...], "geometry": GeoJSON, "stat": "histogram" | "mean" | ..., "scale": m}
+    POST /cog/transitions  {"ids": [...], "geometry": GeoJSON, "scale": m}
+
+``scale`` (optional) is the chart's pixel size in meters: the map's pixel at
+its zoom, so a zoomed-out chart reads a file's overviews rather than every
+native pixel (never finer than the file's own pixels).
 
 Copyright 2026 Ryan Rock and Ian Housman
 
@@ -32,6 +36,8 @@ import urllib.parse
 CORS = {"Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
         "Access-Control-Allow-Headers": "Content-Type", "Access-Control-Max-Age": "86400"}
 TILE_CACHE = "public, max-age=3600"
+#: a time lapse's frames read at once by one point, stats or transitions request
+FRAME_WORKERS = 8
 
 
 @dataclasses.dataclass
@@ -67,6 +73,8 @@ def register(source, viz, label=None, wind_units=None) -> str:
     sid = secrets.token_urlsafe(16)
     with _LOCK:
         REGISTRY[sid] = Entry(source, plan, None if label is None else str(label), wind_units, query_bands)
+    if getattr(source, "reads_remote", True):
+        _frame_pool()  # its threads get ready while the map loads
     return sid
 
 
@@ -194,9 +202,12 @@ def tile(sid, z, x, y):
 def point(q):
     entries = [(sid, _entry(sid)) for sid in _ids((q.get("ids") or [""])[0])]
     lon, lat = _number(q, "lon"), _number(q, "lat")
-    rows = []
-    for sid, e in entries:
-        df = e.source.sample_points([lon], [lat])
+
+    dfs = _each_frame(entries, lambda s: s.sample_points([lon], [lat]),
+                      lambda group: type(group[0]).sample_points_many(group, [lon], [lat]))
+
+    def one(item, df):
+        sid, e = item
         values = {k: v for k, v in _clean(df.iloc[0].to_dict()).items() if k != "point"}
         if e.query_bands:  # the viz named its bands: Query charts those, in that order
             values = {b: values.get(b) for b in e.query_bands}
@@ -215,12 +226,53 @@ def point(q):
             else:
                 row["speed"] = row["direction"] = None
             row["units"] = e.wind_units
-        rows.append(row)
+        return row
+
+    rows = [one(item, df) for item, df in zip(entries, dfs)]
     first = entries[0][1]
     bands = first.query_bands or list(first.source.describe().bands)
     # every band's value (or the bands the viz names), and which the layer draws
     # (its classes are that band's)
     return _json({"bands": bands, "drawn": list(first.plan.bands), "rows": rows})
+
+
+def _each_frame(entries, one, many) -> list:
+    """A request's frames read at once, results in frame order: ``one(source)``
+    for each frame, or ``many(sources)`` for frames that read together (the
+    steps of one Zarr store, whose chunks hold several steps). A time lapse's
+    frames are separate files or steps; the first (in order) that fails
+    fails the request, as reading one at a time would."""
+    from ..sources._base import batched
+    sources = [e.source for _sid, e in entries]
+    if not any(getattr(s, "reads_remote", True) for s in sources):
+        return batched(sources, one, many, 1)  # local files: faster on this thread
+    return batched(sources, one, many, FRAME_WORKERS, executor=_frame_pool())
+
+
+_POOL = None
+#: set once every frame thread is started and has made its first GDAL open
+_warmed = threading.Event()
+
+
+def _warm_thread():
+    try:
+        from ..cog._source import warm_gdal_thread
+    except ImportError:  # no raster readers installed: nothing to warm
+        return
+    warm_gdal_thread()
+
+
+def _frame_pool():
+    """The threads frames are read on, kept for the life of the process and
+    started (each with its first GDAL open made) when the first layer is
+    registered, so the map's first Query or chart does not wait for them:
+    new threads per request would pay that on every request."""
+    global _POOL
+    with _LOCK:
+        if _POOL is None:
+            from ..sources._base import started_pool
+            _POOL = started_pool(FRAME_WORKERS, "georest-frames", _warm_thread, _warmed)
+        return _POOL
 
 
 def _body(raw) -> dict:
@@ -233,22 +285,41 @@ def _body(raw) -> dict:
     return body
 
 
+def _scale(body):
+    """The chart's pixel size in meters (``scale``), or None for the data's own."""
+    v = body.get("scale")
+    if v is None:
+        return None
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        raise BadRequest("scale: the chart's pixel size in meters, a positive number") from None
+    if not math.isfinite(v) or v <= 0:
+        raise BadRequest("scale: the chart's pixel size in meters, a positive number")
+    return v
+
+
 def stats(raw):
     body = _body(raw)
     entries = [(sid, _entry(sid)) for sid in _ids(body.get("ids"))]
     stat = body.get("stat") or "mean"
-    rows, scale = [], 0.0
-    for sid, e in entries:
-        df = e.source.reduce(body["geometry"], stat)
+    scale = _scale(body)
+
+    dfs = _each_frame(entries, lambda s: s.reduce(body["geometry"], stat, scale=scale),
+                      lambda group: type(group[0]).reduce_many(group, body["geometry"], stat, scale=scale))
+
+    def one(item, df):
+        sid, e = item
         df = df[df["band"].isin(e.plan.bands)]  # the band(s) the layer draws
         if e.plan.db and stat in df:
             # power is averaged, then converted: the mean of decibels is not the mean backscatter
             from ..sources._viz import to_db
             df = df.assign(**{stat: to_db(df[stat]) if stat in ("mean", "median", "min", "max") else df[stat]})
-        for r in _rows(df):
-            rows.append({"id": sid, "label": e.label, **r})
-            scale = max(scale, r.get("scale_m") or 0.0)
-    return _json({"rows": rows, "scale_m": scale})
+        return [{"id": sid, "label": e.label, **r} for r in _rows(df)]
+
+    rows = [r for item, df in zip(entries, dfs) for r in one(item, df)]
+    scale_m = max([r.get("scale_m") or 0.0 for r in rows] or [0.0])
+    return _json({"rows": rows, "scale_m": scale_m})
 
 
 def transitions(raw):
@@ -258,8 +329,8 @@ def transitions(raw):
     entries = {sid: _entry(sid) for sid in ids}
     if len(ids) < 2:
         raise BadRequest("transitions need two or more ids")
-    df = Collection([(sid, entries[sid].source) for sid in ids]).transitions(
-        body["geometry"], band=entries[ids[0]].plan.bands[0])
+    df = Collection([(sid, entries[sid].source) for sid in ids], max_workers=FRAME_WORKERS).transitions(
+        body["geometry"], scale=_scale(body), band=entries[ids[0]].plan.bands[0])
     rows = []
     for r in _rows(df):
         a, b = r.pop("from_label"), r.pop("to_label")

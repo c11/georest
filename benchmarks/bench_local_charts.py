@@ -352,7 +352,7 @@ def main():
     ap.add_argument("--ops", default=None, help="only these operations (comma separated)")
     ap.add_argument("--timeout", type=float, default=900)
     ap.add_argument("--tolerance", type=float, default=1.0, help="class percentage points a scaled chart may differ")
-    ap.add_argument("--json", default=None, help="also write every measurement here")
+    ap.add_argument("--json", default=None, help="also write every measurement here (JSON lines)")
     args = ap.parse_args()
     if args.worker:
         return worker(args)
@@ -360,7 +360,8 @@ def main():
     names = args.scenarios.split(",")
     found = find(names)
     only = set(args.ops.split(",")) if args.ops else None
-    record = []
+    if args.json:  # one line per measurement, written as it is made (a long run can be stopped)
+        open(args.json, "w", encoding="utf-8").close()
     for name in names:
         ops = [o for o in ops_for(name) if only is None or o in only]
         runs = {(side, op): [] for side, _ in sides for op in ops}
@@ -370,7 +371,9 @@ def main():
                 for side, src in order:
                     r = spawn(src, name, op, found, args.timeout)
                     runs[(side, op)].append(r)
-                    record.append({"scenario": name, "op": op, "side": side, "round": rnd, **r})
+                    if args.json:
+                        with open(args.json, "a", encoding="utf-8") as fh:
+                            fh.write(json.dumps({"scenario": name, "op": op, "side": side, "round": rnd, **r}) + "\n")
                     print(f"  {name} {op} {side} round {rnd}: {r['seconds']} s, status {r['status']}",
                           file=sys.stderr, flush=True)
         print(f"\n### {name}\n")
@@ -395,9 +398,7 @@ def main():
                 if side == "new" and not stable[side]:
                     note += "; unstable answers"
                 print(f"| {op} | {side} | {med} | {lo} | {hi} | {warm} | {fails} | {counts} | {note} |")
-    if args.json:
-        with open(args.json, "w", encoding="utf-8") as fh:
-            json.dump(record, fh)
+        sys.stdout.flush()
 
 
 if __name__ == "__main__":

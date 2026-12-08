@@ -50,6 +50,14 @@ You may obtain a copy of the License at
 #: Raise it to read more of a store at once.
 MAX_READ_CHUNKS = 256
 
+#: Bytes of a remote Zarr store's chunks kept in memory, most recently used
+#: first, for up to ZARR_CACHE_SECONDS: a time lapse's frames are steps of
+#: one store, and a chunk often holds many steps (NOAA's GFS analysis keeps
+#: 1440 hours in each), so every frame's tiles draw from the same chunks.
+#: 0 turns the cache off.
+ZARR_CACHE_BYTES = 512 * 1024 * 1024
+ZARR_CACHE_SECONDS = 600.0
+
 from ._detect import is_multidim, kind_of  # noqa: E402
 
 # The readers (xarray, and the COG code they share) load on first use:
@@ -67,5 +75,5 @@ def __getattr__(name):
         return value
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
-__all__ = ["MAX_READ_CHUNKS", "ArrayCollection", "ArraySource", "MAP_KEYS", "from_dataset", "is_multidim", "kind_of",
+__all__ = ["MAX_READ_CHUNKS", "ZARR_CACHE_BYTES", "ZARR_CACHE_SECONDS", "ArrayCollection", "ArraySource", "MAP_KEYS", "from_dataset", "is_multidim", "kind_of",
            "open_for_map", "open_multidim"]

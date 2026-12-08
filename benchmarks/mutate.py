@@ -1,5 +1,6 @@
 """Mutation check: take a fix away, run the tests that should catch it, put
-the fix back. Each mutation is (file, text in the fix, text without it).
+the fix back. Each mutation is (file, text in the fix, text without it); every
+occurrence of the text is replaced.
 
     python benchmarks/mutate.py <name> -- <pytest args>
 
@@ -58,6 +59,10 @@ MUTATIONS = {
     # a remote Zarr store's chunks are fetched again for every frame and tile
     "zarr-no-cache": ("src/georest/multidim/__init__.py", "ZARR_CACHE_BYTES = 512 * 1024 * 1024",
                       "ZARR_CACHE_BYTES = 0"),
+    # chunks inside shards (read by byte range) skip the cache again
+    "zarr-ranges-uncached": ("src/georest/multidim/_open.py",
+                             "async def get_ranges(self, key, byte_ranges, *, prototype, **options):",
+                             "async def _get_ranges_unused(self, key, byte_ranges, *, prototype, **options):"),
     # a chunk being fetched for one tile is fetched again for another
     "zarr-no-wait": ("src/georest/multidim/_open.py", "if fut is not None and fut.get_loop() is loop:",
                      "if False:"),
@@ -73,8 +78,8 @@ def main():
     full = os.path.join(ROOT, path)
     with open(full, encoding="utf-8", newline="") as fh:
         original = fh.read()
-    if original.count(fixed) != 1:
-        raise SystemExit(f"{name}: the fix's text is not in {path} exactly once")
+    if original.count(fixed) < 1:
+        raise SystemExit(f"{name}: the fix's text is not in {path}")
     try:
         with open(full, "w", encoding="utf-8", newline="") as fh:
             fh.write(original.replace(fixed, broken))

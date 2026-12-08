@@ -45,6 +45,36 @@ class ArrayCollection(Collection):
     def _index(self):
         return pd.Index(self.values)
 
+    def _steps(self):
+        """The items' sources when they are steps of one dataset (read
+        together: a chunk holding several steps is read once), else None."""
+        sources = [src for _lb, src in self]
+        if all(isinstance(s, ArraySource) for s in sources) and ArraySource._batch(sources):
+            return sources
+        return None
+
+    def _labeled(self, dfs):
+        parts = []
+        for (lb, _src), df in zip(self, dfs):
+            if "label" in df.columns:
+                df = df.rename(columns={"label": "feature"})
+            df = df.copy()
+            df.insert(0, "label", lb)
+            parts.append(df)
+        return pd.concat(parts, ignore_index=True)
+
+    def sample_points(self, lon, lat) -> pd.DataFrame:
+        sources = self._steps()
+        if sources is None:
+            return super().sample_points(lon, lat)
+        return self._labeled(ArraySource.sample_points_many(sources, lon, lat))
+
+    def reduce(self, geometry, stat="mean", **kwargs) -> pd.DataFrame:
+        sources = self._steps()
+        if sources is None or set(kwargs) - {"scale"}:
+            return super().reduce(geometry, stat, **kwargs)
+        return self._labeled(ArraySource.reduce_many(sources, geometry, stat, scale=kwargs.get("scale")))
+
     def _position(self, which):
         """The item position for a label, a coordinate value or a position."""
         labels = [str(lb) for lb in self.labels]
@@ -283,12 +313,166 @@ def _store_url(src):
     return "az://" + s.split("://", 1)[1] if s.startswith("abfs://") else s
 
 
+class _ChunkCache:
+    """Remote Zarr chunk bytes by (store, key, byte range), least recently
+    used dropped first, within ``georest.multidim.ZARR_CACHE_BYTES`` and
+    ``ZARR_CACHE_SECONDS``. Shared by every store this process opens; a
+    request for bytes already being fetched waits for that fetch."""
+
+    def __init__(self):
+        import collections
+        import threading
+        self.items = collections.OrderedDict()  # key -> (bytes, time)
+        self.size = 0
+        self.lock = threading.Lock()
+        self.pending = {}  # key -> asyncio future, on zarr's event loop
+
+    @staticmethod
+    def limits():
+        md = sys.modules["georest.multidim"]
+        return md.ZARR_CACHE_BYTES, md.ZARR_CACHE_SECONDS
+
+    def take(self, key):
+        import time
+        limit, seconds = self.limits()
+        with self.lock:
+            hit = self.items.get(key)
+            if hit is None:
+                return None
+            if limit <= 0 or time.monotonic() - hit[1] > seconds:
+                self.size -= len(hit[0])
+                del self.items[key]
+                return None
+            self.items.move_to_end(key)
+            return hit[0]
+
+    def put(self, key, data):
+        import time
+        limit, _seconds = self.limits()
+        if limit <= 0 or len(data) > limit // 4:
+            return
+        with self.lock:
+            old = self.items.pop(key, None)
+            if old is not None:
+                self.size -= len(old[0])
+            self.items[key] = (data, time.monotonic())
+            self.size += len(data)
+            while self.size > limit and self.items:
+                _k, (b, _t) = self.items.popitem(last=False)
+                self.size -= len(b)
+
+
+_CHUNKS = _ChunkCache()
+_METADATA = (".json", ".zarray", ".zattrs", ".zgroup", ".zmetadata")
+
+
+def _buffer(prototype, data):
+    if prototype is None:
+        from zarr.core.buffer import default_buffer_prototype
+        prototype = default_buffer_prototype()
+    return prototype.buffer.from_bytes(data)
+
+
+def _cached_store(url, storage_options):
+    """A read-only Zarr store at url (fsspec) whose chunk reads go through
+    the process's chunk cache."""
+    import asyncio
+
+    from zarr.storage import FsspecStore, WrapperStore
+
+    class CachedStore(WrapperStore):
+        async def get(self, key, prototype=None, byte_range=None):
+            if key.endswith(_METADATA):
+                return await self._store.get(key, prototype, byte_range)
+            ck = (url, key, repr(byte_range))
+            data = _CHUNKS.take(ck)
+            if data is None:
+                loop = asyncio.get_running_loop()
+                fut = _CHUNKS.pending.get(ck)
+                if fut is not None and fut.get_loop() is loop:
+                    data = await asyncio.shield(fut)
+                else:
+                    fut = loop.create_future()
+                    _CHUNKS.pending[ck] = fut
+                    try:
+                        buf = await self._store.get(key, prototype, byte_range)
+                        data = None if buf is None else buf.to_bytes()
+                        fut.set_result(data)
+                    except BaseException as e:
+                        fut.set_exception(e)
+                        fut.exception()  # retrieved: waiters re-raise it
+                        raise
+                    finally:
+                        _CHUNKS.pending.pop(ck, None)
+                    if data is not None:
+                        _CHUNKS.put(ck, data)
+            if data is None:
+                return None
+            return _buffer(prototype, data)
+
+        async def get_ranges(self, key, byte_ranges, *, prototype, **options):
+            """Chunks inside a shard (read by byte range, as NOAA's GFS
+            analysis stores them): each range from the cache, from a fetch
+            already under way, or fetched with the others missing (merged
+            into as few requests as the store makes), then kept."""
+            loop = asyncio.get_running_loop()
+            hits, waits, misses = [], [], []
+            for i, r in enumerate(byte_ranges):
+                ck = (url, key, repr(r))
+                data = _CHUNKS.take(ck)
+                fut = _CHUNKS.pending.get(ck)
+                if data is not None:
+                    hits.append((i, _buffer(prototype, data)))
+                elif fut is not None and fut.get_loop() is loop:
+                    waits.append((i, fut))
+                else:
+                    fut = loop.create_future()
+                    _CHUNKS.pending[ck] = fut
+                    misses.append((i, r, ck, fut))
+            if hits:
+                yield hits
+            try:
+                if misses:
+                    async for group in self._store.get_ranges(key, [m[1] for m in misses], prototype=prototype,
+                                                              **options):
+                        out = []
+                        for j, buf in group:
+                            i, _r, ck, fut = misses[j]
+                            data = None if buf is None else buf.to_bytes()
+                            if data is not None:
+                                _CHUNKS.put(ck, data)
+                            fut.set_result(data)
+                            _CHUNKS.pending.pop(ck, None)
+                            out.append((i, buf))
+                        yield out
+            finally:
+                for _i, _r, ck, fut in misses:  # a fetch that failed or was abandoned
+                    if not fut.done():
+                        fut.set_exception(OSError(f"Reading {key} did not finish."))
+                        fut.exception()  # retrieved: waiters re-raise it
+                    _CHUNKS.pending.pop(ck, None)
+            for i, fut in waits:
+                data = await asyncio.shield(fut)
+                if data is None:
+                    # as zarr's own get_ranges says so (zarr 3 runs on Python 3.11 and later)
+                    import builtins
+                    raise builtins.ExceptionGroup(f"No {key} in the store", [FileNotFoundError(key)])
+                yield [(i, _buffer(prototype, data))]
+
+    return CachedStore(FsspecStore.from_url(url, storage_options=storage_options, read_only=True))
+
+
 def _open_zarr(src, storage_options):
     import xarray as xr
     kw = {"engine": "zarr", "chunks": None, "decode_coords": "all", "consolidated": None}
     if _remote(src):
-        kw["storage_options"] = _fsspec_options(src, storage_options)
-        path = _store_url(src).rstrip("/")
+        url = _store_url(src).rstrip("/")
+        opts = _fsspec_options(src, storage_options)
+        if _ChunkCache.limits()[0] > 0:
+            path = _cached_store(url, opts)
+        else:
+            kw["storage_options"] = opts
+            path = url
     else:
         path = os.fspath(src)
         if not os.path.isdir(path):
@@ -432,12 +616,23 @@ def open_multidim(src, variable=None, *, select=None, crs=None, storage_options=
     name = str(src)
     if kind == "zarr":
         ds, levels = _open_zarr(src, storage_options)
-        return from_dataset(ds, variable, select=select, crs=crs, name=name, levels=levels)
+        return _remote_reads(from_dataset(ds, variable, select=select, crs=crs, name=name, levels=levels), src)
     if kind == "netcdf":
         return from_dataset(_open_netcdf(src, storage_options), variable, select=select, crs=crs, name=name)
     if kind == "kerchunk" or str(src).lower().split("?")[0].endswith(".json"):
-        return from_dataset(_open_kerchunk(src, storage_options), variable, select=select, crs=crs, name=name)
+        # a reference's byte ranges are in other files, usually remote
+        return _remote_reads(from_dataset(_open_kerchunk(src, storage_options), variable, select=select, crs=crs,
+                                          name=name), "https://")
     raise ValueError(f"Cannot tell what {src!r} is. open_multidim takes {_ACCEPTED}.")
+
+
+def _remote_reads(opened, src):
+    """Mark the sources of a store opened from a URL as reading over the
+    network (a remote NetCDF is read into memory whole, so it is not)."""
+    if _remote(src):
+        for s in ([opened] if isinstance(opened, ArraySource) else [s for _lb, s in opened]):
+            s.reads_remote = True
+    return opened
 
 
 #: viz keys the map takes out for opening the data (the rest style it)

@@ -257,3 +257,28 @@ test("Query names classes on the band the layer draws, not the file's first", as
   assert.equal(byBand.landcover.label, "Water");
   assert.equal(byBand.change.label, null);
 });
+
+// ---- the chart's pixel size ----
+
+// one map pixel in ground meters at the area's middle latitude (40.5) and zoom 12
+const MAP_PIXEL_Z12 = (156543.03392804097 / 4096) * Math.cos((40.5 * Math.PI) / 180);
+
+test("Chart area sends the map's pixel size, so a zoomed-out chart reads overviews", async () => {
+  const f = fakeFetch({ [`${BASE}/cog/stats`]: { rows: [{ id: "ID1", band: "landcover", value: 1, pixels: 10, area_m2: 9000 }], scale_m: 30 } });
+  await cogChart(chartLayer(LEGEND), { geojson: SQUARE }, { zoom: 12, params: {} }, { fetch: f });
+  const body = JSON.parse(f.calls[0].init.body);
+  assert.ok(Math.abs(body.scale - MAP_PIXEL_Z12) < 1e-9, `scale ${body.scale}`);
+});
+
+test("a Sankey sends the map's pixel size too", async () => {
+  const f = fakeFetch({ [`${BASE}/cog/transitions`]: { rows: [{ from_id: "A", to_id: "B", from_value: 1, to_value: 2, pixels: 3, area_m2: 2700 }], scale_m: 30 } });
+  await cogChart(chartLayer(LEGEND, ["A", "B"], ["2019", "2020"]), { geojson: SQUARE }, { kind: "sankey", periods: [2019, 2020], zoom: 12, params: {} }, { fetch: f });
+  const body = JSON.parse(f.calls[0].init.body);
+  assert.ok(Math.abs(body.scale - MAP_PIXEL_Z12) < 1e-9, `scale ${body.scale}`);
+});
+
+test("with no zoom known, the chart reads the file's own pixels (no scale sent)", async () => {
+  const f = fakeFetch({ [`${BASE}/cog/stats`]: { rows: [{ id: "ID1", band: "landcover", value: 1, pixels: 10, area_m2: 9000 }], scale_m: 30 } });
+  await cogChart(chartLayer(LEGEND), { geojson: SQUARE }, { zoom: null, params: {} }, { fetch: f });
+  assert.equal("scale" in JSON.parse(f.calls[0].init.body), false);
+});
