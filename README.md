@@ -40,7 +40,9 @@ geojson = edw.query_features(
 results = portal.searchPortal("naip 2023", portal="agol")
 
 # Generic ArcGIS service operations, on any layer (EDW's queries are these)
-tile_url = services.getImageServiceTileUrl("https://.../ImageServer")
+imagery = next(h["url"] for h in portal.searchPortal("World Imagery", portal="agol")
+               if h["owner"] == "esri" and h["title"] == "World Imagery")
+tile_url = services.getImageServiceTileUrl(imagery)
 fires = services.queryFeatureService(edw.layer_url("EDW_MTBS_01", 62),
                                      max_features=5000, if_more="page")
 
@@ -68,6 +70,12 @@ scenes = stac.search("earth-search", "sentinel-2-l2a", bbox=(-105.9, 40.5, -105.
                      datetime="2020-08-13/2020-11-11", max_cloud_cover=30)
 first = scenes.iloc[0]
 stac.assets(first["catalog"], first["collection"], first["id"])   # one row per file, with its link
+
+# The services georest's own modules read, which no catalog lists well: USGS earthquakes,
+# FEMA flood hazard, NOAA HRRR and GFS, NASA GIBS, ... (url, module, and the function to call)
+from georest import directory
+
+directory.search("flood hazard")
 ```
 
 The provider modules are also re-exported at the top level, so `from georest import edw`
@@ -82,19 +90,31 @@ what it was given: an ArcGIS feature layer, map service or image service URL, a
 tile URL with `{z}`, `{x}` and `{y}`, or GeoJSON (a URL, text or a dict).
 
 ```python
+import datetime as dt
+
+from georest import directory
+from georest.esri import portal, services
 from georest.view import Map
 
-Map.addLayer("https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer",
-             {"layers": "show:28"}, "Flood hazard")
-Map.addLayer("https://services3.arcgis.com/T4QMspbfLg3qTGWY/arcgis/rest/services/"
-             "WFIGS_Interagency_Perimeters_Current/FeatureServer/0", {}, "Fire perimeters")
+# find each service first: no URL is typed in
+nfhl = directory.search("national flood hazard layer").iloc[0]          # FEMA, read by georest.fema.nfhl
+fires = next(h["url"] for h in portal.searchPortal("WFIGS Interagency Perimeters Current", portal="agol")
+             if h["owner"] == "NIFC_Authoritative" and h["title"] == "WFIGS Current Interagency Fire Perimeters")
+landsat = next(h["url"] for h in portal.searchPortal("Landsat Multispectral", portal="agol")
+               if h["owner"] == "esri_imagery" and h["title"] == "Multispectral Landsat")
+hydro = next(h["url"] for h in portal.searchPortal("USGS hydro cached", portal="agol")
+             if h["type"] == "Map Service" and "Hydro Cached" in h["title"])
+quakes = directory.search("earthquakes").iloc[0]                         # USGS, read by georest.usgs.earthquakes
+week_ago = (dt.date.today() - dt.timedelta(days=7)).isoformat()
+
+Map.addLayer(nfhl["url"], {"layers": "show:28"}, "Flood hazard")   # zones draw from about zoom 14 in
+Map.addLayer(fires + "/0", {}, "Fire perimeters")
 # an image service: every scene in a window, combined per pixel by a reducer
-Map.addLayer("https://landsat2.arcgis.com/arcgis/rest/services/Landsat/MS/ImageServer",
-             {"time": ("2020-06-01", "2020-09-30"), "reducer": "min"}, "Landsat summer 2020")
+Map.addLayer(landsat, {"time": ("2020-06-01", "2020-09-30"), "reducer": "min"}, "Landsat summer 2020")
 # tiles: Query shows the color under the click, named by classLegendDict
-Map.addLayer("https://basemap.nationalmap.gov/arcgis/rest/services/USGSHydroCached/MapServer/tile/{z}/{y}/{x}",
-             {"classLegendDict": {"Water body": "cbe6ff"}}, "Hydrography")
-Map.addLayer("https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_week.geojson", {}, "Earthquakes")
+Map.addLayer(services.getImageServiceTileUrl(hydro), {"classLegendDict": {"Water body": "cbe6ff"}}, "Hydrography")
+# GeoJSON from a URL: the past week's earthquakes
+Map.addLayer(f"{quakes['url']}/query.geojson?minmagnitude=2.5&starttime={week_ago}", {}, "Earthquakes")
 Map.setCenter(-105.1, 40.6, 9)
 Map.turnOnInspector()
 Map.view()                       # or Map.export_html("map.html")
@@ -162,6 +182,7 @@ of when to use which, GFS beside HRRR, and a regression and a random forest that
 | Import path | What it covers |
 |---|---|
 | `georest.esri.portal` | ArcGIS Portal search and service metadata |
+| `georest.directory` | Search the services georest's own modules read (USGS earthquakes and water data, FEMA flood hazard, NOAA HRRR, GFS and the NWS, NASA GIBS, the Forest Service's EDW, FIA and LCMS): each row's URL, the module that reads it and the function to call |
 | `georest.esri.services` | Generic Image/Map/Feature Service queries (one request, or paged past the server's limit), window-function analytics, and raster operations |
 | `georest.usgs.waterdata` | USGS Water Data OGC API: monitoring locations, daily/continuous values, field measurements, peaks, time-series metadata |
 | `georest.usfs` | Forest Service FIA estimates (EVALIDator) with sampling errors, LCMS land cover/use/change summaries, and the two side by side |

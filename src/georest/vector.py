@@ -25,11 +25,15 @@ and charts at any size.
 Example::
 
     from georest import vector
+    from georest.cloud import sourcecoop
 
-    parcels = vector.open_vector("s3://bucket/parcels.parquet")
-    parcels.info()["count"]
-    parcels.read(bbox=(-105.3, 40.0, -105.2, 40.1), where="acres > 5")
-    vector.write_vector(parcels.read(), "gs://bucket/parcels.fgb")
+    # the Netherlands' crop fields as GeoParquet, found on Source Cooperative
+    found = sourcecoop.search("BRP crop field boundaries netherlands").iloc[0]
+    fields = vector.open_vector(sourcecoop.files(found["id"], "*.parquet")["url"].iloc[0])
+    fields.info()["count"]
+    utrecht = (5.0, 52.0, 5.2, 52.1)
+    big = fields.read(bbox=utrecht, where="area > 5")             # hectares
+    vector.write_vector(big, "gs://my-bucket/utrecht_fields.fgb")    # to your own bucket
 
 Copyright 2026 Ryan Rock and Ian Housman
 

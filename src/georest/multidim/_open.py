@@ -412,10 +412,16 @@ def open_multidim(src, variable=None, *, select=None, crs=None, storage_options=
 
     Example::
 
+        from georest.cloud import sourcecoop
         from georest.multidim import open_multidim
 
-        temps = open_multidim("s3://bucket/era5.zarr", "t2m", storage_options={"anon": True})
-        temps.labels            # ["2024-07-01", "2024-07-02", ...]
+        # NOAA's GFS analysis as Zarr, found on Source Cooperative
+        found = sourcecoop.search("NOAA GFS analysis")
+        gfs = found[found["format"] == "zarr"].iloc[0]
+        store = sourcecoop.files(gfs["id"], "*.zarr/zarr.json")["url"].iloc[0].rsplit("/zarr.json", 1)[0]
+        july_1 = slice("2025-07-01T00:00", "2025-07-01T23:00")
+        temps = open_multidim(store, "temperature_2m", select={"time": july_1})
+        temps.labels            # one per hour of July 1, 2025
         temps.sample_points([-105.1], [40.6])
     """
     if isinstance(src, (Source, Collection)):

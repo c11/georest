@@ -22,12 +22,18 @@ helpers like any COG.
 
 Example::
 
+    from georest.cloud import sourcecoop
     from georest.multidim import open_multidim
     from georest.view import Map
 
-    temps = open_multidim("gs://bucket/forecast.zarr", "temperature")
-    Map.addTimeLapse("gs://bucket/forecast.zarr", {"variable": "temperature", "min": -10, "max": 35,
-                                                    "palette": "blue,white,red"})
+    # NOAA's GFS analysis as Zarr, found on Source Cooperative
+    found = sourcecoop.search("NOAA GFS analysis")
+    gfs = found[found["format"] == "zarr"].iloc[0]
+    store = sourcecoop.files(gfs["id"], "*.zarr/zarr.json")["url"].iloc[0].rsplit("/zarr.json", 1)[0]
+    july_1 = slice("2025-07-01T00:00", "2025-07-01T23:00")
+    temps = open_multidim(store, "temperature_2m", select={"time": july_1})
+    Map.addTimeLapse(store, {"variable": "temperature_2m", "time": july_1, "min": -10, "max": 35,
+                             "palette": ["2166ac", "f7f7f7", "b2182b"]})
 
 xarray, zarr, h5netcdf and h5py come with georest.
 

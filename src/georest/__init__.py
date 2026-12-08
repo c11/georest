@@ -28,8 +28,10 @@ Quick start::
     from georest.usgs import waterdata
 
     hits = edw.search_edw_services("fire")
-    meta = portal.getServiceMetadata("https://.../ImageServer")
-    tiles = services.getImageServiceTileUrl("https://.../ImageServer")
+    found = portal.searchPortal("World Imagery", portal="agol")
+    imagery = next(h["url"] for h in found if h["owner"] == "esri" and h["title"] == "World Imagery")
+    meta = portal.getServiceMetadata(imagery)
+    tiles = services.getImageServiceTileUrl(imagery)
     flow = waterdata.get_daily_values("USGS-09380000", "00060", start="2024-01-01")
 
 The public provider modules are also re-exported here for convenience. They

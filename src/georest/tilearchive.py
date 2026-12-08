@@ -25,11 +25,15 @@ or vector tiles (MVT).
 Example::
 
     from georest import tilearchive
+    from georest.cloud import sourcecoop
     from georest.view import Map
 
-    tiles = tilearchive.open_tiles("s3://bucket/landcover.pmtiles")
+    # Sentinel-2 imagery of Riyadh as PMTiles, found on Source Cooperative
+    found = sourcecoop.search("satellite pmtiles riyadh").iloc[0]
+    url = sourcecoop.files(found["id"], "*.pmtiles")["url"].iloc[0]
+    tiles = tilearchive.open_tiles(url)
     tiles.info()                     # format, kind, tile type, zooms, bounds
-    Map.addLayer("s3://bucket/landcover.pmtiles", {"autoViz": True, "canAreaChart": True})
+    Map.addLayer(url, {}, found["title"])
 
 Copyright 2026 Ryan Rock and Ian Housman
 

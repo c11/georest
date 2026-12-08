@@ -18,8 +18,8 @@ Quick start::
     # Available portals
     portal.PORTALS.keys()   # iipp, agol, usgs, noaa, usfs, nasa
 
-    # Inspect any service
-    meta = portal.getServiceMetadata("https://.../ImageServer")
+    # Inspect a service it found
+    meta = portal.getServiceMetadata(results[0]["url"])
 
 Secured portals::
 
@@ -587,16 +587,18 @@ def getServiceMetadata(url: str, token: str | None = None) -> dict[str, Any]:
 
         from georest.esri import portal
 
-        meta = portal.getServiceMetadata(
-            "https://imagery.geoplatform.gov/iipp/rest/services/Vegetation/"
-            "USFS_EDW_LCMS_AnnualChange_CONUS/ImageServer")
+        # LCMS annual change, found on the Interagency Imagery Portal (IIPP)
+        found = portal.searchPortal('LCMS annual change type:"Image Service"', portal="iipp", limit=100)
+        lcms = next(h["url"] for h in found if "AnnualChange" in h["title"] and h["title"].endswith("_CONUS"))
+        meta = portal.getServiceMetadata(lcms)
         print(meta["name"])
         print(meta["extent"])
 
-        # FeatureServer layer 0
-        meta = portal.getServiceMetadata(
-            "https://sampleserver6.arcgisonline.com/arcgis/rest/services/"
-            "Earthquakes_Since1970/FeatureServer/0")
+        # a layer: Esri's sample earthquakes, found on ArcGIS Online
+        found = portal.searchPortal("Earthquakes Since 1970", portal="agol")
+        quakes = next(h["url"] for h in found
+                      if h["title"] == "Earthquakes_Since1970" and h["type"] == "Map Service") + "/0"
+        meta = portal.getServiceMetadata(quakes)
         print([f["name"] for f in meta.get("fields", [])])
     """
     clean_url = url.rstrip("/")

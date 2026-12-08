@@ -176,8 +176,14 @@ class COGSource(Source):
     ``georest.cog.checked_path``); ``gdal_env`` holds GDAL settings for this
     file only (credentials, endpoints, ``AWS_NO_SIGN_REQUEST``).
 
-        >>> src = COGSource("https://example.com/landcover.tif")
-        >>> src.reduce([-105.3, 40.0, -105.0, 40.2], "histogram")
+        >>> from georest.cloud import stac
+        >>> from georest.cog import COGSource
+        >>> area = [-105.3, 40.0, -105.0, 40.2]
+        >>> tile = stac.search("earth-search", "cop-dem-glo-30", bbox=area).iloc[0]
+        >>> files = stac.assets(tile["catalog"], tile["collection"], tile["id"])
+        >>> dem = files.loc[files["key"] == "data", "href"].iloc[0]
+        >>> src = COGSource(dem, gdal_env=stac.gdal_env_for(tile["catalog"], tile["collection"], dem))
+        >>> src.reduce(area, "mean")
     """
 
     def __init__(self, src, gdal_env=None, signer=None):

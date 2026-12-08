@@ -357,6 +357,26 @@ fetches and simplifies itself so no shape passes through the model (not both; a 
 none, or 20 or more, features is refused). It returns `count`, `rows`, `truncated`, `matched`
 and `catalog`, clamps `max_items` to 500, and fails as `{"error": ..., "hint": ...}`.
 
+## georest.directory
+
+The services georest's own modules read, found by search like everything else. ArcGIS portals,
+STAC catalogs and Source Cooperative list most data; some services they list poorly or not at all
+(the USGS earthquake catalog and Water Data API, FEMA's National Flood Hazard Layer, NOAA's HRRR
+and GFS buckets and the NWS API, NASA GIBS, the Forest Service's EDW, FIA and LCMS APIs).
+
+| Function | What it does |
+|---|---|
+| `directory.search(query="")` | Rows matching every word of `query` (id, title, kind, description), titles holding the whole query first: `id`, `title`, `kind`, `url`, `module` (the georest module that reads it), `reader` (the function to call), `description`, `source` (the module constant the URL is read from, so the two never disagree). An empty query lists them all |
+
+```python
+from georest import directory
+
+quakes = directory.search("earthquakes").iloc[0]
+quakes["url"], quakes["reader"]   # the USGS FDSN event service, "georest.usgs.earthquakes.search"
+```
+
+A test fails when a module gains a public service URL constant the directory does not list.
+
 ## georest.weather: hrrr, gfs, windninja, downscale and learn
 
 Weather as COGs (WindNinja, for `getWindNinja`, is a separate program installed on its own).
