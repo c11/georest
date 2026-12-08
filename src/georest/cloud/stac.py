@@ -780,8 +780,9 @@ def search(catalog: Any, collections: Any = None, *, bbox: Any = None, intersect
             description holds them all (or whose id or title does, when
             several mention them).
         max_items: The most scenes to return (1 to 5000).
-        newest_first: Order by capture date, newest first. When ``max_items``
-            stops the fetch, the scenes dropped are the oldest.
+        newest_first: Order by capture date, newest first (False: oldest
+            first). When ``max_items`` stops the fetch, the scenes dropped are
+            the oldest (False: the newest).
 
     Returns:
         A ``pandas.DataFrame``, one row per scene: ``catalog``, ``collection``,
@@ -848,8 +849,9 @@ def search(catalog: Any, collections: Any = None, *, bbox: Any = None, intersect
         filters["eo:cloud_cover"] = {"lte": float(max_cloud_cover)}
     if filters:
         body["query"] = filters
-    if newest_first:
-        body["sortby"] = [{"field": "properties.datetime", "direction": "desc"}]
+    # always sent: without it a server returns its own order (Planetary
+    # Computer's is newest first), whatever newest_first asked for
+    body["sortby"] = [{"field": "properties.datetime", "direction": "desc" if newest_first else "asc"}]
     # One more than asked for, so a full result and a cut one can be told apart.
     body["limit"] = min(max_items + 1, _SEARCH_PAGE_SIZE)
 
