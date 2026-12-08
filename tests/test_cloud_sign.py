@@ -11,6 +11,8 @@ from georest.cloud import stac
 from .support import patched_stac
 
 PC_FILE = "https://sentinel2l2a01.blob.core.windows.net/sentinel2-l2/13/T/DE/x/B04.tif"
+MODIS_FILE = ("https://modiseuwest.blob.core.windows.net/modis-061-cogs/MOD10A2/08/05/2023057/"
+              "MOD10A2.A2023057.h08v05.061.2023070184410_Maximum_Snow_Extent.tif")
 
 
 class TokenServer:
@@ -45,12 +47,29 @@ def test_a_token_is_reused_until_five_minutes_before_it_expires(clock):
     assert server.issued == 2 and c.endswith("sig=T2")
 
 
-def test_tokens_are_per_collection(clock):
+def test_tokens_are_per_storage_container(clock):
     server = TokenServer(clock)
     with patched_stac(fetch_json=server):
         stac.sign(PC_FILE, "sentinel-2-l2a")
-        stac.sign(PC_FILE, "io-lulc-annual-v02")
+        stac.sign(PC_FILE.replace("B04", "B03"), "sentinel-2-l2a")
+        assert server.issued == 1
+        stac.sign(MODIS_FILE, "modis-10A2-061")
     assert server.issued == 2
+
+
+def test_a_file_is_signed_for_its_own_storage_container(clock):
+    """A collection's token can be for another container than its files: Planetary
+    Computer's token for modis-10A2-061 is refused by the MODIS COGs (403)."""
+    asked = []
+
+    def server(url, params=None, *a, **k):
+        asked.append(url)
+        return {"token": "sv=1&sig=C", "msft:expiry": "2026-11-04T19:34:30Z"}
+
+    with patched_stac(fetch_json=server):
+        signed = stac.sign(MODIS_FILE, "modis-10A2-061")
+    assert asked == ["https://planetarycomputer.microsoft.com/api/sas/v1/token/modiseuwest/modis-061-cogs"]
+    assert signed == MODIS_FILE + "?sv=1&sig=C"
 
 
 def test_a_signer_renews_and_reports_the_expiry(clock):
