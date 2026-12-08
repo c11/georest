@@ -9,16 +9,15 @@
 Map.addTimeLapse plays a time-enabled ArcGIS service, one frame per time step.
 No Earth Engine: geeViz's Map takes Earth Engine objects and asset ids too.
 
-Every service is found first, by georest's search functions or the module
-that reads it, and used from what was found: no URL is typed in.
+Every service is found first, by georest's search functions (portal,
+edw, directory), and used from what was found: no URL is typed in.
 """
 import datetime as dt
 import json
 
+from georest import directory
 from georest.esri import portal, services
-from georest.fema import nfhl
 from georest.usfs import edw
-from georest.usgs import earthquakes
 from georest.view import Map
 
 # ---- finding the data ----
@@ -38,17 +37,20 @@ hydro = next(h for h in portal.searchPortal("USGS hydro cached", portal="agol")
              if h["type"] == "Map Service" and "Hydro Cached" in h["title"])
 HYDRO_TILES = services.getImageServiceTileUrl(hydro["url"])
 # the past week's earthquakes as GeoJSON, from the USGS service georest.usgs.earthquakes reads
+quakes = directory.search("earthquakes").iloc[0]
 week_ago = (dt.date.today() - dt.timedelta(days=7)).isoformat()
-QUAKES = f"{earthquakes.BASE_URL}/query.geojson?minmagnitude=2.5&starttime={week_ago}"
+QUAKES = f"{quakes['url']}/query.geojson?minmagnitude=2.5&starttime={week_ago}"
+# FEMA's National Flood Hazard Layer, which georest.fema.nfhl reads
+NFHL = directory.search("national flood hazard layer").iloc[0]["url"]
+ZONE_LAYER = 28  # its flood hazard zones
 
 # ArcGIS: the URL says which kind of service it is.
 # A feature layer (MTBS fire perimeters), filtered in viz
 Map.addLayer(MTBS_FIRES,
              {"where": "year >= 2015", "chartField": "fire_type", "canAreaChart": True}, "Fires since 2015 (feature layer)")
 
-# A map service, one sublayer: FEMA's flood hazard zones, from the National Flood
-# Hazard Layer that georest.fema.nfhl reads (they draw from zoom 14 in)
-Map.addLayer(nfhl.NFHL_URL, {"layers": f"show:{nfhl.ZONE_LAYER}"}, "Flood hazard (map service)")
+# A map service, one sublayer: FEMA's flood hazard zones (they draw from zoom 14 in)
+Map.addLayer(NFHL, {"layers": f"show:{ZONE_LAYER}"}, "Flood hazard (map service)")
 
 # An image service with a reducer: every Landsat scene from summer 2020,
 # combined per pixel by the minimum (clouds, the brightest pixels, drop out).
