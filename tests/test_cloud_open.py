@@ -260,3 +260,52 @@ def test_a_class_marked_nodata_is_not_a_legend(files):
     with patched_stac(fetch_json=t):
         src = cloud_open.open_asset(row("a", cid="mrms"), "cog")
     assert not src.describe().classes
+
+
+@pytest.fixture
+def stored(tmp_path):
+    """Sea surface temperature as NOAA's OISST COGs store it: int16 hundredths
+    of a degree, -999 for land, and no scale in the file itself."""
+    a = np.full((64, 64), 3050, "int16")
+    a[:, :16] = -999
+    return write_cog(a, tmp_path / "sst.tif", TRANSFORM, "EPSG:5070", nodata=-999)
+
+
+def test_a_stac_scale_and_offset_turn_stored_numbers_into_values(stored):
+    # Planetary Computer's OISST: the scale is in the item's raster:bands
+    it = scene("a", "oisst", {"sst": stored})
+    it["assets"]["sst"]["raster:bands"] = [{"unit": "Celsius", "scale": 0.01, "nodata": -999, "data_type": "int16"}]
+    t = web_for({}, [it])
+    t.table[ROOT + "/collections/oisst"] = collection("oisst")
+    with patched_stac(fetch_json=t):
+        src = cloud_open.open_asset(row("a", cid="oisst"), "sst")
+    lon, lat = lonlat_of(30, 30)
+    assert src.sample_points([lon], [lat]).iloc[0, 1] == pytest.approx(30.5)
+    box = inner_box()
+    assert src.reduce(box, "mean").loc[0, "mean"] == pytest.approx(30.5)
+    assert src.reduce(box, "min").loc[0, "min"] == pytest.approx(30.5)  # land stays no data, not -9.99
+    win = src.read(box)
+    assert np.ma.getmaskarray(win.data).any() and float(win.data.max()) == pytest.approx(30.5)
+
+
+def test_a_scale_and_offset_in_item_assets_stac_1_1_bands(stored):
+    it = scene("a", "kelvin", {"sst": stored})
+    t = web_for({}, [it])
+    t.table[ROOT + "/collections/kelvin"] = collection("kelvin", {"sst": {"bands": [{"scale": 0.1, "offset": -200}]}})
+    with patched_stac(fetch_json=t):
+        src = cloud_open.open_asset(row("a", cid="kelvin"), "sst")
+    lon, lat = lonlat_of(30, 30)
+    assert src.sample_points([lon], [lat]).iloc[0, 1] == pytest.approx(105.0)
+    assert src.describe().dtype == "float32"
+
+
+def test_a_scale_of_one_leaves_the_file_as_it_is(stored):
+    it = scene("a", "plain", {"sst": stored})
+    it["assets"]["sst"]["raster:bands"] = [{"scale": 1.0, "offset": 0.0}]
+    t = web_for({}, [it])
+    t.table[ROOT + "/collections/plain"] = collection("plain")
+    with patched_stac(fetch_json=t):
+        src = cloud_open.open_asset(row("a", cid="plain"), "sst")
+    lon, lat = lonlat_of(30, 30)
+    assert src.sample_points([lon], [lat]).iloc[0, 1] == 3050
+    assert src.describe().dtype == "int16"

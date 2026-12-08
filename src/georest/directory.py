@@ -99,7 +99,7 @@ _ENTRIES = [
      "River gauges with flood stages, observed and forecast stage and flow."),
     ("noaa-coops-data", "NOAA Tides and Currents data", "REST API",
      "georest.noaa.coops.DATA_URL", "water_levels",
-     "Observed water levels and tide predictions at coastal stations (CO-OPS)."),
+     "Observed water levels, water temperature and tide predictions at coastal stations (CO-OPS)."),
     ("noaa-coops-stations", "NOAA Tides and Currents stations", "REST API",
      "georest.noaa.coops.STATIONS_URL", "stations",
      "Coastal water level and tide stations (CO-OPS)."),

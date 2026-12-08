@@ -249,6 +249,7 @@ call through it. Points are `lon, lat`; boxes `(xmin, ymin, xmax, ymax)`.
 | `coops.stations(kind)`, `coops.nearest(lon, lat, n=3, max_km=100)` | Tide stations, and the nearest ones with `distance_km` |
 | `coops.water_levels(station, hours=24, datum="MLLW", units="english")` | Measured water levels, oldest first, with `quality` (`p`/`v`); the datum and unit travel in `df.attrs` and the column name |
 | `coops.predictions(station, begin, end, interval="hilo")` | Tide predictions; `type` H/L for high and low |
+| `coops.water_temperature(station, begin, end, interval="h", units="metric")` | Measured water temperature, hourly (or `"6"`, every 6 minutes), in `water_temp_c` (or `_f`), with CO-OPS's quality `flags`; long spans are asked for in pieces |
 | `nhc.active_storms()` | Tropical cyclones the NHC is advising on: class, `wind_kt`, `pressure_mb`, position, motion, advisory and cone links |
 
 Errors are `NOAAError` (a `RuntimeError`) with the HTTP `status` where there is one; a

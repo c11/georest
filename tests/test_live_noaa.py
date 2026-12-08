@@ -56,6 +56,11 @@ class LiveNoaaTests(unittest.TestCase):
         self.assertGreater(len(df), 0)
         self.assertEqual(df.attrs["datum"], "MLLW")
 
+    def test_vaca_key_water_was_over_33_c_in_july_2023(self):
+        df = retry(lambda: coops.water_temperature("8723970", "2023-07-01", "2023-07-31"))
+        self.assertEqual(len(df), 31 * 24)
+        self.assertGreater(df["water_temp_c"].max(), 33)
+
     def test_nhc_answers_with_its_columns(self):
         df = retry(lambda: nhc.active_storms())
         self.assertIn("wind_kt", df.columns)

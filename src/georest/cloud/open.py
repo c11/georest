@@ -102,6 +102,19 @@ def _classes(collection, key, asset_raw, coll_doc):
     return out
 
 
+def _linear(key, asset_raw, coll_doc):
+    """(scale, offset) for a single-band file from its STAC metadata (1.0
+    ``raster:bands``, 1.1 ``bands``; the item's own asset first, then the
+    collection's item_assets), or (None, None)."""
+    for source in (asset_raw or {}, (coll_doc.get("item_assets") or {}).get(key) or {}):
+        bands = source.get("raster:bands") or source.get("bands") or []
+        first = bands[0] if len(bands) == 1 and isinstance(bands[0], dict) else {}
+        scale, offset = first.get("scale"), first.get("offset")
+        if scale is not None or offset is not None:
+            return scale, offset
+    return None, None
+
+
 def _band_names(key, coll_doc, count):
     """Band names for a multi-band file from its STAC metadata (eo:bands, or
     STAC 1.1 bands): the common name ("red", "nir") where there is one, else
@@ -184,11 +197,14 @@ def _open_one(catalog, collection, files, key, coll_doc):
     if kind not in ("cog", "raster"):
         raise ValueError(f"Asset {key!r} ({a['type']}) is not a raster georest opens.")
     _check_href(key, href)
+    # a file that stores integers (hundredths of a degree) and says how to
+    # read them only in the catalog
+    scale, offset = _linear(key, (files.attrs.get("assets") or {}).get(key), coll_doc)
     if catalog is None:
-        src = COGSource(href)
+        src = COGSource(href, scale=scale, offset=offset)
     else:
         src = COGSource(href, gdal_env=stac.gdal_env_for(catalog, collection, href),
-                        signer=stac.signer_for(catalog, collection, href))
+                        signer=stac.signer_for(catalog, collection, href), scale=scale, offset=offset)
     info = src.describe()
     names = _band_names(key, coll_doc, len(info.bands))
     if names and all(re.fullmatch(r"b\d+", b) for b in info.bands):
