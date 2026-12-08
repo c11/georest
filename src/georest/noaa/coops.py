@@ -1,13 +1,14 @@
 """Client for NOAA CO-OPS Tides and Currents (api.tidesandcurrents.noaa.gov).
 
-Water levels measured at NOAA's tide stations, and the tide predictions
-for them::
+Water levels and water temperature measured at NOAA's tide stations, and
+the tide predictions for them::
 
     from georest.noaa import coops
 
     coops.nearest(-94.79, 29.31)                       # stations near Galveston
     coops.water_levels("8771450", hours=24)            # measured, oldest first
     coops.predictions("8771450", "2026-11-01", "2026-11-03")   # high and low tides
+    coops.water_temperature("8771450", "2026-07-01", "2026-07-31")  # hourly, in C
 
 What the raw API does that this module absorbs:
 
@@ -31,7 +32,7 @@ You may obtain a copy of the License at
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from ._frames import check_point, frame, km_between, number
@@ -204,4 +205,76 @@ def predictions(station: str, begin: str | date, end: str | date, *,
             for d in data.get("predictions") or []]
     df = frame(rows, ("time", col, "type"))
     df.attrs.update({"station": station, "datum": datum, "units": units})
+    return df
+
+
+#: The longest span CO-OPS returns in one request, in days, by interval.
+_SPAN_DAYS = {"h": 365, "6": 31}
+
+
+def water_temperature(station: str, begin: str | date, end: str | date, *,
+                      interval: str = "h", units: str = "metric") -> Any:
+    """Measured water temperature at a station between two dates.
+
+    Args:
+        station: The CO-OPS station id, e.g. ``"8723970"`` (Vaca Key, Florida
+            Bay). ``stations("watertemp")`` lists the stations that measure it.
+        begin, end: Dates, ``"2023-07-01"``, ``"20230701"`` or a ``date``;
+            both days are included. A span longer than CO-OPS returns at once
+            (a year of hourly values, 31 days of 6-minute ones) is asked for in
+            pieces.
+        interval: ``"h"`` (hourly, the default) or ``"6"`` (every 6 minutes).
+        units: ``"metric"`` (degrees Celsius, the default) or ``"english"``
+            (Fahrenheit).
+
+    Returns:
+        A DataFrame, oldest first, with ``time`` (UTC), ``water_temp_c`` (or
+        ``water_temp_f``) and ``flags``: CO-OPS's quality flags, "max,min,rate
+        of change", where 1 means a reading went past that check. ``df.attrs``
+        holds the station's ``name``, ``lon``, ``lat`` and the ``units``. A
+        blank reading is missing (NaN), not zero. The sensor is in the water
+        at the station, usually a meter or two below the surface.
+
+    Raises:
+        ValueError: For a date that is not ``YYYY-MM-DD``-like, ``end`` before
+            ``begin``, or another interval.
+        NOAAError: If CO-OPS refuses the request or has no water temperature
+            at the station on any of the days.
+
+    Example::
+
+        from georest.noaa import coops
+
+        keys = coops.water_temperature("8723970", "2023-07-01", "2023-07-31")
+        keys["water_temp_c"].max()
+    """
+    if interval not in _SPAN_DAYS:
+        raise ValueError(f"interval {interval!r} is not one CO-OPS offers for water temperature: "
+                         "use 'h' (hourly) or '6' (every 6 minutes).")
+    first = datetime.strptime(_yyyymmdd(begin), "%Y%m%d").date()
+    last = datetime.strptime(_yyyymmdd(end), "%Y%m%d").date()
+    if last < first:
+        raise ValueError(f"end ({last}) is before begin ({first}).")
+    col = "water_temp_c" if units == "metric" else "water_temp_f"
+    rows, meta, refused = [], {}, None
+    start = first
+    while start <= last:
+        stop = min(last, start + timedelta(days=_SPAN_DAYS[interval] - 1))
+        try:
+            data = _get({"station": station, "product": "water_temperature", "units": units,
+                         "interval": interval, "begin_date": _yyyymmdd(start), "end_date": _yyyymmdd(stop)})
+        except NOAAError as exc:
+            if "no data" not in str(exc).lower():
+                raise
+            refused = exc  # a piece with no readings (a sensor out of the water)
+        else:
+            meta = meta or data.get("metadata") or {}
+            rows += [{"time": d.get("t"), col: number(d.get("v")), "flags": d.get("f")}
+                     for d in data.get("data") or []]
+        start = stop + timedelta(days=1)
+    if not rows and refused is not None:
+        raise refused
+    df = frame(rows, ("time", col, "flags"))
+    df.attrs.update({"station": station, "name": meta.get("name"),
+                     "lon": number(meta.get("lon")), "lat": number(meta.get("lat")), "units": units})
     return df

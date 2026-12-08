@@ -293,6 +293,62 @@ class CoopsTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             coops.predictions("8771450", "next week", "2026-11-02")
 
+    def test_water_temperature_hourly_in_celsius(self):
+        calls = []
+
+        def fake(url, params=None, timeout=None, accept=None):
+            calls.append(params)
+            return {"metadata": {"id": "8723970", "name": "Vaca Key, Florida Bay", "lat": "24.711", "lon": "-81.1065"},
+                    "data": [{"t": "2023-07-01 00:00", "v": "34.0", "f": "0,0,0"},
+                             {"t": "2023-07-01 01:00", "v": "", "f": "1,0,0"}]}
+        _patch(self, coops, fake)
+        df = coops.water_temperature("8723970", "2023-07-01", "2023-07-31")
+        self.assertEqual(calls[0]["product"], "water_temperature")
+        self.assertEqual((calls[0]["units"], calls[0]["interval"], calls[0]["time_zone"]), ("metric", "h", "gmt"))
+        self.assertEqual((calls[0]["begin_date"], calls[0]["end_date"]), ("20230701", "20230731"))
+        self.assertEqual(list(df.columns), ["time", "water_temp_c", "flags"])
+        self.assertEqual(df.iloc[0]["water_temp_c"], 34.0)
+        self.assertTrue(df["water_temp_c"].isna().iloc[1])   # a blank reading is missing, not 0
+        self.assertEqual((df.attrs["name"], df.attrs["lat"], df.attrs["units"]),
+                         ("Vaca Key, Florida Bay", 24.711, "metric"))
+
+    def test_water_temperature_in_fahrenheit(self):
+        _patch(self, coops, lambda *a, **k: {"data": [{"t": "2023-07-01 00:00", "v": "93.2", "f": "0,0,0"}]})
+        df = coops.water_temperature("8723970", "2023-07-01", "2023-07-01", units="english")
+        self.assertEqual(df.iloc[0]["water_temp_f"], 93.2)
+
+    def test_a_long_range_is_asked_in_pieces_the_api_allows(self):
+        calls = []
+
+        def fake(url, params=None, timeout=None, accept=None):
+            calls.append((params["begin_date"], params["end_date"]))
+            return {"data": [{"t": params["begin_date"][:4] + "-01-01 00:00", "v": "20.0", "f": "0,0,0"}]}
+        _patch(self, coops, fake)
+        coops.water_temperature("8723970", "2021-01-01", "2023-12-31")            # hourly: a year at most
+        self.assertEqual(calls, [("20210101", "20211231"), ("20220101", "20221231"), ("20230101", "20231231")])
+        calls.clear()
+        coops.water_temperature("8723970", "2023-07-01", "2023-08-15", interval="6")   # 6-minute: 31 days
+        self.assertEqual(calls, [("20230701", "20230731"), ("20230801", "20230815")])
+
+    def test_a_piece_with_no_data_is_skipped_but_none_at_all_is_raised(self):
+        def fake(url, params=None, timeout=None, accept=None):
+            if params["begin_date"].startswith("2021"):
+                return {"error": {"message": "No data was found. This product may not be offered at this station."}}
+            return {"data": [{"t": "2022-01-01 00:00", "v": "20.0", "f": "0,0,0"}]}
+        _patch(self, coops, fake)
+        df = coops.water_temperature("8723970", "2021-01-01", "2022-12-31")
+        self.assertEqual(len(df), 1)
+        _patch(self, coops, lambda *a, **k: {"error": {"message": "No data was found."}})
+        with self.assertRaises(_http.NOAAError):
+            coops.water_temperature("8723970", "2021-01-01", "2022-12-31")
+
+    def test_water_temperature_checks_its_dates_first(self):
+        _patch(self, coops, mock.Mock(side_effect=AssertionError("no request")))
+        with self.assertRaises(ValueError):
+            coops.water_temperature("8723970", "2023-08-01", "2023-07-01")
+        with self.assertRaises(ValueError):
+            coops.water_temperature("8723970", "2023-07-01", "2023-08-01", interval="15")
+
 
 # ---------------------------------------------------------------------------
 # nhc
