@@ -452,6 +452,15 @@ def test_a_sourcecoop_dataset_with_a_catalog_or_known_files_ranks_first(monkeypa
     assert list(discover.search("snow cover")["id"]) == ["a/stac", "a/tif", "a/none"]
 
 
+def test_an_icechunk_dataset_ranks_below_a_zarr_one(monkeypatch):
+    # georest.multidim reads Zarr, not Icechunk repositories (Source Cooperative's
+    # International Precipitation Radar is one), so Icechunk is not ranked up
+    _set(monkeypatch, sourcecoop=[
+        {"title": "Rain radar", "kind": "dataset (icechunk)", "summary": "x", "id": "a/ice", "format": "icechunk"},
+        {"title": "Rain radar", "kind": "dataset (zarr)", "summary": "x", "id": "a/zarr", "format": "zarr"}])
+    assert list(discover.search("rain radar")["id"]) == ["a/zarr", "a/ice"]
+
+
 def test_close_scores_mix_sources_in_the_top_rows(monkeypatch):
     _set(monkeypatch,
          agol=[{"title": f"Radar imagery {i}", "kind": "Image Service", "summary": "radar"} for i in range(6)],
