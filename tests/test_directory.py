@@ -70,6 +70,10 @@ def test_a_title_holding_the_whole_query_comes_first():
     assert list(found["id"]) == ["noaa-coops-stations", "noaa-coops-data"]
 
 
+def test_water_temperature_finds_the_tide_stations_data():
+    assert "noaa-coops-data" in list(directory.search("water temperature")["id"])
+
+
 def test_each_reader_is_a_function_of_its_module():
     for row in directory.search("").itertuples():
         module, name = row.reader.rsplit(".", 1)
