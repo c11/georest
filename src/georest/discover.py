@@ -376,10 +376,14 @@ def _collections_of(entries: list[dict], deadline: float) -> tuple[dict, list[st
             if not pending or time.time() >= deadline:
                 for e in entries:
                     if e["url"] in _IN_FLIGHT:
-                        # Not waited for again by the next process for a day,
-                        # unless it finishes here first (then its list is kept).
-                        _cache.put("failed-collections-" + e["url"],
-                                   {"error": "still being read when a search's time ran out"})
+                        # A second search that runs out of time on the same
+                        # catalog marks it slow: not waited for again for a
+                        # day, unless it finishes first (its list is kept).
+                        if _cache.get("slow-collections-" + e["url"], _RETRY_SECONDS) is not None:
+                            _cache.put("failed-collections-" + e["url"],
+                                       {"error": "still being read when two searches' time ran out"})
+                        else:
+                            _cache.put("slow-collections-" + e["url"], {"at": time.time()})
                 return {e["url"]: _HARVESTED.get(e["url"]) for e in entries}, pending
         time.sleep(0.05)
 

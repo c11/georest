@@ -369,14 +369,20 @@ def test_words_pick_the_collection_whose_title_holds_them():
 
 
 def test_a_catalog_still_being_read_at_the_deadline_is_not_waited_for_again(monkeypatch):
-    """A slow host held every new process for the whole timeout; it is now
-    remembered as slow (retried after a day) unless it finishes."""
+    """A slow host held every new process for the whole timeout; after two
+    searches run out of time on it, it is remembered as slow (retried after
+    a day) unless it finishes."""
     import threading
 
     from georest.cloud import _cache
     gate = threading.Event()
     monkeypatch.setattr(discover, "_read_collections", lambda e: gate.wait(5) and [])
     entry = {"name": "slow", "url": "https://slow.example/stac", "kind": "api"}
+    lists, pending = discover._collections_of([entry], time.time() + 0.3)
+    assert pending == ["slow"]
+    assert _cache.get("failed-collections-https://slow.example/stac", 60) is None  # one more chance
+    discover._HARVESTED.clear()
+    discover._IN_FLIGHT.clear()  # as a new process would start
     lists, pending = discover._collections_of([entry], time.time() + 0.3)
     assert pending == ["slow"]
     assert _cache.get("failed-collections-https://slow.example/stac", 60) is not None
