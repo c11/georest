@@ -16,6 +16,7 @@ from __future__ import annotations
 import math
 import os
 import time
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -24,7 +25,7 @@ from rasterio.crs import CRS
 from rasterio.features import geometry_mask, rasterize
 from rasterio.transform import from_bounds
 from rasterio.warp import transform, transform_bounds, transform_geom
-from rio_tiler.errors import PointOutsideBounds, TileOutsideBounds
+from rio_tiler.errors import PointOutsideBounds, TileOutsideBounds, ZoomOutsideNativeRangeWarning
 from rio_tiler.io import Reader
 from rio_tiler.utils import render as _encode
 
@@ -248,7 +249,11 @@ class COGSource(Source):
         if not _reaches(self.describe().bounds_4326, _tile_lonlat(int(z), int(x), int(y))):
             return None  # without opening the file: a mosaic asks every file for every tile
         try:
-            with self._env(), self._reader() as r:
+            # a map zoomed out past the file's coarsest overview asks for just
+            # such tiles: rio-tiler's warning about it is a hint, and printed
+            # under a notebook cell (a saved map, a report) it reads as an error
+            with self._env(), self._reader() as r, warnings.catch_warnings():
+                warnings.simplefilter("ignore", ZoomOutsideNativeRangeWarning)
                 img = r.tile(int(x), int(y), int(z), tilesize=TILE_SIZE, indexes=self._indexes(bands),
                              resampling_method=resampling, reproject_method=resampling)
         except TileOutsideBounds:
