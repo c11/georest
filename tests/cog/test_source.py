@@ -289,3 +289,16 @@ def test_query_reads_the_cell_not_the_smoothed_display(ndvi):
     lon, lat = lonlat_of(40, 40)
     expected = float(np.linspace(-0.2, 0.9, 64 * 64, dtype="float32").reshape(64, 64)[40, 40])
     assert ndvi.sample_points([lon], [lat]).loc[0, "ndvi"] == pytest.approx(expected)
+
+
+def test_a_zoomed_out_tile_prints_no_warning(cog_tif):
+    """Drawing a file at a zoom coarser than its own overviews is what a map
+    zoomed out does: rio-tiler's ZoomOutsideNativeRangeWarning is a hint, and
+    printed under a notebook cell (a saved map, a report) it reads as an error."""
+    import warnings
+
+    src = COGSource(cog_tif)
+    with warnings.catch_warnings(record=True) as caught:
+        tile = src.tile_array(0, 0, 0)
+    assert tile is not None
+    assert [w for w in caught if "ZoomOutsideNativeRange" in type(w.message).__name__] == []

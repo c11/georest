@@ -1289,9 +1289,13 @@ class mapper:
         A notebook frame is a self-contained page: the document inline and
         geoView's files from jsDelivr, so it shows on hosted notebooks and in
         saved output. A map with a secured layer needs the local server, which
-        holds the token, so it is framed from there instead. The browser shows
-        the map from the local server, and view() prints where that serves
-        from.
+        holds the token, so it is framed from there instead; so does a map
+        with COG layers (their tiles and values come from the server), unless
+        the environment variable GEOREST_VIEW_BAKE is set to a tile budget:
+        then their tiles are baked into the frame as ``export_html`` bakes
+        them, for a notebook run to be published with its maps. The browser
+        shows the map from the local server, and view() prints where that
+        serves from.
 
         Returns the local server's page URL, or None when the map was only
         framed inline. Run as a script, the server keeps serving after the
@@ -1314,11 +1318,14 @@ class mapper:
         has_cog = any(str(l.get("type", "")).startswith(("cog", "vector", "lidar", "tilearchive"))
                       for l in doc["layers"])
         local = view_assets() == "local"
-        inline = want_frame and in_notebook and not secured and not has_cog and not local
+        bake = _bake_budget()
+        # lidar points are read from the server as the view moves; nothing to bake
+        bakeable = bake is not None and not any(str(l.get("type", "")).startswith("lidar") for l in doc["layers"])
+        inline = want_frame and in_notebook and not secured and (not has_cog or bakeable) and not local
         if inline:
             base = cdn_base()
             print("geoView files from {}".format(base), flush=True)
-            page = page_html(doc, base, self._key())
+            page = self.export_html(tile_budget=bake) if has_cog else page_html(doc, base, self._key())
             _display_html('<iframe srcdoc="{}" style="width:100%;height:{}px;border:0" allowfullscreen>'
                           '</iframe>'.format(_html.escape(page, quote=True), int(iframe_height)))
             if not want_browser:
@@ -1379,6 +1386,17 @@ class mapper:
 
 
 _KEEP_SERVING = [False]
+
+
+def _bake_budget():
+    """GEOREST_VIEW_BAKE as a tile budget, or None when it is not set."""
+    raw = (os.environ.get("GEOREST_VIEW_BAKE") or "").strip()
+    if not raw:
+        return None
+    try:
+        return int(raw)
+    except ValueError:
+        raise ValueError(f"GEOREST_VIEW_BAKE is a number of tiles to bake (such as 300), not {raw!r}.") from None
 
 
 def _keep_serving():

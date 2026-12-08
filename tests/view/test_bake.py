@@ -119,3 +119,16 @@ def test_tile_cover_and_extent_zoom():
     z0 = _bake.extent_zoom(bounds)
     assert len(_bake.tiles_covering(bounds, z0)) <= 4
     assert len(_bake.tiles_covering(bounds, z0 + 1)) > 4 or z0 == 24
+
+
+@pytest.mark.parametrize("budget", [20, 30, 60])
+def test_the_budget_goes_zoom_by_zoom_top_layer_first(lc, lc2, budget):
+    """Layers share the budget a zoom at a time, from the top of the map (the
+    layer added last, the one it shows) down: the first layer added must not
+    take every zoom while the one drawn over it is baked coarsely."""
+    m = mapper()
+    m.addLayer(lc, {}, "Under")
+    m.addLayer(lc2, {}, "Over")
+    doc = doc_of(m.export_html(inline=True, tile_budget=budget))
+    under, over = (layer["source"]["baked"]["maxZoom"] for layer in doc["layers"])
+    assert over >= under >= over - 1

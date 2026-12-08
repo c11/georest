@@ -398,9 +398,11 @@ stac.search(row, bbox=(-114.2, 46.8, -113.8, 47.1))   # the 2023 TreeMap item
 `report.Report(title, subtitle="")` builds one self-contained HTML page in the order things are
 added: `heading(text)`, `text(markdown)` (paragraphs, headings, lists, bold, italic, code, links),
 `table(df, caption)` (every row; numbers with thousands separators, right-aligned), `chart(fig,
-caption)` (a Plotly figure; Plotly loads once from its CDN), `map(Map, caption)` (the viewer's page
-with its tiles inline, in a frame), `source(title, url, note)` (listed at the end), then
-`save(path)`. In a notebook the report shows inline.
+caption)` (a Plotly figure; Plotly loads once from its CDN), `map(Map, caption, tile_budget=None)`
+(the viewer's page with its tiles inline, in a frame; lower `tile_budget` when a fine raster makes
+the page too large), `source(title, url, note)` (listed at the end), then `save(path)`. In a
+notebook the report shows inline. A worked example closes
+[examples/guide_forest_structure.ipynb](../examples/guide_forest_structure.ipynb).
 
 ## georest.directory
 

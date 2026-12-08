@@ -19,8 +19,9 @@ import copy
 import math
 import os
 
-#: Tiles baked over all COG layers of one page, at most. Zooms are added
-#: from the layer's extent zoom upward until the next would pass it.
+#: Tiles baked over all COG layers of one page, at most. Each layer gets its
+#: extent zoom; deeper zooms are added a zoom at a time to every layer, the
+#: top of the map first, until the next would pass it.
 COG_TILE_BUDGET = 4000
 #: The largest inline page (tiles as data URIs), in bytes.
 INLINE_MAX_BYTES = 25 * 1024 * 1024
@@ -145,6 +146,38 @@ def _inline_too_big():
                       "tile_budget.")
 
 
+def _plan_zooms(layers, tile_budget) -> dict:
+    """{id(layer): [zooms]} for the raster layers (COGs and tile archives):
+    each gets its extent zoom, then the budget goes a zoom at a time to
+    every layer, from the top of the map (the layer added last, the one it
+    shows) down, while each next zoom fits."""
+    plans, steps, used = {}, [], 0
+    for layer in layers:
+        archive = layer.get("type") == "tilearchive"
+        if not (archive or str(layer.get("type", "")).startswith("cog")):
+            continue
+        nframes = 1 if archive else len(_frames(layer))
+        bounds = layer["source"]["bounds"]
+        top = int(layer["source"].get("maxZoom", 18))
+        z0 = min(max(extent_zoom(bounds), int(layer["source"].get("minZoom", 0))), top)
+        plans[id(layer)] = [z0]
+        used += len(tiles_covering(bounds, z0)) * nframes
+        steps.append((layer, bounds, top, nframes))
+    growing = list(reversed(steps))
+    while growing:
+        still = []
+        for layer, bounds, top, nframes in growing:
+            zooms = plans[id(layer)]
+            z = zooms[-1] + 1
+            n = len(tiles_covering(bounds, z)) * nframes if z <= top else None
+            if n is not None and used + n <= tile_budget:
+                zooms.append(z)
+                used += n
+                still.append((layer, bounds, top, nframes))
+        growing = still
+    return plans
+
+
 def bake(doc, filename=None, inline=False, tile_budget=COG_TILE_BUDGET) -> dict:
     """A copy of ``doc`` whose COG layers carry baked tiles: written under
     ``<stem>_tiles/`` beside ``filename``, or inline (``inline=True`` or no
@@ -160,7 +193,7 @@ def bake(doc, filename=None, inline=False, tile_budget=COG_TILE_BUDGET) -> dict:
     if not inline:
         stem = os.path.splitext(os.path.basename(filename))[0]
         folder = (os.path.join(os.path.dirname(os.path.abspath(filename)), f"{stem}_tiles"), f"{stem}_tiles")
-    used = 0
+    plans = _plan_zooms(doc["layers"], tile_budget)
     size = 0
     for layer in doc["layers"]:
         if layer.get("type") == "vector":
@@ -171,15 +204,7 @@ def bake(doc, filename=None, inline=False, tile_budget=COG_TILE_BUDGET) -> dict:
             continue
         frames = [layer["source"]] if archive else _frames(layer)
         bounds = layer["source"]["bounds"]
-        top = int(layer["source"].get("maxZoom", 18))
-        z0 = min(max(extent_zoom(bounds), int(layer["source"].get("minZoom", 0))), top)
-        zooms = []
-        for z in range(z0, top + 1):
-            n = len(tiles_covering(bounds, z)) * len(frames)
-            if zooms and used + n > tile_budget:
-                break
-            zooms.append(z)
-            used += n
+        zooms = plans[id(layer)]
         if archive:
             baked, grew = _bake_archive(layer, zooms, folder)
             size += grew

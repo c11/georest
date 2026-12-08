@@ -288,3 +288,32 @@ def test_resample_reaches_the_layer_the_server_draws(tmp_path):
     assert _cogroutes.REGISTRY[layer["source"]["id"]].plan.resampling == "cubic"
     assert {_cogroutes.REGISTRY[f["id"]].plan.resampling for f in series["source"]["frames"]} == {"bilinear"}
     assert layer["viz"]["resample"] == "bicubic"
+
+
+def test_with_georest_view_bake_a_notebook_cog_map_is_framed_inline_with_its_tiles(monkeypatch, lc):
+    """A notebook run to be published (GEOREST_VIEW_BAKE set to a tile budget)
+    saves its COG maps inline, tiles baked in, as maps without COGs are: a
+    frame from the local server shows nothing once the kernel is gone."""
+    monkeypatch.setenv("GEOREST_VIEW_ASSETS", "cdn")
+    monkeypatch.setenv("GEOREST_VIEW_BAKE", "40")
+    shown = []
+    monkeypatch.setattr(_map, "_in_notebook", lambda: True)
+    monkeypatch.setattr(_map, "_display_html", shown.append)
+    monkeypatch.setattr(_map, "_display_frame", lambda url, h: pytest.fail("framed from the server"))
+    m = mapper()
+    m.addLayer(lc)
+    assert m.view() is None and len(shown) == 1
+    assert shown[0].startswith("<iframe srcdoc=") and "data:image/png;base64," in shown[0]
+
+
+def test_without_georest_view_bake_a_notebook_cog_map_still_uses_the_server(monkeypatch, lc):
+    monkeypatch.setenv("GEOREST_VIEW_ASSETS", "cdn")
+    monkeypatch.delenv("GEOREST_VIEW_BAKE", raising=False)
+    shown = []
+    monkeypatch.setattr(_map, "_in_notebook", lambda: True)
+    monkeypatch.setattr(_map, "_colab_base", lambda port: None)
+    monkeypatch.setattr(_map, "_display_html", lambda h: pytest.fail("baked inline"))
+    monkeypatch.setattr(_map, "_display_frame", lambda url, h: shown.append(url))
+    m = mapper()
+    m.addLayer(lc)
+    assert m.view().startswith("http://127.0.0.1:") and len(shown) == 1
