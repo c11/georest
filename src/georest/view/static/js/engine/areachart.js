@@ -789,9 +789,13 @@ export function createAreaCharter(store, deps = {}) {
       else notify("Invalid Transition Periods Provided: " + v.errors.join(" "));
     }
 
+    // one run's shared state for the plug-ins' jobs: a tile time lapse's line
+    // and Sankey read each tile once (engine/tilechart.js runTiles); let go
+    // with the run
+    const run = {};
     const tasks = jobs.map((job, index) => {
       const p = job.params;
-      if (!isEE(job.layer)) return chartByPlugin(job, index, { geojson, label }, areaKey, z, shared, token);
+      if (!isEE(job.layer)) return chartByPlugin(job, index, { geojson, label }, areaKey, z, shared, token, run);
       const inputs = areaChartInputs({ scale: p.scale, transform: p.transform, crs: p.crs, minZoomSpecifiedScale: p.minZoomSpecifiedScale }, z);
       let periods = null;
       if (job.kind === "sankey") {
@@ -831,7 +835,7 @@ export function createAreaCharter(store, deps = {}) {
 
   // A layer another plug-in charts (an ArcGIS service): its chart(), cached
   // like a reduction by layer, kind, area, zoom (pixel size) and periods.
-  function chartByPlugin(job, index, area, areaKey, z, shared, token) {
+  function chartByPlugin(job, index, area, areaKey, z, shared, token, run) {
     const pl = plugin(job.layer.kind);
     if (!pl || typeof pl.chart !== "function") return null;
     const periods = job.kind === "sankey" ? job.params.sankeyTransitionPeriods || shared : null;
@@ -843,7 +847,7 @@ export function createAreaCharter(store, deps = {}) {
       cache.set(ck, pr);
     } else {
       try {
-        pr = Promise.resolve(pl.chart(job.layer, area, { fetch: deps.fetch, zoom: z, kind: job.kind, params: job.params, periods }));
+        pr = Promise.resolve(pl.chart(job.layer, area, { fetch: deps.fetch, zoom: z, kind: job.kind, params: job.params, periods, run }));
       } catch (e) {
         pr = Promise.reject(e);
       }

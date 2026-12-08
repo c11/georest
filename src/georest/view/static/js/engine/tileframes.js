@@ -17,14 +17,20 @@ export function tileBox3857(x, y, z) {
 }
 
 // A template's tile URL: {z}, {x} and {y} filled in (every occurrence), and
-// {bbox-epsg-3857} (or {bbox}, the same) the tile's box in Web Mercator.
-export const templateUrl = (tmpl) => (c, z) => {
-  let u = String(tmpl).split("{z}").join(z).split("{x}").join(c.x).split("{y}").join(c.y);
-  if (u.indexOf("{bbox") > -1) {
-    const box = tileBox3857(Number(c.x), Number(c.y), Number(z));
-    u = u.split("{bbox-epsg-3857}").join(box).split("{bbox}").join(box);
-  }
-  return u;
+// {bbox-epsg-3857} (or {bbox}, the same) the tile's box in Web Mercator. The
+// function keeps its template (fn.template): Chart area asks a WMS for one
+// image over the whole area with it (engine/tilechart.js).
+export const templateUrl = (tmpl) => {
+  const fill = (c, z) => {
+    let u = String(tmpl).split("{z}").join(z).split("{x}").join(c.x).split("{y}").join(c.y);
+    if (u.indexOf("{bbox") > -1) {
+      const box = tileBox3857(Number(c.x), Number(c.y), Number(z));
+      u = u.split("{bbox-epsg-3857}").join(box).split("{bbox}").join(box);
+    }
+    return u;
+  };
+  fill.template = String(tmpl);
+  return fill;
 };
 
 // Past maxZoom a tile server has no tiles: the map tile shows its piece of
@@ -41,15 +47,18 @@ export function overzoom(urlFor, maxZoom) {
   };
 }
 
-// A tile layer's frames: [{label, urlFor(coord, zoom)}]. A time lapse's item
-// is [{label, url}]; a single tile layer is one frame with no label.
+// A tile layer's frames: [{label, urlFor(coord, zoom), template}]. A time
+// lapse's item is [{label, url}]; a single tile layer is one frame with no
+// label. template: the URL template, when known (null for a function made
+// some other way).
 export function framesOf(layer) {
   const item = layer && layer.item;
-  if (Array.isArray(item)) {
-    return item.map((f) => ({ label: String(f.label), urlFor: typeof f.url === "function" ? f.url : templateUrl(f.url) }));
-  }
-  if (typeof item === "function") return [{ label: null, urlFor: item }];
-  if (typeof item === "string") return [{ label: null, urlFor: templateUrl(item) }];
+  const frame = (label, u) => {
+    const urlFor = typeof u === "function" ? u : templateUrl(u);
+    return { label, urlFor, template: typeof urlFor.template === "string" ? urlFor.template : null };
+  };
+  if (Array.isArray(item)) return item.map((f) => frame(String(f.label), f.url));
+  if (typeof item === "function" || typeof item === "string") return [frame(null, item)];
   return [];
 }
 

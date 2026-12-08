@@ -13,6 +13,54 @@
 export const RETRY_DELAYS = [500, 1000, 2000, 4000];
 export const AUTO_RETRY_MS = 8000;
 
+// The frame on screen first. A layer that is not showing (opacity 0: a time
+// lapse's next frames, which stay on the map so they are ready) asks for its
+// tiles only once the tiles of the layers showing are in, so a frame shown
+// or a view moved is not queued behind every other frame's tiles. A layer
+// turned up asks for its waiting tiles at once. One queue for the map
+// (overlays share it). (A cap on the hidden tiles asked for at a time was
+// measured and dropped: it slowed the next frames and sped nothing up.)
+export function createTileQueue() {
+  let shown = 0; // tiles of showing layers loading
+  const waiting = []; // [{overlay, start}]
+  let timer = null;
+  const none = () => {};
+  function pump() {
+    timer = null;
+    if (shown) return;
+    waiting.splice(0).forEach((w) => w.start(none));
+  }
+  // after the current task: the tiles a view asks for arrive together
+  const later = () => {
+    if (timer === null) timer = setTimeout(pump, 0);
+  };
+  return {
+    // a tile of a showing layer is asked for: done() when it is in or failed
+    shown() {
+      shown++;
+      let open = true;
+      return () => {
+        if (!open) return;
+        open = false;
+        if (--shown === 0) later();
+      };
+    },
+    // a hidden tile: start(done) when its turn comes
+    wait(overlay, start) {
+      waiting.push({ overlay, start });
+      later();
+    },
+    // a layer turned up: its waiting tiles are asked for now, as a showing
+    // layer's
+    promote(overlay) {
+      const out = waiting.filter((w) => w.overlay === overlay);
+      out.forEach((w) => waiting.splice(waiting.indexOf(w), 1));
+      out.forEach((w) => w.start(this.shown()));
+    },
+  };
+}
+const mapQueue = createTileQueue();
+
 // Earth Engine and tile services number x around the world; Google asks for
 // tiles past the antimeridian and above or below the poles.
 export function wrapTile(coord, zoom) {
@@ -45,9 +93,11 @@ async function fetchStatus(url) {
 
 // opts: google, urlFor(coord, zoom) -> url or null, maxZoom, minZoom,
 // opacity, onRequest(), onProgress({total, loaded, failed}), delays, autoRetry
-// (ms before the one late retry), random(), statusOf(url) -> HTTP status
+// (ms before the one late retry), random(), statusOf(url) -> HTTP status,
+// queue (createTileQueue: the map's by default)
 export function createTileOverlay(opts) {
   const g = opts.google || globalThis.google.maps;
+  const queue = opts.queue || mapQueue;
   const delays = opts.delays || RETRY_DELAYS;
   const random = opts.random || Math.random;
   const autoRetry = opts.autoRetry === undefined ? AUTO_RETRY_MS : opts.autoRetry;
@@ -94,8 +144,18 @@ export function createTileOverlay(opts) {
     }
   }
 
+  // A tile's image: asked for now while the layer shows, else when the
+  // queue gives it a turn.
   function load(t) {
     if (t.block) return loadBlock(t);
+    if (opacity > 0) return request(t, queue.shown());
+    // a tile released while it waits is never asked for
+    queue.wait(overlay, (done) => {
+      if (t.released) return done();
+      request(t, done);
+    });
+  }
+  function request(t, done) {
     const img = t.div.ownerDocument.createElement("img");
     img.alt = "";
     img.draggable = false;
@@ -103,12 +163,16 @@ export function createTileOverlay(opts) {
     img.height = size;
     img.style.cssText = "display:block;width:256px;height:256px;border:0;user-select:none;pointer-events:none";
     img.onload = () => {
+      done();
       if (t.released) return;
       t.state = "loaded";
       t.div.replaceChildren(img);
       report();
     };
-    img.onerror = () => missingOrRetry(t);
+    img.onerror = () => {
+      done();
+      missingOrRetry(t);
+    };
     if (opts.onRequest) opts.onRequest();
     img.src = t.url;
   }
@@ -231,7 +295,10 @@ export function createTileOverlay(opts) {
     setOpacity(v) {
       opacity = v;
       tiles.forEach((t) => (t.div.style.opacity = String(v)));
+      // turned up: its waiting tiles now, as a showing layer's
+      if (v > 0) queue.promote(overlay);
     },
+    queue,
     getOpacity: () => opacity,
     stats,
     // Ask again for the tiles that ran out of retries.
