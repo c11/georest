@@ -6,7 +6,6 @@
 
 export const TABLE_FORMATS = [
   { key: "csv", label: "CSV", ext: ".csv", type: "text/csv;charset=utf-8" },
-  { key: "tsv", label: "TSV", ext: ".tsv", type: "text/tab-separated-values;charset=utf-8" },
   { key: "xlsx", label: "Excel", ext: ".xlsx", type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" },
   { key: "md", label: "Markdown", ext: ".md", type: "text/markdown;charset=utf-8" },
   { key: "json", label: "JSON", ext: ".json", type: "application/json" },
@@ -21,7 +20,7 @@ function asNumber(v) {
   return NUMBER.test(s) ? Number(s) : null;
 }
 
-// CSV (sep ",") or TSV (sep "\t"); tables separated by a blank line.
+// CSV (sep ","); tables separated by a blank line.
 export function toDelimited(tables, sep) {
   const cell = (v) => {
     const s = blank(v) ? "" : String(v);
@@ -217,6 +216,6 @@ function zipStored(entries) {
 export function tableDownload(tables, key, name) {
   const f = TABLE_FORMATS.find((x) => x.key === key) || TABLE_FORMATS[0];
   const data =
-    f.key === "tsv" ? toDelimited(tables, "\t") : f.key === "xlsx" ? toXlsx(tables, name) : f.key === "md" ? toMarkdown(tables) : f.key === "json" ? toJson(tables) : toDelimited(tables, ",");
+    f.key === "xlsx" ? toXlsx(tables, name) : f.key === "md" ? toMarkdown(tables) : f.key === "json" ? toJson(tables) : toDelimited(tables, ",");
   return { data, ext: f.ext, type: f.type };
 }

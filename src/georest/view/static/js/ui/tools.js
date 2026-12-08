@@ -7,7 +7,7 @@
 // 2templates.js setupTransitionPeriodUI). Names are set as text.
 import { isChartOnly, isSelectLayer } from "../util.js";
 import { UPLOAD_ACCEPT } from "../engine/areasources.js";
-import { chartJobs, currentDefaults, insertPeriod, normalizePeriods, parsePeriodText, periodText, removePeriod, sankeyLayers, validatePeriods, yearRange } from "../engine/areachart.js";
+import { chartChoiceLayers, chartJobs, currentDefaults, insertPeriod, normalizePeriods, parsePeriodText, periodText, removePeriod, sankeyLayers, validatePeriods, yearRange } from "../engine/areachart.js";
 
 const HINTS = {
   distance: "Click the map to start measuring. Double-click to finish. Drag a point to move it.",
@@ -214,7 +214,7 @@ export function mountTools(store, { optionsEl, unitsEl, toolsEl, chart, measure,
   function layerChoices(s) {
     const box = el("div", "cset-sec");
     box.appendChild(el("div", "cset-h", "Layers to chart"));
-    const layers = s.layers.filter((l) => l.chartable && l.kind !== "select");
+    const layers = chartChoiceLayers(s);
     if (!layers.length) box.appendChild(el("div", "val-code", "No layer can be charted. Add one with canAreaChart or Map.addAreaChartLayer."));
     const choices = s.chartChoices || {};
     layers.forEach((l) => {
@@ -572,6 +572,8 @@ export function mountTools(store, { optionsEl, unitsEl, toolsEl, chart, measure,
     schedule();
   });
   store.on("change:layers", schedule);
+  // the settings list follows the Layers list when it is reordered
+  store.on("change:order", () => settingsOpen && renderOptions());
   gate();
 
   renderUnits();

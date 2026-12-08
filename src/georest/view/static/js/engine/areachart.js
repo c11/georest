@@ -81,6 +81,12 @@ function listOrder(s) {
   return listed.concat(s.layers.filter((l) => s.order.indexOf(l.id) === -1));
 }
 
+// The layers the chart settings list ("Layers to chart"): chartable, not
+// select layers, in the Layers list's order (top first), as they chart.
+export function chartChoiceLayers(s) {
+  return listOrder(s).filter((l) => l.chartable && !isSelectLayer(l));
+}
+
 // port of area-charting.js chartArea's selection: every visible map layer
 // with canAreaChart (line and Sankey as two charts when both are asked
 // for), plus the chart-only layers chosen in settings (shouldChart by
@@ -694,7 +700,13 @@ export function createAreaCharter(store, deps = {}) {
     const { geojson = null, ...kept } = extra || {};
     const withEE = needsEE();
     if (withEE && ready()) {
-      if (!(await eeReady()) || !token.isCurrent()) return;
+      const ok = await eeReady();
+      if (!token.isCurrent()) return;
+      if (!ok) {
+        // a moved map view marked charting as underway: nothing will chart
+        if (store.get().charting) store.set({ charting: false }, "chart-cancel");
+        return;
+      }
     }
     if (withEE && typeof geometry === "function") geometry = geometry();
     const s = store.get();

@@ -12,17 +12,16 @@ const two = [
   { title: "2020-2022 → 2023-2024", rows: [["", "Trees 2023-2024 "], ["Trees 2020-2022", 9]] },
 ];
 
-test("the formats offered: CSV, TSV, Excel, Markdown and JSON", () => {
+test("the formats offered: CSV, Excel, Markdown and JSON", () => {
   assert.deepEqual(TABLE_FORMATS.map((f) => [f.key, f.label, f.ext]), [
     ["csv", "CSV", ".csv"],
-    ["tsv", "TSV", ".tsv"],
     ["xlsx", "Excel", ".xlsx"],
     ["md", "Markdown", ".md"],
     ["json", "JSON", ".json"],
   ]);
 });
 
-test("CSV and TSV: quoted where needed, a blank line between tables", () => {
+test("CSV: quoted where needed, a blank line between tables", () => {
   assert.equal(toDelimited(one, ","), 'Year,Trees,Grass|Forb\n2015,41.25,12.5\n2016,,13\n');
   assert.equal(toDelimited([{ rows: [["a,b", 'say "hi"', "x\ty"]] }], "\t"), 'a,b\tsay "hi"\t"x\ty"\n');
   assert.equal(toDelimited(two, ","), ",Trees 2020-2022 ,Grass 2020-2022 \nTrees 2016-2018,10,2\nGrass 2016-2018,1,30\n\n,Trees 2023-2024 \nTrees 2020-2022,9\n");

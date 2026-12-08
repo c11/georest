@@ -23,6 +23,7 @@ import {
   sankeyResult,
   chartCsv,
   chartTable,
+  chartChoiceLayers,
   validatePeriods,
   normalizePeriods,
   createAreaCharter,
@@ -650,4 +651,12 @@ test("charter: a map with no Earth Engine layers charts by plug-in, without Eart
   assert.equal(asked.length, 1);
   // the area kept in the store carries no outline
   assert.equal(store.get().chartArea.geojson, undefined);
+});
+
+test("chartChoiceLayers: the chart settings list the layers in the Layers list's order, top first", () => {
+  const L = (id, extra = {}) => ({ id, name: id, kind: "ee", chartable: true, visible: true, viz: {}, ...extra });
+  // added a, b, c, d; the list shows the last added on top, then the user dragged
+  const s = { layers: [L("a"), L("b"), L("sel", { kind: "select" }), L("c"), L("plain", { chartable: false }), L("d")], order: ["d", "b", "c", "sel", "plain", "a"] };
+  assert.deepEqual(chartChoiceLayers(s).map((l) => l.id), ["d", "b", "c", "a"]);
+  assert.deepEqual(chartJobs(s).map((j) => j.layer.id), ["d", "b", "c", "a"]); // the charts come in the same order
 });

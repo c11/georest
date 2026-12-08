@@ -207,7 +207,13 @@ export function createAreaSources(engine, store, charter, opts = {}) {
       return charter.chartArea(geometry, area.label, area.extra);
     };
     if (!ready()) return go();
-    return eeWait().then((ok) => (ok ? go() : null));
+    return eeWait().then((ok) => {
+      if (ok) return go();
+      // Earth Engine did not load: nothing will chart (a moved map view had
+      // marked charting as underway)
+      if (store.get().charting) store.set({ charting: false }, "chart-cancel");
+      return null;
+    });
   }
 
   // ---- Draw ----
@@ -312,7 +318,9 @@ export function createAreaSources(engine, store, charter, opts = {}) {
     // port of startAutoCharting: clear, then chart once the map rests
     viewStr = a.label;
     charter.cancel();
-    store.set({ results: [], where: a.label }, "chart-view-moved");
+    // charting is underway while the map rests (the spinner, not the empty
+    // state's "nothing can be charted here"), when a layer will chart
+    store.set({ results: [], where: a.label, charting: chartJobs(store.get()).length > 0 }, "chart-view-moved");
     const id = ++idleId;
     setTimeout(() => {
       if (id === idleId && active("view")) chartView();
