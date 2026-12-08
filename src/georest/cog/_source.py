@@ -187,10 +187,21 @@ class COGSource(Source):
         >>> dem = files.loc[files["key"] == "data", "href"].iloc[0]
         >>> src = COGSource(dem, gdal_env=stac.gdal_env_for(tile["catalog"], tile["collection"], dem))
         >>> src.reduce(area, "mean")
+
+    ``scale`` and ``offset`` turn stored numbers into values (``value =
+    stored * scale + offset``) when the file stores, say, hundredths of a
+    degree as integers and says so only in its catalog (STAC's
+    ``raster:bands``); ``georest.cloud.open_asset`` passes them. Every read
+    (tiles, points, areas) then returns the values, as float32.
     """
 
-    def __init__(self, src, gdal_env=None, signer=None):
+    def __init__(self, src, gdal_env=None, signer=None, *, scale=None, offset=None):
         self.src = str(src)
+        scale = None if scale is None else float(scale)
+        offset = None if offset is None else float(offset)
+        # (1, 0) is the file as it is
+        self._linear = None if (scale in (None, 1.0) and offset in (None, 0.0)) else (
+            1.0 if scale is None else scale, 0.0 if offset is None else offset)
         # a file in a store reads with the store's sign-in (georest.storage);
         # settings given for the file replace it
         self.gdal_env = dict(gdal_env) if gdal_env else _store_env(self.src)
@@ -213,6 +224,15 @@ class COGSource(Source):
     def __repr__(self):
         return f"COGSource({self.src!r})"
 
+    def _values(self, data) -> np.ma.MaskedArray:
+        """Stored numbers as values: no data masked, the scale and offset applied."""
+        data = _finite(data)
+        if self._linear is None:
+            return data
+        scale, offset = self._linear
+        vals = np.asarray(data.data, dtype="float32") * np.float32(scale) + np.float32(offset)
+        return np.ma.MaskedArray(vals, mask=np.ma.getmaskarray(data))
+
     def _env(self):
         from ..storage import rasterio_env
         return rasterio_env({**GDAL_DEFAULTS, **self.gdal_env})
@@ -227,7 +247,7 @@ class COGSource(Source):
             with self._env(), rasterio.open(self.path) as ds:
                 bands = tuple(d or f"b{i + 1}" for i, d in enumerate(ds.descriptions))
                 self._info = SourceInfo(
-                    bands=bands, dtype=ds.dtypes[0], nodata=ds.nodata, classes=read_classes(ds),
+                    bands=bands, dtype="float32" if self._linear else ds.dtypes[0], nodata=ds.nodata, classes=read_classes(ds),
                     bounds_4326=tuple(transform_bounds(ds.crs, "EPSG:4326", *ds.bounds, densify_pts=21)),
                     crs=ds.crs.to_string(), resolution=float(ds.res[0]), kind="raster",
                     resolution_m=_resolution_m(ds))
@@ -260,7 +280,7 @@ class COGSource(Source):
                              resampling_method=resampling, reproject_method=resampling)
         except TileOutsideBounds:
             return None
-        return _finite(img.array)
+        return self._values(img.array)
 
     def read_part(self, bounds, crs, width, height, bands=None, resampling="nearest"):
         """The values over ``bounds`` (in ``crs``) at ``width`` x ``height``,
@@ -272,7 +292,7 @@ class COGSource(Source):
                              resampling_method=resampling, reproject_method=resampling)
         except TileOutsideBounds:
             return None
-        return _finite(img.array)
+        return self._values(img.array)
 
     # ---- pictures ----
     def tile(self, z, x, y, plan) -> bytes:
@@ -302,7 +322,7 @@ class COGSource(Source):
             img = r.part(b, dst_crs=dst, bounds_crs=dst, width=cols, height=rows)
         inside = ~_geometry_mask([transform_geom("EPSG:4326", dst, geom)], (rows, cols),
                                  from_bounds(*b, cols, rows))
-        data = _finite(img.array)
+        data = self._values(img.array)
         mask = np.ma.getmaskarray(data) | ~inside[None]
         data = np.ma.MaskedArray(np.asarray(data.data), mask=mask)
         areas = _pixel_areas(b, rows, cols, dst)
@@ -347,7 +367,7 @@ class COGSource(Source):
                 row = {"point": i}
                 try:
                     pt = r.point(float(x), float(y))
-                    vals = np.ma.asarray(pt.array if hasattr(pt, "array") else pt.data)
+                    vals = self._values(pt.array if hasattr(pt, "array") else pt.data)
                     for b, v, m in zip(bands, np.asarray(vals.data).ravel(), np.ma.getmaskarray(vals).ravel()):
                         row[b] = np.nan if m else _plain(v)
                 except PointOutsideBounds:
