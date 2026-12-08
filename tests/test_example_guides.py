@@ -49,6 +49,17 @@ class GuideNotebooksTest(unittest.TestCase):
                 self.assertNotRegex(code, r"\bfs\.\w+")
                 self.assertNotRegex(code, r"import[^\n]*\b_\w+|\._\w+\b")
 
+    def test_they_find_their_data_rather_than_type_its_url(self):
+        """As the README and the docstrings (tests/test_docs_find_data.py): a URL
+        a guide reads comes from a search the guide shows, never typed in."""
+        from .test_docs_find_data import _typed
+
+        for path in GUIDES:
+            code = "\n".join("".join(c["source"]) for c in _code_cells(path))
+            with self.subTest(guide=path.name):
+                # a bare scheme ("http://" to "https://") is not a URL
+                self.assertEqual([u for u in _typed(code) if not u.endswith("://")], [])
+
 
 if __name__ == "__main__":
     unittest.main()
