@@ -137,3 +137,18 @@ def test_a_map_takes_a_tile_budget():
 
     report.Report("t").map(FakeMap(), tile_budget=300)
     assert seen["tile_budget"] == 300
+
+
+def test_charts_load_the_plotly_js_their_figures_are_written_for():
+    """plotly.py 6 and later write numpy arrays as base64 typed arrays ("bdata"), which
+    plotly.js before 2.28 cannot read: the chart draws garbage. The page loads the
+    plotly.js the installed plotly.py is made for."""
+    go = pytest.importorskip("plotly.graph_objects")
+    np = pytest.importorskip("numpy")
+    from plotly.offline import get_plotlyjs_version
+
+    r = report.Report("t")
+    r.chart(go.Figure(go.Scatter(x=np.arange(3), y=np.array([3.0, 1.0, 2.0]))))
+    html = r.html()
+    assert f"https://cdn.plot.ly/plotly-{get_plotlyjs_version()}.min.js" in html
+
