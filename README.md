@@ -208,6 +208,7 @@ of when to use which, GFS beside HRRR, and a regression and a random forest that
 | Import path | What it covers |
 |---|---|
 | `georest.esri.portal` | ArcGIS Portal search and service metadata |
+| `georest.report` | One self-contained HTML page of a notebook's findings: text, tables (every row), Plotly charts and georest.view maps with their tiles inline, and the data sources |
 | `georest.discover` | One search across every source: georest's directory, ArcGIS Online, IIPP, the EDW, STAC catalogs (georest's and STAC Index's), Source Cooperative and ScienceBase, as one table with what to pass next |
 | `georest.directory` | Search the services georest's own modules read (USGS earthquakes and water data, FEMA flood hazard, NOAA HRRR, GFS and the NWS, NASA GIBS, the Forest Service's EDW, FIA and LCMS): each row's URL, the module that reads it and the function to call |
 | `georest.esri.services` | Generic Image/Map/Feature Service queries (one request, or paged past the server's limit), window-function analytics, and raster operations |

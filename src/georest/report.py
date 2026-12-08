@@ -1,0 +1,235 @@
+"""A report: one self-contained HTML page of findings, tables, charts and maps.
+
+Built in the order things are added, so a notebook can close with the
+handful of results worth keeping and hand the page to someone else::
+
+    from georest import report
+
+    r = report.Report("Snow cover, Colorado Front Range", subtitle="Winter 2023-24")
+    r.text("Snow covered **62%** of the area at its peak, on January 31.")
+    r.chart(fig, caption="Snow-covered area by date")      # a Plotly figure
+    r.table(by_month, caption="Monthly snow-covered area")  # a DataFrame, every row
+    r.map(Map, caption="Snow cover on January 31")           # a georest.view Map
+    r.source("MODIS Snow Cover Daily", item_url, "Planetary Computer, modis-10A1-061")
+    r.save("snow_report.html")
+
+Text takes a small part of Markdown: paragraphs, ``#`` headings, ``-``
+lists, ``**bold**``, ``*italic*``, `` `code` `` and ``[links](url)``.
+Charts load Plotly once from its CDN; a map is the viewer's own page, with
+its tiles inline, in a frame. The page works offline except for those two
+scripts.
+
+Copyright 2026 Ryan Rock and Ian Housman
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+"""
+from __future__ import annotations
+
+import datetime as _dt
+import html as _html
+import json
+import pathlib
+import re
+from typing import Any
+
+__all__ = ["Report"]
+
+#: the Plotly version the viewer uses
+PLOTLY_JS = "https://cdn.plot.ly/plotly-2.27.0.min.js"
+
+_STYLE = """
+:root { --ink: #1d2420; --muted: #5b665f; --line: #d9ded9; --ground: #ffffff; --band: #f3f5f2; --accent: #2f6b4f; }
+@media (prefers-color-scheme: dark) {
+  :root { --ink: #e6ebe7; --muted: #a3ada6; --line: #36403a; --ground: #151a17; --band: #1d2420; --accent: #7fc4a0; }
+}
+body { margin: 0; background: var(--ground); color: var(--ink);
+       font: 16px/1.55 "Source Sans 3", "Segoe UI", system-ui, sans-serif; }
+main { max-width: 980px; margin: 0 auto; padding: 32px 16px 64px; display: grid; gap: 18px; }
+h1 { font-size: 2rem; line-height: 1.2; margin: 0; text-wrap: balance; }
+h2 { font-size: 1.35rem; margin: 18px 0 0; border-top: 1px solid var(--line); padding-top: 18px; }
+h3 { font-size: 1.1rem; margin: 6px 0 0; }
+.sub { color: var(--muted); margin: 4px 0 0; }
+p, ul { margin: 0; max-width: 70ch; }
+a { color: var(--accent); }
+code { font-family: Consolas, "SFMono-Regular", monospace; font-size: .92em; }
+figure { margin: 0; display: grid; gap: 6px; }
+figcaption { color: var(--muted); font-size: .92rem; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: .94rem; }
+th, td { padding: 5px 10px; border-bottom: 1px solid var(--line); text-align: left; }
+td.n, th.n { text-align: right; }
+thead th { background: var(--band); }
+iframe { width: 100%; border: 1px solid var(--line); border-radius: 4px; }
+footer { color: var(--muted); font-size: .88rem; border-top: 1px solid var(--line); padding-top: 12px; }
+"""
+
+
+def _inline(text: str) -> str:
+    """Escaped text with **bold**, *italic*, `code` and [links](url)."""
+    out = _html.escape(text, quote=False)
+    out = re.sub(r"`([^`]+)`", r"<code>\1</code>", out)
+    out = re.sub(r"\[([^\]]+)\]\(([^)\s]+)\)",
+                 lambda m: f'<a href="{_html.escape(_html.unescape(m.group(2)), quote=True)}">{m.group(1)}</a>', out)
+    out = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", out)
+    out = re.sub(r"(?<![*\w])\*([^*\n]+)\*(?![*\w])", r"<em>\1</em>", out)
+    return out
+
+
+def markdown(text: str) -> str:
+    """HTML for the small part of Markdown a report needs."""
+    blocks = re.split(r"\n\s*\n", str(text).strip())
+    out = []
+    for block in blocks:
+        lines = [ln.rstrip() for ln in block.split("\n") if ln.strip()]
+        if not lines:
+            continue
+        head = re.match(r"^(#{1,3})\s+(.*)$", lines[0])
+        if head and len(lines) == 1:
+            level = len(head.group(1)) + 1  # the report's own title is the h1
+            out.append(f"<h{level}>{_inline(head.group(2))}</h{level}>")
+        elif all(re.match(r"^\s*[-*]\s+", ln) for ln in lines):
+            items = "".join(f"<li>{_inline(re.sub(r'^\s*[-*]\s+', '', ln))}</li>" for ln in lines)
+            out.append(f"<ul>{items}</ul>")
+        else:
+            out.append(f"<p>{_inline(' '.join(ln.strip() for ln in lines))}</p>")
+    return "\n".join(out)
+
+
+def _number(v: Any) -> tuple[str, bool]:
+    """A cell as text, and whether it is a number (right-aligned)."""
+    try:
+        import numpy as np
+        if isinstance(v, np.generic):
+            v = v.item()
+    except ImportError:  # pragma: no cover
+        pass
+    if isinstance(v, bool) or v is None:
+        return ("" if v is None else str(v)), False
+    if isinstance(v, int):
+        return f"{v:,}", True
+    if isinstance(v, float):
+        if v != v:  # NaN
+            return "", True
+        if v == int(v) and abs(v) >= 1000:
+            return f"{int(v):,}", True
+        digits = 2 if abs(v) >= 1 or v == 0 else 4
+        text = f"{v:,.{digits}f}"
+        if "." in text:
+            text = text.rstrip("0").rstrip(".") if abs(v) < 1 else text
+        return text, True
+    return str(v), False
+
+
+class Report:
+    """A report page, built in order. See the module docstring."""
+
+    def __init__(self, title: str, subtitle: str = "", *, author: str = ""):
+        self.title = str(title)
+        self.subtitle = str(subtitle or "")
+        self.author = str(author or "")
+        self._parts: list[str] = []
+        self._sources: list[tuple[str, str, str]] = []
+        self._plotly = False
+
+    def heading(self, text: str) -> Report:
+        """A section heading."""
+        self._parts.append(f"<h2>{_inline(str(text))}</h2>")
+        return self
+
+    def text(self, markdown_text: str) -> Report:
+        """Paragraphs, lists and headings, in the small Markdown the module docstring lists."""
+        self._parts.append(markdown(markdown_text))
+        return self
+
+    def table(self, df: Any, caption: str = "", *, index: bool = False) -> Report:
+        """A DataFrame (or anything pandas can make one of), every row and column.
+        Numbers get thousands separators and are right-aligned."""
+        import pandas as pd
+
+        frame = df if isinstance(df, pd.DataFrame) else pd.DataFrame(df)
+        if index:
+            frame = frame.reset_index()
+        cols = [str(c) for c in frame.columns]
+        numeric = [pd.api.types.is_numeric_dtype(frame[c]) and not pd.api.types.is_bool_dtype(frame[c])
+                   for c in frame.columns]
+        head = "".join(f'<th class="{"n" if n else ""}">{_html.escape(c)}</th>' for c, n in zip(cols, numeric))
+        rows = []
+        for rec in frame.itertuples(index=False, name=None):
+            cells = []
+            for v in rec:
+                text, is_num = _number(v)
+                cells.append(f'<td class="{"n" if is_num else ""}">{_html.escape(text)}</td>')
+            rows.append(f"<tr>{''.join(cells)}</tr>")
+        cap = f"<figcaption>{_inline(caption)}</figcaption>" if caption else ""
+        self._parts.append(f'<figure><div class="scroll"><table><thead><tr>{head}</tr></thead>'
+                           f"<tbody>{''.join(rows)}</tbody></table></div>{cap}</figure>")
+        return self
+
+    def chart(self, figure: Any, caption: str = "", *, height: int | None = None) -> Report:
+        """A Plotly figure (or its dict), interactive in the page."""
+        fig = figure.to_plotly_json() if hasattr(figure, "to_plotly_json") else dict(figure)
+        layout = dict(fig.get("layout") or {})
+        layout.setdefault("autosize", True)
+        if height:
+            layout["height"] = int(height)
+        n = sum(p.startswith("<figure><div class=\"chart\"") for p in self._parts)
+        div = f"chart-{n}"
+        from plotly.utils import PlotlyJSONEncoder
+
+        data = json.dumps(fig.get("data") or [], cls=PlotlyJSONEncoder).replace("</", "<\\/")
+        lay = json.dumps(layout, cls=PlotlyJSONEncoder).replace("</", "<\\/")
+        cap = f"<figcaption>{_inline(caption)}</figcaption>" if caption else ""
+        self._parts.append(
+            f'<figure><div class="chart" id="{div}"></div>{cap}'
+            f"<script>Plotly.newPlot({json.dumps(div)}, {data}, {lay}, "
+            '{"responsive": true, "displaylogo": false});</script></figure>')
+        self._plotly = True
+        return self
+
+    def map(self, m: Any, caption: str = "", *, height: int = 560) -> Report:
+        """A georest.view (or geeViz) Map as it is now, in a frame, with its tiles inline."""
+        page = m.export_html(inline=True)
+        cap = f"<figcaption>{_inline(caption)}</figcaption>" if caption else ""
+        self._parts.append(f'<figure><iframe height="{int(height)}" loading="lazy" '
+                           f'srcdoc="{_html.escape(page, quote=True)}"></iframe>{cap}</figure>')
+        return self
+
+    def source(self, title: str, url: str = "", note: str = "") -> Report:
+        """A data source, listed at the end of the report."""
+        self._sources.append((str(title), str(url or ""), str(note or "")))
+        return self
+
+    def html(self) -> str:
+        """The page."""
+        sub = f'<p class="sub">{_inline(self.subtitle)}</p>' if self.subtitle else ""
+        src = ""
+        if self._sources:
+            items = []
+            for title, url, note in self._sources:
+                name = (f'<a href="{_html.escape(url, quote=True)}">{_html.escape(title)}</a>' if url
+                        else _html.escape(title))
+                items.append(f"<li>{name}{': ' + _inline(note) if note else ''}</li>")
+            src = f"<h2>Data sources</h2><ul>{''.join(items)}</ul>"
+        made = _dt.date.today().isoformat()
+        by = f" by {_html.escape(self.author)}" if self.author else ""
+        script = f'<script src="{PLOTLY_JS}" charset="utf-8"></script>' if self._plotly else ""
+        return ("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">"
+                '<meta name="viewport" content="width=device-width, initial-scale=1">'
+                f"<title>{_html.escape(self.title)}</title><style>{_STYLE}</style>{script}</head>"
+                f"<body><main><header><h1>{_html.escape(self.title)}</h1>{sub}</header>"
+                + "\n".join(self._parts) + src +
+                f"<footer>Made {made}{by} with georest.</footer></main></body></html>\n")
+
+    def save(self, path: str | pathlib.Path) -> pathlib.Path:
+        """Write the page; returns its path."""
+        p = pathlib.Path(path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(self.html(), encoding="utf-8")
+        return p
+
+    def _repr_html_(self) -> str:
+        return self.html()

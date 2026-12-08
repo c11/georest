@@ -393,6 +393,15 @@ row = found[found["source"] == "sourcecoop"].iloc[0]
 stac.search(row, bbox=(-114.2, 46.8, -113.8, 47.1))   # the 2023 TreeMap item
 ```
 
+## georest.report
+
+`report.Report(title, subtitle="")` builds one self-contained HTML page in the order things are
+added: `heading(text)`, `text(markdown)` (paragraphs, headings, lists, bold, italic, code, links),
+`table(df, caption)` (every row; numbers with thousands separators, right-aligned), `chart(fig,
+caption)` (a Plotly figure; Plotly loads once from its CDN), `map(Map, caption)` (the viewer's page
+with its tiles inline, in a frame), `source(title, url, note)` (listed at the end), then
+`save(path)`. In a notebook the report shows inline.
+
 ## georest.directory
 
 The services georest's own modules read, found by search like everything else. ArcGIS portals,
