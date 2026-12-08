@@ -45,6 +45,7 @@ import datetime as _dt
 import json
 import os
 import re
+import threading
 import time
 import urllib.parse
 from typing import Any
@@ -1080,6 +1081,9 @@ _now = time.time
 #: five minutes before it expires
 _TOKENS: dict = {}
 _RENEW_BEFORE_S = 300
+#: one token request at a time, so files opened side by side (to_collection)
+#: share one instead of each asking (Planetary Computer answers that with 429)
+_TOKEN_LOCK = threading.Lock()
 
 
 def _container(href: str) -> str:
@@ -1093,9 +1097,14 @@ def _container(href: str) -> str:
 def _token(collection: str) -> tuple[str, float | None]:
     """Planetary Computer's read token for ``collection``, or for a storage
     container named ``account/container``, and its expiry."""
-    cached = _TOKENS.get(collection)
-    if cached and (cached[1] is None or cached[1] - _RENEW_BEFORE_S > _now()):
-        return cached
+    with _TOKEN_LOCK:
+        cached = _TOKENS.get(collection)
+        if cached and (cached[1] is None or cached[1] - _RENEW_BEFORE_S > _now()):
+            return cached
+        return _new_token(collection)
+
+
+def _new_token(collection: str) -> tuple[str, float | None]:
     reply = fetch_json(_SIGN_TOKEN_URL + urllib.parse.quote(collection, safe="/"))
     token = reply.get("token") if isinstance(reply, dict) else None
     if not token:
