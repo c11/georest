@@ -15,6 +15,7 @@ import { evaluateAsync, getObjType } from "./viz.js";
 import { smartToFixed, tokenSource } from "../util.js";
 import { lazyEE } from "./ee.js";
 import { pluginFor } from "../plugins/index.js";
+import { toDelimited } from "./tables.js";
 
 // port of 2templates.js addTransitionRow's two default rows (activeStartYear
 // 1985, activeEndYear 2024, two-year periods)
@@ -184,7 +185,7 @@ export function lineResult(layer, params, entry, ctx) {
     title: isCollection ? `${layer.name} over time` : layer.name,
     meta: `${span}${ctx.nominalScale} m`,
     kind: "chart",
-    actions: ["csv", "png", "expand"],
+    actions: ["table", "png", "expand"],
     data: {
       layerName: layer.name,
       columns: table.columns,
@@ -221,7 +222,7 @@ export function sankeyResult(layer, params, entry, ctx) {
     title: `${layer.name}${multi ? " " + entry.band : ""} transitions`,
     meta: `${periodSpan(entry.periods)}, ${ctx.nominalScale} m`,
     kind: "sankey",
-    actions: ["csv", "png", "expand"],
+    actions: ["table", "png", "expand"],
     data: {
       layerName: layer.name,
       band: entry.band,
@@ -245,39 +246,35 @@ export function sankeyResult(layer, params, entry, ctx) {
 }
 
 const sanitize = (s) => String(s).replace(/[^A-Za-z0-9 -]/g, "-");
-function csvCell(v) {
-  const s = v === null || v === undefined ? "" : String(v);
-  return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
-}
-const csvLines = (rows) => rows.map((r) => r.map(csvCell).join(",")).join("\n") + "\n";
 
 // port of area-charting.js makeChart's csvTable (collections: the x axis
 // label, then class columns with [^A-Za-z0-9 -] made "-"; single images:
 // transposed under "Class Name" and the y axis label) and of chartArea's
-// Sankey outCSV (one block per transition: "to" classes across, "from"
-// classes down, a blank row after each). Gaps are empty cells.
-export function chartCsv(r) {
+// Sankey outCSV (one table per transition: "to" classes across, "from"
+// classes down; in CSV, a blank row after each). Gaps are empty cells. Every
+// download format (tables.js) is made from this.
+export function chartTable(r) {
   const d = r.data;
   const p = d.precision || {};
   const fix = (v) => (v === null || v === undefined ? "" : smartToFixed(v, p.chartDecimalProportion, p.chartPrecision));
   if (r.kind === "sankey") {
-    const out = [];
-    Object.keys(d.matrix).forEach((key) => {
+    return Object.keys(d.matrix).map((key) => {
       const [p1, p2] = key.split(" → ");
       const m = d.matrix[key];
-      out.push([""].concat(m.columns.map((nm) => `${sanitize(nm)} ${p2} `)));
-      m.index.forEach((nm1, i) => out.push([`${sanitize(nm1)} ${p1}`].concat(m.values[i])));
-      out.push([""]);
+      const rows = [[""].concat(m.columns.map((nm) => `${sanitize(nm)} ${p2} `))];
+      m.index.forEach((nm1, i) => rows.push([`${sanitize(nm1)} ${p1}`].concat(m.values[i])));
+      return { title: key, rows };
     });
-    return out.map((row) => row.map(csvCell).join(",")).join("\n");
   }
   if (d.isCollection) {
     const head = [d.xLabel].concat(d.columns.map(sanitize));
-    return csvLines([head].concat(d.rows.map((row) => [row.x].concat(row.values.map(fix)))));
+    return [{ title: "", rows: [head].concat(d.rows.map((row) => [row.x].concat(row.values.map(fix)))) }];
   }
   const values = d.rows.length ? d.rows[0].values : [];
-  return csvLines([["Class Name", d.yLabel]].concat(d.columns.map((c, i) => [sanitize(c), fix(values[i])])));
+  return [{ title: "", rows: [["Class Name", d.yLabel]].concat(d.columns.map((c, i) => [sanitize(c), fix(values[i])])) }];
 }
+
+export const chartCsv = (r) => toDelimited(chartTable(r), ",");
 
 // Transition periods as [start, end] pairs. Each entry is a year (1990, the
 // simple way, a period of that one year) or a list of years taken as a range

@@ -12,6 +12,7 @@ import { readPeriodsParam } from "../../../src/georest/view/static/js/ui/tools.j
 import { parseReduction } from "../../../src/georest/view/static/js/engine/charts.js";
 import { buildSankeyFromHistogram } from "../../../src/georest/view/static/js/engine/sankey.js";
 import * as sankeyMod from "../../../src/georest/view/static/js/engine/sankey.js";
+import { toDelimited } from "../../../src/georest/view/static/js/engine/tables.js";
 import {
   DEFAULT_PERIODS,
   chartParams,
@@ -21,6 +22,7 @@ import {
   lineResult,
   sankeyResult,
   chartCsv,
+  chartTable,
   validatePeriods,
   normalizePeriods,
   createAreaCharter,
@@ -132,7 +134,7 @@ test("lineResult: numbers are charts.py's for each format, rebuilt from the cach
     assert.equal(r.kind, "chart");
     assert.equal(r.layerId, "layer-1");
     assert.equal(r.title, "LCMS over time");
-    assert.deepEqual(r.actions, ["csv", "png", "expand"]);
+    assert.deepEqual(r.actions, ["table", "png", "expand"]);
     assert.equal(r.data.areaFormat, fmt);
     assert.deepEqual(r.data.columns, exp.columns);
     close(r.data.rows, exp.rows, fmt);
@@ -183,7 +185,7 @@ test("sankeyResult: links and matrix are charts.py's for the format, rebuilt fro
     const r = sankeyResult({ id: "s", name: "LCMS" }, params, entry, { units, showAs, areaLabel: "a", areaKey: "k", nominalScale: 30 });
     const exp = buildSankeyFromHistogram(SANKEY.raw, SANKEY.objInfo.classInfo, SANKEY.periods, fmt, 30, 0.5, SANKEY.band);
     assert.equal(r.kind, "sankey");
-    assert.deepEqual(r.actions, ["csv", "png", "expand"]);
+    assert.deepEqual(r.actions, ["table", "png", "expand"]);
     assert.deepEqual(r.data.links, exp.links);
     assert.deepEqual(r.data.matrix, exp.matrix);
     assert.equal(r.data.areaFormat, fmt);
@@ -210,6 +212,21 @@ test("chartCsv: a single image is Class Name, y label rows (transposed)", () => 
   assert.equal(lines[0], "Class Name,% Area");
   assert.equal(lines.length, 1 + r.data.columns.length);
   assert.equal(lines[1].split(",")[0], r.data.columns[0].replace(/[^A-Za-z0-9 -]/g, "-"));
+});
+
+test("chartTable: the table every download format is made from; CSV unchanged", () => {
+  const params = chartParams({ kind: "ee", viz: { areaChartParams: { sankey: true } } });
+  const entry = { raw: SANKEY.raw, objInfo: SANKEY.objInfo, band: SANKEY.band, periods: SANKEY.periods, scale: 30 };
+  const s = sankeyResult({ id: "s", name: "LCMS" }, params, entry, { units: "metric", showAs: "pct", areaLabel: "a", areaKey: "k", nominalScale: 30 });
+  const t = chartTable(s);
+  assert.deepEqual(t.map((b) => b.title), Object.keys(s.data.matrix));
+  assert.equal(t[0].rows.length, 1 + s.data.matrix[t[0].title].index.length);
+  const line = lineResult({ id: "l", name: "LCMS" }, chartParams({ kind: "ee", viz: {} }), lcmsEntry(30), { units: "metric", showAs: "pct", areaLabel: "a", areaKey: "k", nominalScale: 30 });
+  const [one] = chartTable(line);
+  assert.equal(one.rows[0][0], "Year");
+  assert.equal(one.rows.length, 1 + line.data.rows.length);
+  assert.equal(chartCsv(line), toDelimited(chartTable(line), ","));
+  assert.equal(chartCsv(s), toDelimited(t, ","));
 });
 
 test("chartCsv: Sankey blocks per transition, port of chartArea's outCSV", () => {

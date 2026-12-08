@@ -7,7 +7,8 @@
 import { isChartOnly } from "../util.js";
 import { formatArea, smartToFixed } from "../util.js";
 import { breakLabels, resultCsv, resultText, isInfoWindowMode } from "../engine/query.js";
-import { chartCsv } from "../engine/areachart.js";
+import { chartTable } from "../engine/areachart.js";
+import { TABLE_FORMATS, tableDownload } from "../engine/tables.js";
 import { chartTheme } from "../charts/theme.js";
 import { renderChart, chartPng, renderFigure } from "../charts/plotly.js";
 import { renderSankey, sankeyPng } from "../charts/sankey.js";
@@ -15,6 +16,7 @@ import { renderSankey, sankeyPng } from "../charts/sankey.js";
 const ACTIONS = {
   copy: { icon: "ti-copy", title: "Copy" },
   csv: { icon: "ti-file-spreadsheet", title: "Download CSV" },
+  table: { icon: "ti-table-down", title: "Download table" },
   png: { icon: "ti-photo-down", title: "Save PNG" },
   expand: { icon: "ti-arrows-maximize", title: "Expand" },
   clear: { icon: "ti-trash", title: "Clear" },
@@ -321,8 +323,8 @@ function tableBody(r) {
   return b;
 }
 
-function download(name, text, type) {
-  const url = URL.createObjectURL(new Blob([text], { type }));
+function download(name, data, type) {
+  const url = URL.createObjectURL(new Blob([data], { type }));
   const a = el("a");
   a.href = url;
   a.download = name;
@@ -375,8 +377,9 @@ export function mountOutput(store, { mountEl, whereEl, busyEl, notify, query, me
       if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(() => say("Copied " + r.title), () => say("Copy is not allowed here"));
     } else if (name === "csv" && r.kind === "figure") {
       download(safeName(r.title + nameEnd(r)) + ".csv", r.data.csv || "", "text/csv;charset=utf-8");
-    } else if (name === "csv" && isAreaChart(r)) {
-      download(chartFileName(r) + ".csv", chartCsv(r), "text/csv;charset=utf-8");
+    } else if (name.startsWith("table:") && isAreaChart(r)) {
+      const out = tableDownload(chartTable(r), name.slice(6), r.title || r.data.layerName);
+      download(chartFileName(r) + out.ext, out.data, out.type);
     } else if (name === "csv") {
       download(safeName(r.title + nameEnd(r)) + ".csv", resultCsv(r), "text/csv");
     } else if (name === "png" && isAreaChart(r)) {
@@ -391,6 +394,37 @@ export function mountOutput(store, { mountEl, whereEl, busyEl, notify, query, me
     } else if (name === "expand") {
       expand(r);
     }
+  }
+
+  // The table download's formats: a row of buttons under the card's
+  // actions, shown by the table button; one click downloads and closes it.
+  function tableFormats(r, body, toggleBtn) {
+    const row = el("div", "dl-formats");
+    row.hidden = true;
+    row.setAttribute("role", "group");
+    row.setAttribute("aria-label", "Download the table as");
+    const show = (on) => {
+      row.hidden = !on;
+      toggleBtn.setAttribute("aria-expanded", String(on));
+    };
+    TABLE_FORMATS.forEach((f) => {
+      const b = el("button", "dl-format", f.label);
+      b.type = "button";
+      b.dataset.format = f.key;
+      b.title = `Download the table as ${f.label} (${f.ext})`;
+      b.addEventListener("click", () => {
+        act(r, "table:" + f.key, body);
+        show(false);
+      });
+      row.appendChild(b);
+    });
+    row.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        show(false);
+        toggleBtn.focus();
+      }
+    });
+    return { el: row, toggle: () => show(row.hidden) };
   }
 
   function buildBody(r) {
@@ -432,14 +466,22 @@ export function mountOutput(store, { mountEl, whereEl, busyEl, notify, query, me
     const b = el("div", "b");
     const body = buildBody(r);
     const acts = el("div", "acts");
+    let formats = null;
     (r.actions || []).forEach((a) => {
       const spec = ACTIONS[a];
       if (!spec) return;
       const btn = iconButton(spec.icon, spec.title, a);
-      btn.addEventListener("click", () => act(r, a, body));
+      if (a === "table") {
+        formats = tableFormats(r, body, btn);
+        btn.setAttribute("aria-expanded", "false");
+        btn.addEventListener("click", () => formats.toggle());
+      } else {
+        btn.addEventListener("click", () => act(r, a, body));
+      }
       acts.appendChild(btn);
     });
     b.append(body, acts);
+    if (formats) b.appendChild(formats.el);
     card.append(h, b);
     card.classList.toggle("closed", closed.has(r.id));
     h.setAttribute("aria-expanded", String(!closed.has(r.id)));

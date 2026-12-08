@@ -112,6 +112,13 @@ body.no-tips #tool-options:not(:has(> :not(.topt-hint))) { display: none; }
 .val-code { color: var(--dz-faint); font-size: 11px; font-weight: 400; }
 .acts { display: flex; gap: 2px; margin-top: 6px; }
 .acts .ib { width: 26px; height: 26px; font-size: 14px; }
+.acts .ib[aria-expanded="true"] { background: var(--dz-teal-soft); color: var(--dz-teal); }
+/* the table download's formats, under the card's actions */
+.dl-formats { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.dl-formats[hidden] { display: none; }
+.dl-format { font: inherit; font-size: 12px; padding: 2px 8px; border: 1px solid var(--dz-line); border-radius: 6px; background: transparent; color: var(--dz-ink); cursor: pointer; }
+.dl-format:hover { background: var(--dz-raise); }
+.dl-format:focus-visible { outline: 2px solid var(--dz-teal); outline-offset: 1px; }
 .qchart { width: 100%; min-height: 220px; margin-top: 6px; }
 .qchart.big { min-height: 520px; }
 table.kv { width: 100%; border-collapse: collapse; font-size: 12px; }
