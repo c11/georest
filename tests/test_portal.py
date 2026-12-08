@@ -249,3 +249,23 @@ def test_file_items_carry_where_their_data_is(monkeypatch):
     by = {h["id"]: h for h in hits}
     assert by["f1"]["data_url"] == "https://www.arcgis.com/sharing/rest/content/items/f1/data"
     assert by["s1"].get("data_url") is None
+
+
+def test_agency_portals_are_their_arcgis_online_organizations():
+    """portal="usfs" answered 404: data.fs.usda.gov/geodata is a download
+    page, not a portal, and "usgs" (ScienceBase) and "noaa" (the coastal
+    atlas) were not portals either. Each agency publishes in its own ArcGIS
+    Online organization, which a search is scoped to."""
+    for name in ("usfs", "usgs", "noaa", "nasa"):
+        base = P.PORTALS[name]
+        assert base.endswith(".maps.arcgis.com"), (name, base)
+        assert P._is_agol_org_portal(base), name
+
+
+def test_live_agency_portals_answer():
+    from .support import LIVE_SERVICES
+    if not LIVE_SERVICES:
+        import pytest
+        pytest.skip("network test; set SERVICES_LIVE=1 (or EDW_LIVE=1) to enable")
+    for name, word in (("usfs", "forest"), ("usgs", "water"), ("noaa", "coast")):
+        assert P.searchPortal(word, portal=name, limit=3), name
