@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import math
 import os
+import threading
 import time
 
 import numpy as np
@@ -81,8 +82,9 @@ def finish_render(rgba, bounds, crs, width, height, geometry=None, clip=False, o
         outside = _geometry_mask([geom], (int(height), int(width)), t)
         rgba[:, outside] = 0
     if outline:
-        edge = rasterize([(_boundary(geom), 1)], out_shape=(int(height), int(width)), transform=t,
-                         all_touched=True, fill=0).astype(bool)
+        with _RASTERIZE_LOCK:
+            edge = rasterize([(_boundary(geom), 1)], out_shape=(int(height), int(width)), transform=t,
+                             all_touched=True, fill=0).astype(bool)
         r_, g_, b_ = parse_color(outline)
         rgba[0][edge], rgba[1][edge], rgba[2][edge], rgba[3][edge] = r_, g_, b_, 255
     return rgba
@@ -364,9 +366,17 @@ def _reaches(a, b):
     return a[0] <= b[2] and b[0] <= a[2] and a[1] <= b[3] and b[1] <= a[3]
 
 
+#: rasterio's rasterize, when two calls overlap on threads (Collection.reduce
+#: reads its items side by side), can warn NotGeoreferencedWarning about the
+#: other call's in-memory dataset, though every call here has its transform:
+#: masks are drawn one at a time (they take milliseconds)
+_RASTERIZE_LOCK = threading.Lock()
+
+
 def _geometry_mask(geoms, shape, transform):
     """True outside the geometries."""
-    return geometry_mask(geoms, out_shape=shape, transform=transform)
+    with _RASTERIZE_LOCK:
+        return geometry_mask(geoms, out_shape=shape, transform=transform)
 
 
 def _plain(v):
