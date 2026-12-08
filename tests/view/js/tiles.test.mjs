@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createTileOverlay, wrapTile, progressOf } from "../../../src/georest/view/static/js/engine/tiles.js";
+import { createTileOverlay, createTileQueue, wrapTile, progressOf } from "../../../src/georest/view/static/js/engine/tiles.js";
 import { progressView } from "../../../src/georest/view/static/js/ui/layers.js";
 
 // A minimal document: images "load" or "fail" when the test says so.
@@ -218,4 +218,86 @@ test("a tile that fails for another reason is retried, not replaced by its paren
   await tick(20);
   assert.equal(doc.imgs[1].src, "t/5/3/4");
   assert.equal(requests, 2);
+});
+
+// The frame on screen first: a layer that is not showing (opacity 0: a time
+// lapse's next frames, kept on the map so they are ready) asks for its tiles
+// only once the showing layers' tiles are in.
+function pair(queue) {
+  const docs = { shown: fakeDoc(), hidden: fakeDoc() };
+  const urlFor = (name) => (c, z) => `${name}/${z}/${c.x}/${c.y}`;
+  const shown = createTileOverlay({ google, urlFor: urlFor("a"), queue });
+  const hidden = createTileOverlay({ google, urlFor: urlFor("b"), queue, opacity: 0 });
+  return { docs, shown, hidden };
+}
+
+test("a hidden layer's tiles wait until the showing layers' tiles are in", async () => {
+  const { docs, shown, hidden } = pair(createTileQueue());
+  [0, 1].forEach((x) => shown.getTile({ x, y: 0 }, 3, docs.shown));
+  [0, 1].forEach((x) => hidden.getTile({ x, y: 0 }, 3, docs.hidden));
+  assert.equal(docs.shown.imgs.length, 2, "the showing layer's tiles at once");
+  await tick(5);
+  assert.equal(docs.hidden.imgs.length, 0, "the hidden layer's wait");
+  assert.deepEqual(hidden.stats(), { total: 2, loaded: 0, failed: 0 }, "counted as loading while they wait");
+  docs.shown.imgs[0].onload();
+  await tick(5);
+  assert.equal(docs.hidden.imgs.length, 0);
+  docs.shown.imgs[1].onload();
+  await tick(5);
+  assert.deepEqual(docs.hidden.imgs.map((i) => i.src), ["b/3/0/0", "b/3/1/0"], "then theirs");
+  docs.hidden.imgs.forEach((i) => i.onload());
+  assert.deepEqual(hidden.stats(), { total: 2, loaded: 2, failed: 0 });
+});
+
+test("with nothing showing loading, hidden tiles are asked for at once", async () => {
+  const { docs, hidden } = pair(createTileQueue());
+  hidden.getTile({ x: 0, y: 0 }, 3, docs.hidden);
+  await tick(5);
+  assert.equal(docs.hidden.imgs.length, 1);
+});
+
+test("a hidden layer turned up asks for its waiting tiles at once", async () => {
+  const { docs, shown, hidden } = pair(createTileQueue());
+  shown.getTile({ x: 0, y: 0 }, 3, docs.shown);
+  hidden.getTile({ x: 0, y: 0 }, 3, docs.hidden);
+  hidden.setOpacity(1);
+  assert.equal(docs.hidden.imgs.length, 1);
+  // and it is now a showing layer: another hidden one waits for it too
+  const other = createTileOverlay({ google, urlFor: (c, z) => `c/${z}/${c.x}/${c.y}`, queue: hidden.queue, opacity: 0 });
+  const doc = fakeDoc();
+  other.getTile({ x: 0, y: 0 }, 3, doc);
+  docs.shown.imgs[0].onload();
+  await tick(5);
+  assert.equal(doc.imgs.length, 0, "waits for the layer turned up");
+  docs.hidden.imgs[0].onload();
+  await tick(5);
+  assert.equal(doc.imgs.length, 1);
+});
+
+test("a hidden tile released while it waits is never asked for", async () => {
+  const { docs, shown, hidden } = pair(createTileQueue());
+  shown.getTile({ x: 0, y: 0 }, 3, docs.shown);
+  const div = hidden.getTile({ x: 0, y: 0 }, 3, docs.hidden);
+  hidden.releaseTile(div);
+  docs.shown.imgs[0].onload();
+  await tick(5);
+  assert.equal(docs.hidden.imgs.length, 0);
+});
+
+test("a showing layer's tile that fails lets the hidden tiles go; its retry is a showing tile again", async () => {
+  const queue = createTileQueue();
+  const shown = createTileOverlay({ google, urlFor: (c, z) => `a/${z}/${c.x}/${c.y}`, queue, delays: [20], random: () => 0.5 });
+  const hidden = createTileOverlay({ google, urlFor: (c, z) => `b/${z}/${c.x}/${c.y}`, queue, opacity: 0 });
+  const docA = fakeDoc();
+  const docB = fakeDoc();
+  shown.getTile({ x: 0, y: 0 }, 3, docA);
+  hidden.getTile({ x: 0, y: 0 }, 3, docB);
+  docA.imgs[0].onerror();
+  await tick(5);
+  assert.equal(docB.imgs.length, 1, "not held behind a failed tile");
+  await tick(30);
+  assert.equal(docA.imgs.length, 2, "the retry");
+  hidden.getTile({ x: 1, y: 0 }, 3, docB);
+  await tick(5);
+  assert.equal(docB.imgs.length, 1, "waits for the retry");
 });
