@@ -1,10 +1,11 @@
 """Write the real example clips to examples/data/raster, with SOURCES.md and
 manifest.json beside them. A maintainer's script: it reads public data over
-the network (Planetary Computer, Earth Search, NOAA's HRRR on AWS).
+the network (Planetary Computer, Earth Search, NOAA's HRRR bucket).
 
 Each dataset is found with georest.cloud.stac and opened with
-georest.cloud.open_asset, except HRRR, which no STAC catalog lists: it is
-fetched directly and decoded with geeViz.hrrr (geeViz must be importable).
+georest.cloud.open_asset, except HRRR: no STAC catalog lists hours that old
+(Planetary Computer keeps about the last year), so it is found with
+georest.directory and read by georest.weather.hrrr.
 
     python scripts/make_example_data.py
 
@@ -17,10 +18,9 @@ You may obtain a copy of the License at
     http://www.apache.org/licenses/LICENSE-2.0
 """
 import calendar
-import datetime as dt
+import importlib
 import json
 import math
-import os
 import pathlib
 import shutil
 import tempfile
@@ -153,47 +153,20 @@ def elevation(sources):
     return p.name
 
 
-class _LocalBucket:
-    """Stands in for a Cloud Storage bucket in geeViz.hrrr: 'uploading' copies."""
-
-    def __init__(self, folder):
-        self.folder = folder
-
-    def blob(self, name):
-        bucket = self
-
-        class _Blob:
-            def upload_from_filename(self, path):
-                shutil.copy(path, os.path.join(bucket.folder, name))
-
-        return _Blob()
-
-
-class _Quiet:
-    def enter(self, stage):
-        pass
-
-    def leave(self, stage):
-        pass
-
-
 def wind(sources):
-    from geeViz import hrrr
-    hours = hrrr.valid_hours(*WIND_HOURS)
-    # geeViz.hrrr works in naive UTC
-    steps = hrrr.plan(hours, hrrr.latest_run(dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)))
+    from georest import directory
+    found = directory.search("hrrr wind").iloc[0]  # NOAA's HRRR, which georest.weather.hrrr reads
+    hrrr = importlib.import_module(found["module"])
     files = {}
     with tempfile.TemporaryDirectory() as tmp:
-        cache = {}
-        for step in steps:
-            label = step["valid"].strftime("%Y-%m-%dT%H")
-            hrrr._prepare_hour(step, ["u", "v"], hrrr._bounds(list(WIND_BOX)), _LocalBucket(tmp), f"{label}.tif",
-                               cache, _Quiet())
+        got = hrrr.getHRRR(list(WIND_BOX), *WIND_HOURS, variables="wind", out=tmp, verbose=False)
+        for row in got.table.itertuples():
+            label = row.valid_time.strftime("%Y-%m-%dT%H")
             p = OUT / f"wind_{label}.tif"
-            shutil.copy(os.path.join(tmp, f"{label}.tif"), p)
+            shutil.copy(row.file, p)
             files[label] = p.name
-            sources.append(("wind", p.name, "NOAA HRRR (fetched directly)", "hrrr", hrrr.grib_url(step["run"], step["fhour"]),
-                            label, None))
+            sources.append(("wind", p.name, f"georest.directory ({found['id']})", "hrrr",
+                            hrrr.grib_url(row.run_time, row.lead_hours), label, None))
     return files
 
 
@@ -207,7 +180,7 @@ LICENSES = {
     "elevation": "Copernicus DEM GLO-30, produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and "
                  "(c) Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union "
                  "and ESA; all rights reserved (free use under the Copernicus DEM licence)",
-    "wind": "NOAA High-Resolution Rapid Refresh (HRRR), public domain (fetched from NOAA's open data on AWS)",
+    "wind": "NOAA High-Resolution Rapid Refresh (HRRR), public domain (NOAA's open data bucket)",
 }
 
 
@@ -225,8 +198,8 @@ def main():
     lines = ["# Example data sources", "",
              f"Real data, clipped to [{', '.join(map(str, BOX))}] (west of Fort Collins, Colorado) in EPSG:5070, "
              f"except wind (the Front Range, [{', '.join(map(str, WIND_BOX))}], on HRRR's 3 km grid). "
-             "Written by `scripts/make_example_data.py`; found with `georest.cloud.stac` except where marked "
-             "fetched directly.", ""]
+             "Written by `scripts/make_example_data.py`; found with `georest.cloud.stac`, and HRRR, which no "
+             "STAC catalog lists that far back, with `georest.directory`.", ""]
     for kind in LICENSES:
         lines += [f"## {kind.capitalize()}", "", f"License: {LICENSES[kind]}.", "",
                   "| File | Catalog | Collection | Items | Date | Note |", "|---|---|---|---|---|---|"]

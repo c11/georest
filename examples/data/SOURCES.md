@@ -1,6 +1,6 @@
 # Example data sources
 
-Real data, clipped to [-105.2, 40.56, -105.06, 40.68] (west of Fort Collins, Colorado) in EPSG:5070, except wind (the Front Range, [-105.8, 39.6, -104.8, 40.4], on HRRR's 3 km grid). Written by `scripts/make_example_data.py`; found with `georest.cloud.stac` except where marked fetched directly.
+Real data, clipped to [-105.2, 40.56, -105.06, 40.68] (west of Fort Collins, Colorado) in EPSG:5070, except wind (the Front Range, [-105.8, 39.6, -104.8, 40.4], on HRRR's 3 km grid). Written by `scripts/make_example_data.py`; found with `georest.cloud.stac`, and HRRR, which no STAC catalog lists that far back, with `georest.directory`.
 
 ## Landcover
 
@@ -53,13 +53,13 @@ License: Copernicus DEM GLO-30, produced using Copernicus WorldDEM-30 (c) DLR e.
 
 ## Wind
 
-License: NOAA High-Resolution Rapid Refresh (HRRR), public domain (fetched from NOAA's open data on AWS).
+License: NOAA High-Resolution Rapid Refresh (HRRR), public domain (NOAA's open data bucket).
 
 | File | Catalog | Collection | Items | Date | Note |
 |---|---|---|---|---|---|
-| wind_2021-12-30T18.tif | NOAA HRRR (fetched directly) | hrrr | https://storage.googleapis.com/high-resolution-rapid-refresh/hrrr.20211230/conus/hrrr.t18z.wrfsfcf00.grib2 | 2021-12-30T18 |  |
-| wind_2021-12-30T19.tif | NOAA HRRR (fetched directly) | hrrr | https://storage.googleapis.com/high-resolution-rapid-refresh/hrrr.20211230/conus/hrrr.t19z.wrfsfcf00.grib2 | 2021-12-30T19 |  |
-| wind_2021-12-30T20.tif | NOAA HRRR (fetched directly) | hrrr | https://storage.googleapis.com/high-resolution-rapid-refresh/hrrr.20211230/conus/hrrr.t20z.wrfsfcf00.grib2 | 2021-12-30T20 |  |
-| wind_2021-12-30T21.tif | NOAA HRRR (fetched directly) | hrrr | https://storage.googleapis.com/high-resolution-rapid-refresh/hrrr.20211230/conus/hrrr.t21z.wrfsfcf00.grib2 | 2021-12-30T21 |  |
-| wind_2021-12-30T22.tif | NOAA HRRR (fetched directly) | hrrr | https://storage.googleapis.com/high-resolution-rapid-refresh/hrrr.20211230/conus/hrrr.t22z.wrfsfcf00.grib2 | 2021-12-30T22 |  |
-| wind_2021-12-30T23.tif | NOAA HRRR (fetched directly) | hrrr | https://storage.googleapis.com/high-resolution-rapid-refresh/hrrr.20211230/conus/hrrr.t23z.wrfsfcf00.grib2 | 2021-12-30T23 |  |
+| wind_2021-12-30T18.tif | georest.directory (noaa-hrrr) | hrrr | https://storage.googleapis.com/high-resolution-rapid-refresh/hrrr.20211230/conus/hrrr.t18z.wrfsfcf00.grib2 | 2021-12-30T18 |  |
+| wind_2021-12-30T19.tif | georest.directory (noaa-hrrr) | hrrr | https://storage.googleapis.com/high-resolution-rapid-refresh/hrrr.20211230/conus/hrrr.t19z.wrfsfcf00.grib2 | 2021-12-30T19 |  |
+| wind_2021-12-30T20.tif | georest.directory (noaa-hrrr) | hrrr | https://storage.googleapis.com/high-resolution-rapid-refresh/hrrr.20211230/conus/hrrr.t20z.wrfsfcf00.grib2 | 2021-12-30T20 |  |
+| wind_2021-12-30T21.tif | georest.directory (noaa-hrrr) | hrrr | https://storage.googleapis.com/high-resolution-rapid-refresh/hrrr.20211230/conus/hrrr.t21z.wrfsfcf00.grib2 | 2021-12-30T21 |  |
+| wind_2021-12-30T22.tif | georest.directory (noaa-hrrr) | hrrr | https://storage.googleapis.com/high-resolution-rapid-refresh/hrrr.20211230/conus/hrrr.t22z.wrfsfcf00.grib2 | 2021-12-30T22 |  |
+| wind_2021-12-30T23.tif | georest.directory (noaa-hrrr) | hrrr | https://storage.googleapis.com/high-resolution-rapid-refresh/hrrr.20211230/conus/hrrr.t23z.wrfsfcf00.grib2 | 2021-12-30T23 |  |
