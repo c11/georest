@@ -70,7 +70,9 @@ class TestResolve(unittest.TestCase):
 
     def test_an_unregistered_url_is_accepted_and_marked_unknown(self):
         entry = catalogs.resolve("https://stac.example.org/api/")
-        self.assertEqual(entry["url"], "https://stac.example.org/api")
+        # kept as given: some servers answer only with the trailing slash
+        self.assertEqual(entry["url"], "https://stac.example.org/api/")
+        self.assertEqual(entry["name"], "https://stac.example.org/api")
         self.assertEqual(entry["assets"], "unknown")
         self.assertEqual(entry["collections"], {})
 

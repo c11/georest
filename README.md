@@ -78,6 +78,32 @@ from georest import directory
 directory.search("flood hazard")
 ```
 
+## Find data anywhere
+
+`georest.discover.search` asks every source georest reads at once: its own directory of
+services, ArcGIS Online and the Imagery portal (IIPP), the Forest Service EDW, the STAC catalogs
+georest knows and every catalog [STAC Index](https://stacindex.org/catalogs) lists, Source
+Cooperative, and USGS ScienceBase. One table comes back, best matches first, each row saying where
+it was found and what to pass next. A source that fails or is slow is named in
+`df.attrs["failed"]` instead of raising.
+
+```python
+from georest import discover
+from georest.cloud import stac
+
+found = discover.search("treemap")
+found[["source", "title", "kind", "catalog", "id"]]
+
+# TreeMap on Source Cooperative carries its own STAC catalog; stac.search takes the row,
+# and the catalog's one collection is chosen for you
+row = found[found["source"] == "sourcecoop"].iloc[0]
+stac.search(row, bbox=(-114.2, 46.8, -113.8, 47.1))
+
+# any catalog STAC Index lists works by its slug: here Kentucky From Above's lidar and imagery
+kentucky = stac.catalogs("kentucky").iloc[0]
+stac.collections(kentucky["name"])
+```
+
 The provider modules are also re-exported at the top level, so `from georest import edw`
 and `from georest import waterdata` work too. They load lazily, so `import georest` costs
 almost nothing.
@@ -182,6 +208,7 @@ of when to use which, GFS beside HRRR, and a regression and a random forest that
 | Import path | What it covers |
 |---|---|
 | `georest.esri.portal` | ArcGIS Portal search and service metadata |
+| `georest.discover` | One search across every source: georest's directory, ArcGIS Online, IIPP, the EDW, STAC catalogs (georest's and STAC Index's), Source Cooperative and ScienceBase, as one table with what to pass next |
 | `georest.directory` | Search the services georest's own modules read (USGS earthquakes and water data, FEMA flood hazard, NOAA HRRR, GFS and the NWS, NASA GIBS, the Forest Service's EDW, FIA and LCMS): each row's URL, the module that reads it and the function to call |
 | `georest.esri.services` | Generic Image/Map/Feature Service queries (one request, or paged past the server's limit), window-function analytics, and raster operations |
 | `georest.usgs.waterdata` | USGS Water Data OGC API: monitoring locations, daily/continuous values, field measurements, peaks, time-series metadata |

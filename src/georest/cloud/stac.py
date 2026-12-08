@@ -49,6 +49,7 @@ import time
 import urllib.parse
 from typing import Any
 
+from . import _cache
 from . import catalogs as _registry
 from ._formats import opens_as
 from ._frames import check_bbox, frame
@@ -118,25 +119,62 @@ def catalogs(query: str = "", *, index: bool = False) -> Any:
     terms = str(query or "").lower().split()
     rows = []
     for name in _registry.names():
-        entry = _registry.resolve(name)
+        entry = _resolve(name)
         rows.append({"name": name, "title": entry["title"], "url": entry["url"],
                      "assets": entry["assets"], "notes": entry["notes"], "kind": entry.get("kind", "api")})
     if index or terms:
-        if not _STAC_INDEX:
-            _STAC_INDEX.extend(fetch_json(_STAC_INDEX_URL))
-        for c in _STAC_INDEX:
-            rows.append({"name": c.get("slug") or str(c.get("id")), "title": c.get("title"),
-                         "url": c.get("url"), "assets": "unknown", "notes": c.get("summary"),
-                         "kind": "api" if c.get("isApi") else "static"})
+        known = {r["url"].rstrip("/") for r in rows}
+        for record in _index_list():
+            entry = _registry.from_index(record)
+            if entry["url"].rstrip("/") in known:
+                continue  # georest registers it under its own name
+            rows.append({k: entry[k] for k in _CATALOG_COLUMNS})
     if terms:
         rows = [r for r in rows
                 if all(t in f"{r['name']} {r['title'] or ''} {r['notes'] or ''}".lower() for t in terms)]
     return frame(rows, _CATALOG_COLUMNS)
 
 
-#: STAC Index's list of public catalogs, fetched once per process
+#: STAC Index's list of public catalogs: kept for the process, and on disk
+#: for a day (``$GEOREST_CACHE/stac``)
 _STAC_INDEX_URL = "https://stacindex.org/api/catalogs"
 _STAC_INDEX: list = []
+_STAC_INDEX_KEY = "stacindex-catalogs"
+
+
+def _index_list() -> list:
+    """STAC Index's list of catalogs: from this process, else from disk if
+    under a day old, else fetched. When STAC Index cannot be reached, an
+    older copy on disk is used rather than failing."""
+    if _STAC_INDEX:
+        return _STAC_INDEX
+    listing = _cache.get(_STAC_INDEX_KEY, _cache.DAY)
+    if listing is None:
+        try:
+            listing = fetch_json(_STAC_INDEX_URL)
+        except Exception:
+            listing = _cache.get(_STAC_INDEX_KEY, float("inf"))
+            if listing is None:
+                raise
+        else:
+            if isinstance(listing, list):
+                _cache.put(_STAC_INDEX_KEY, listing)
+    _STAC_INDEX[:] = [c for c in listing if isinstance(c, dict)] if isinstance(listing, list) else []
+    return _STAC_INDEX
+
+
+def _resolve(catalog: Any) -> dict:
+    """The registry entry for ``catalog``: a registered name, a STAC Index
+    slug, or a URL (see ``georest.cloud.catalogs.resolve``)."""
+    return _registry.resolve(catalog, index=_index_list)
+
+
+def _join(root: str, *parts: str) -> str:
+    """``root`` with path ``parts`` added before any query string, so a root
+    given as ``.../stac/?f=json`` lists ``.../stac/collections?f=json``."""
+    head, sep, query = str(root).partition("?")
+    path = head.rstrip("/") + "".join("/" + p.strip("/") for p in parts)
+    return path + (sep + query if query else "")
 
 
 def _summary(description: Any) -> str | None:
@@ -175,7 +213,7 @@ def _next_url(page: dict, current: str) -> str | None:
 
 def _all_collections(root: str, max_items: int) -> tuple[list[dict], bool]:
     """Collections of the catalog at ``root`` (up to ``max_items``) and whether more existed."""
-    url, params = root.rstrip("/") + "/collections", {"limit": min(_PAGE_SIZE, max_items)}
+    url, params = _join(root, "collections"), {"limit": min(_PAGE_SIZE, max_items)}
     found: list[dict] = []
     seen: set[str] = set()
     while url and url not in seen:
@@ -227,7 +265,7 @@ def collections(catalog: str, query: str = "", *, max_items: int = 500) -> Any:
 
         stac.collections("planetary-computer", "fire")[["id", "title", "start", "end"]]
     """
-    entry = _registry.resolve(catalog)
+    entry = _resolve(catalog)
     if max_items < 1:
         raise ValueError("max_items must be at least 1")
     if _is_static(entry):
@@ -236,7 +274,21 @@ def collections(catalog: str, query: str = "", *, max_items: int = 500) -> Any:
         raw = found[: int(max_items)]
         truncated = len(found) > int(max_items) or bool(report.get("stopped"))
     else:
-        raw, truncated = _all_collections(entry["url"], int(max_items))
+        try:
+            raw, truncated = _all_collections(entry["url"], int(max_items))
+        except (CloudError, ValueError) as first:
+            # Not a /collections endpoint after all: a catalog of APIs (CMR-STAC's
+            # root), a landing page linking a static catalog (CBERS), or a static
+            # catalog STAC Index lists as an API. Walk its links instead.
+            report = {}
+            try:
+                found = [doc for doc, _url in _static_collections(entry, report)]
+            except Exception:
+                raise first from None
+            if not found:
+                raise first
+            raw = found[: int(max_items)]
+            truncated = len(found) > int(max_items) or bool(report.get("stopped"))
 
     terms = str(query or "").lower().split()
     featured = entry["collections"]
@@ -625,20 +677,91 @@ def coverage(scenes: Any, area: Any, by: str = "day") -> Any:
 coverage.__doc__ = __import__("georest.cloud._coverage", fromlist=["coverage"]).coverage.__doc__
 
 
-def search(catalog: str, collections: Any, *, bbox: Any = None, intersects: Any = None,
+def _catalog_of(value: Any) -> tuple[Any, str | None]:
+    """(catalog, collection or None) from what ``search`` was given: a
+    catalog name or URL as it is, or a row that names its catalog."""
+    if isinstance(value, str):
+        return value, None
+    if hasattr(value, "iloc") and hasattr(value, "columns"):  # a DataFrame
+        if len(value) != 1:
+            raise ValueError(f"search takes one row; this table has {len(value)}. Pick one: table.iloc[0]")
+        value = value.iloc[0]
+    if not hasattr(value, "get"):
+        raise ValueError(f"catalog must be a catalog name, a URL or a row naming its catalog, "
+                         f"not {type(value).__name__}")
+
+    def get(key):
+        v = value.get(key)
+        return None if v is None or (isinstance(v, float) and v != v) or v == "" else v
+
+    if get("data_url") and not get("catalog") and str(get("data_url")).startswith("https://data.source.coop"):
+        from . import sourcecoop  # a Source Cooperative dataset: its own STAC catalog
+        url = sourcecoop.stac_catalog(value)
+        if not url:
+            raise ValueError(f"the Source Cooperative dataset {get('id')!r} has no STAC catalog of its own "
+                             f"(no catalog.json or collection.json); sourcecoop.files lists its files")
+        return url, None
+    if get("catalog"):
+        if "collection" in value:  # a discover or search row
+            return get("catalog"), get("collection")
+        return get("catalog"), get("id")  # a collections() row: its id is the collection
+    if get("name") and get("url"):  # a catalogs() row
+        return get("name"), None
+    raise ValueError("the row names no catalog; pass a row of discover.search, stac.collections, "
+                     "stac.catalogs or sourcecoop.search")
+
+
+def _choose_collection(entry: dict, words: str | None) -> str:
+    """The one collection of ``entry`` to search: the only one there is, or
+    the only one ``words`` pick. Otherwise a ValueError that lists them."""
+    found = collections(entry["name"], words or "", max_items=_PAGE_SIZE * 10)
+    ids = list(found["id"])
+    if len(ids) == 1:
+        return ids[0]
+    if words:
+        terms = words.lower().split()
+        exact = [c for c, t in zip(found["id"], found["title"]) if words.lower() in (c.lower(), str(t or "").lower())]
+        heads = [c for c, t in zip(found["id"], found["title"])
+                 if all(term in f"{c} {t or ''}".lower() for term in terms)]
+        for pick in (exact, heads):
+            if len(pick) == 1:
+                return pick[0]
+        if not ids:
+            raise ValueError(f"no collection in {entry['name']} matches {words!r}; "
+                             f"stac.collections({entry['name']!r}) lists them")
+    listed = ", ".join(ids)
+    raise ValueError(f"{entry['name']} has {len(ids)}{'+' if found.attrs.get('truncated') else ''} "
+                     f"collections{' matching ' + repr(words) if words else ''}; name one "
+                     f"(collections=...) or give words that pick one (query=...): {listed}")
+
+
+def search(catalog: Any, collections: Any = None, *, bbox: Any = None, intersects: Any = None,
            datetime: Any = None, max_cloud_cover: float | None = None,
-           query: dict | None = None, max_items: int = 100, newest_first: bool = True) -> Any:
+           query: dict | str | None = None, max_items: int = 100, newest_first: bool = True) -> Any:
     """Scenes in a STAC catalog over a place and a time, one row per scene.
 
     The result is small on purpose: ids, dates, cloud cover and where each
     scene is, not the scene's files. Use :func:`assets` for those links.
 
+    The simplest call passes a row that names its catalog, as found by
+    ``georest.discover.search``, :func:`collections`, :func:`catalogs` or
+    ``sourcecoop.search`` (a Source Cooperative dataset with its own STAC
+    catalog), and leaves the collection out::
+
+        stac.search(row, bbox=area)
+
     Args:
-        catalog: A name from :func:`catalogs` ("earth-search"), or the root URL
-            of any STAC API.
+        catalog: A name from :func:`catalogs` ("earth-search"), a STAC Index
+            slug, the root URL of any STAC API or the URL of a static
+            catalog, or a row (a ``pandas.Series``, a dict, or a one-row
+            ``DataFrame``) from ``georest.discover.search``,
+            :func:`collections`, :func:`find_collections`, :func:`catalogs`
+            or ``georest.cloud.sourcecoop.search``; the catalog, and the
+            collection when the row names one, are taken from it.
         collections: A collection id from :func:`collections` ("sentinel-2-l2a"),
-            or a list of ids. A search always names at least one; an
-            unscoped search of a whole catalog is rarely what is wanted.
+            or a list of ids. Leave it out when the catalog has only one
+            collection, when the row names one, or when ``query`` words pick
+            one; otherwise the error lists the collections to choose from.
         bbox: ``(west, south, east, north)`` in decimal degrees. Give this or
             ``intersects``, not both.
         intersects: A GeoJSON geometry, Feature or FeatureCollection, such as
@@ -652,6 +775,10 @@ def search(catalog: str, collections: Any, *, bbox: Any = None, intersects: Any 
             server.
         query: Extra property filters in the STAC query form, merged with
             ``max_cloud_cover``, for example ``{"platform": {"eq": "sentinel-2a"}}``.
+            Or, with ``collections`` left out, words that pick the collection
+            ("sentinel-2 l2a"): the one collection whose id, title or
+            description holds them all (or whose id or title does, when
+            several mention them).
         max_items: The most scenes to return (1 to 5000).
         newest_first: Order by capture date, newest first. When ``max_items``
             stops the fetch, the scenes dropped are the oldest.
@@ -671,7 +798,8 @@ def search(catalog: str, collections: Any, *, bbox: Any = None, intersects: Any 
     Raises:
         ValueError: If an argument is unusable (bad bbox, a geometry that looks
             projected or is too detailed, an unreadable date, ``max_items``
-            out of range). The message says what to change.
+            out of range), or no single collection can be chosen. The message
+            says what to change.
         CloudError: If the server cannot be reached or rejects the search; the
             message carries the server's explanation.
 
@@ -685,12 +813,9 @@ def search(catalog: str, collections: Any, *, bbox: Any = None, intersects: Any 
                              max_cloud_cover=20, max_items=10)
         scenes[["id", "datetime", "cloud_cover"]]
     """
-    entry = _registry.resolve(catalog)
-    ids = [collections] if isinstance(collections, str) else list(collections or [])
-    ids = [str(c).strip() for c in ids if str(c).strip()]
-    if not ids:
-        raise ValueError("name at least one collection to search; stac.collections() "
-                         "lists them")
+    words = query if isinstance(query, str) else None
+    if words is not None:
+        query = None
     if isinstance(max_items, bool) or not isinstance(max_items, int) \
             or not 1 <= max_items <= _MAX_SEARCH_ITEMS:
         raise ValueError(f"max_items must be a whole number from 1 to {_MAX_SEARCH_ITEMS}")
@@ -698,6 +823,17 @@ def search(catalog: str, collections: Any, *, bbox: Any = None, intersects: Any 
         raise ValueError("give bbox or intersects, not both")
     if max_cloud_cover is not None and not 0 <= float(max_cloud_cover) <= 100:
         raise ValueError("max_cloud_cover is a percentage from 0 to 100")
+
+    if datetime is not None:
+        _datetime_range(datetime)  # a bad date is refused before any request
+    catalog, row_collection = _catalog_of(catalog)
+    if collections is None and row_collection and not words:
+        collections = row_collection
+    entry = _resolve(catalog)
+    ids = [collections] if isinstance(collections, str) else list(collections or [])
+    ids = [str(c).strip() for c in ids if str(c).strip()]
+    if not ids:
+        ids = [_choose_collection(entry, words)]
 
     body: dict[str, Any] = {"collections": ids}
     if bbox is not None:
@@ -718,13 +854,118 @@ def search(catalog: str, collections: Any, *, bbox: Any = None, intersects: Any 
     body["limit"] = min(max_items + 1, _SEARCH_PAGE_SIZE)
 
     if _is_static(entry):
-        box = body.get("bbox")
-        if box is None and "intersects" in body:
-            pts = list(_walk_positions(body["intersects"].get("coordinates")))
-            box = [min(p[0] for p in pts), min(p[1] for p in pts), max(p[0] for p in pts), max(p[1] for p in pts)]
-        return _static_search(entry, ids, box, when, filters, max_items, newest_first)
+        return _static_search(entry, ids, body.get("bbox") or _intersects_box(body), when, filters,
+                              max_items, newest_first)
 
-    url, method, payload = entry["url"] + "/search", "POST", body
+    try:
+        return _api_search(entry, ids, body, filters, max_items, max_cloud_cover, newest_first)
+    except CloudError as first:
+        if not _no_endpoint(first):
+            raise
+        # No /search, as GET or POST (an openEO back end, a static catalog
+        # behind an API-looking root): each collection's items, then a walk.
+        try:
+            return _items_search(entry, ids, body, filters, max_items, max_cloud_cover, newest_first)
+        except CloudError as second:
+            if not _no_endpoint(second):
+                raise
+        try:
+            return _static_search(entry, ids, body.get("bbox") or _intersects_box(body),
+                                  when, filters, max_items, newest_first)
+        except Exception:
+            raise first from None
+
+
+def _intersects_box(body: dict) -> list | None:
+    if "intersects" not in body:
+        return None
+    pts = list(_walk_positions(_all_coordinates(body["intersects"])))
+    return [min(p[0] for p in pts), min(p[1] for p in pts), max(p[0] for p in pts), max(p[1] for p in pts)]
+
+
+def _all_coordinates(geometry: dict) -> list:
+    if geometry.get("type") == "GeometryCollection":
+        return [_all_coordinates(g) for g in geometry.get("geometries") or []]
+    return geometry.get("coordinates") or []
+
+
+def _no_endpoint(exc: CloudError) -> bool:
+    """The server has no such endpoint (rather than refusing this query)."""
+    return getattr(exc, "status", None) in (404, 405, 501)
+
+
+def _refuses_sort(exc: CloudError) -> bool:
+    """A 400 for the ``sortby`` clause: servers without the sort extension
+    (api.fotoshi.com: "Unsupported sort field"; Panoramax: a JSON error at
+    the sortby list)."""
+    if getattr(exc, "status", None) != 400:
+        return False
+    text = str(exc).lower()
+    return "sort" in text or "deserialize" in text
+
+
+def _api_search(entry, ids, body, filters, max_items, max_cloud_cover, newest_first):
+    """POST /search, then GET /search when POST is not served; without
+    ``sortby`` when the server refuses it."""
+    url = _join(entry["url"], "search")
+    try:
+        try:
+            return _paged(entry, "POST", url, body, filters, max_items, max_cloud_cover, newest_first, local=False)
+        except CloudError as e:
+            if "sortby" not in body or not _refuses_sort(e):
+                raise
+            plain = {k: v for k, v in body.items() if k != "sortby"}
+            return _paged(entry, "POST", url, plain, filters, max_items, max_cloud_cover, newest_first, local=True)
+    except CloudError as e:
+        if not _no_endpoint(e):
+            raise
+        first = e
+    params = {"collections": ",".join(ids), "limit": body["limit"]}
+    if "bbox" in body:
+        params["bbox"] = ",".join(str(v) for v in body["bbox"])
+    if "intersects" in body:
+        params["intersects"] = json.dumps(body["intersects"])
+    if "datetime" in body:
+        params["datetime"] = body["datetime"]
+    try:
+        return _paged(entry, "GET", _with_params(url, params), body, filters, max_items, max_cloud_cover,
+                      newest_first, local=True)
+    except CloudError as e:
+        raise (e if not _no_endpoint(e) else first) from None
+
+
+def _with_params(url: str, params: dict) -> str:
+    return url + ("&" if "?" in url else "?") + urllib.parse.urlencode(params)
+
+
+def _items_search(entry, ids, body, filters, max_items, max_cloud_cover, newest_first):
+    """GET each collection's ``/items`` (OGC API Features), filtered here."""
+    frames = []
+    for cid in ids:
+        params = {"limit": body["limit"]}
+        if "bbox" in body or "intersects" in body:
+            params["bbox"] = ",".join(str(v) for v in (body.get("bbox") or _intersects_box(body)))
+        if "datetime" in body:
+            params["datetime"] = body["datetime"]
+        url = _with_params(_join(entry["url"], "collections", urllib.parse.quote(cid, safe=""), "items"), params)
+        frames.append(_paged(entry, "GET", url, body, filters, max_items, max_cloud_cover, newest_first,
+                             local=True, collection=cid))
+    if len(frames) == 1:
+        return frames[0]
+    import pandas as pd
+    out = pd.concat(frames, ignore_index=True)
+    out = out.sort_values("datetime", ascending=not newest_first, na_position="last").head(max_items)
+    out = out.reset_index(drop=True)
+    out.attrs.update(truncated=any(f.attrs["truncated"] for f in frames), matched=None, catalog=entry["name"])
+    return out
+
+
+def _paged(entry, method, url, body, filters, max_items, max_cloud_cover, newest_first, *, local,
+           collection=None):
+    """Follow a search's pages up to ``max_items`` (+1, to tell a cut result).
+    ``local`` re-checks the property filters and sorts here, for a server
+    that was not asked to (a GET, or a search without ``sortby``)."""
+    payload = body if method == "POST" else None
     rows: list[dict] = []
     matched: int | None = None
     dropped = 0
@@ -747,10 +988,15 @@ def search(catalog: str, collections: Any, *, bbox: Any = None, intersects: Any 
         for item in page["features"]:
             if not isinstance(item, dict):
                 continue
+            if collection and not item.get("collection"):
+                item = {**item, "collection": collection}
             row = _scene_row(entry, item)
             # Some servers ignore the query extension; do not hand back what was excluded.
             if max_cloud_cover is not None and row["cloud_cover"] is not None \
                     and row["cloud_cover"] > float(max_cloud_cover):
+                dropped += 1
+                continue
+            if local and filters and not _matches_query(item.get("properties") or {}, filters):
                 dropped += 1
                 continue
             rows.append(row)
@@ -760,6 +1006,8 @@ def search(catalog: str, collections: Any, *, bbox: Any = None, intersects: Any 
         method, url, payload = nxt
 
     truncated = len(rows) > max_items
+    if local:
+        rows.sort(key=lambda r: r["datetime"] or "", reverse=bool(newest_first))
     df = frame(rows[:max_items], _SCENE_COLUMNS)
     df.attrs["truncated"] = truncated
     df.attrs["matched"] = None if dropped or not isinstance(matched, int) else matched
@@ -870,7 +1118,7 @@ def signer_for(catalog: str, collection: str, href: str):
     epoch seconds), signing afresh whenever it is called near the expiry; None
     when the catalog's files need no signing. georest's COG reader takes it,
     so a map left open keeps drawing after a token runs out."""
-    entry = _registry.resolve(catalog)
+    entry = _resolve(catalog)
     if _access(entry, collection) != "sign":
         return None
 
@@ -888,7 +1136,7 @@ def gdal_env_for(catalog: str, collection: str, href: str | None = None) -> dict
     a stale key on the machine); nothing else for open or signed files. Raises
     PermissionError, saying what is needed, for Earthdata without a token and
     for requester-pays buckets."""
-    entry = _registry.resolve(catalog)
+    entry = _resolve(catalog)
     access = _access(entry, collection)
     if access == "earthdata":
         token = os.environ.get("EARTHDATA_TOKEN")
@@ -936,7 +1184,7 @@ def sign(href: Any, collection: str, *, catalog: str = "planetary-computer") -> 
         files = stac.assets(row["catalog"], row["collection"], row["id"])
         stac.sign(files.loc[files["key"] == "B04", "href"].iloc[0], "sentinel-2-l2a")
     """
-    entry = _registry.resolve(catalog)
+    entry = _resolve(catalog)
     if isinstance(href, str):
         return _sign_hrefs([href], entry, collection)[0]
     return _sign_hrefs([str(h) for h in href], entry, collection)
@@ -975,7 +1223,7 @@ def assets(catalog: str, collection: str, item: str | None = None, *, sign: bool
         row = scenes.iloc[0]
         stac.assets(row["catalog"], row["collection"], row["id"])[["key", "href"]]
     """
-    entry = _registry.resolve(catalog)
+    entry = _resolve(catalog)
     cid = str(collection).strip()
     iid = None if item is None else str(item).strip()
     if not cid or iid == "":
@@ -994,9 +1242,10 @@ def assets(catalog: str, collection: str, item: str | None = None, *, sign: bool
             if found is None:
                 raise ValueError(f"no item {iid!r} in collection {cid!r} of {entry['url']}")
     else:
-        url = f"{entry['url']}/collections/{urllib.parse.quote(cid, safe='')}"
+        parts = ["collections", urllib.parse.quote(cid, safe="")]
         if iid is not None:
-            url += f"/items/{urllib.parse.quote(iid, safe='')}"
+            parts += ["items", urllib.parse.quote(iid, safe="")]
+        url = _join(entry["url"], *parts)
         found = fetch_json(url)
     if not isinstance(found, dict) or not isinstance(found.get("assets"), dict):
         raise ValueError(f"{url} did not return a STAC {'item' if iid else 'collection'} with assets")

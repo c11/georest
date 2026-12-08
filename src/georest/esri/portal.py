@@ -58,9 +58,14 @@ from ._http import build_params, esri_error, fetch_json
 PORTALS: dict[str, str] = {
     "iipp": "https://imagery.geoplatform.gov/iipp",
     "agol": "https://www.arcgis.com",
-    "usgs": "https://www.sciencebase.gov/sciencebase",
-    "noaa": "https://coastalatlas.noaa.gov",
-    "usfs": "https://data.fs.usda.gov/geodata",
+    # The agencies publish in their own ArcGIS Online organizations, and a
+    # search there is scoped to the organization's items (see org_scoped).
+    # Checked 2026-12-08; the earlier usgs (ScienceBase), noaa (the coastal
+    # atlas) and usfs (data.fs.usda.gov/geodata) entries were not portals and
+    # answered 404. ScienceBase has its own client: georest.usgs.sciencebase.
+    "usgs": "https://usgs.maps.arcgis.com",
+    "noaa": "https://noaa.maps.arcgis.com",
+    "usfs": "https://usfs.maps.arcgis.com",
     "nasa": "https://nasa.maps.arcgis.com",
 }
 """Module-level dict mapping short names to portal base URLs.
@@ -360,8 +365,8 @@ def searchPortal(
 
             - ``None`` (default) - auto. Scopes only for a canonical
               ``<org>.maps.arcgis.com`` URL, and only when ``raw_q`` is not
-              supplied. That includes the built-in ``portal="nasa"``
-              (``nasa.maps.arcgis.com``), which searches only NASA's own
+              supplied. That includes the built-in ``"nasa"``, ``"usfs"``,
+              ``"usgs"`` and ``"noaa"``, which search only that agency's own
               items; pass ``False`` to search all of ArcGIS Online, as
               ``portal="nasa"`` did in 0.1.0. Global AGOL
               (``portal="agol"``), Enterprise portals, and custom vanity

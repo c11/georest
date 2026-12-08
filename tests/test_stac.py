@@ -205,8 +205,13 @@ class TestQuery(unittest.TestCase):
 
 
 class TestErrors(unittest.TestCase):
-    def test_an_unknown_catalog_name_is_a_value_error_before_any_request(self):
-        with patched_stac(fetch_json=lambda *a, **k: self.fail("requested")):
+    def test_an_unknown_catalog_name_is_a_value_error_after_only_stac_index(self):
+        def web(url, *a, **k):
+            if url == stac._STAC_INDEX_URL:
+                return [{"slug": "cbers", "url": "https://stac.example/cbers", "isApi": True}]
+            self.fail(f"requested {url}")
+
+        with patched_stac(fetch_json=web):
             with self.assertRaisesRegex(ValueError, "unknown catalog"):
                 stac.collections("not-a-catalog")
 

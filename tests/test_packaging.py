@@ -165,7 +165,8 @@ class TestNoThirdPartyImports(unittest.TestCase):
     #: find_collections asks several catalogs at once (concurrent.futures);
     #: coverage samples footprints with numpy (pandas brings it).
     #: sourcecoop.files lists a dataset's files through fsspec (data.source.coop speaks S3).
-    CLOUD_EXTRA = {"pandas", "concurrent", "numpy", "fsspec", "fnmatch"}
+    #: _http verifies TLS with certifi's roots too, when certifi is there.
+    CLOUD_EXTRA = {"pandas", "concurrent", "numpy", "fsspec", "fnmatch", "ssl", "certifi"}
     #: weather (hrrr, windninja, downscale): GRIB2 and COGs with rasterio;
     #: google-cloud-storage only to write gs://, IPython only for the
     #: notebook status bar, both inside functions
@@ -184,6 +185,9 @@ class TestNoThirdPartyImports(unittest.TestCase):
         # module outside usgs/usfs that may import pandas (inside to_frame).
         if path.name == "frames.py" and path.parent.name == "georest":
             return self.ALLOWED | {"pandas"}
+        # georest.discover asks every source at once, each in its own thread.
+        if path.name == "discover.py" and path.parent.name == "georest":
+            return self.ALLOWED | {"queue", "concurrent", "pandas"}
         # georest.mcp is the optional MCP server ("georest[mcp]"): it may use
         # the mcp SDK, and pandas through the clients it wraps.
         if "mcp" in path.parts:

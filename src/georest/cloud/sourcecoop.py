@@ -9,8 +9,9 @@ Catalog, is the standard for describing geospatial data); each gives the
 product's title, description, keywords, license, rough bounding box
 (``bbox``, west/south/east/north in degrees) and the link to its files.
 
-This module downloads that file once (about 7 MB), keeps it for the session,
-and searches it by words and by bounding box::
+This module downloads that file once (about 7 MB), keeps it for the session
+and on disk for a day (``$GEOREST_CACHE/stac``), and searches it by words and
+by bounding box::
 
     from georest.cloud import sourcecoop
 
@@ -18,9 +19,10 @@ and searches it by words and by bounding box::
 
 The hit gives a dataset, not scenes. Its ``data_url`` is a folder of files on
 ``data.source.coop`` (plain https, readable by anyone); open the files with
-your own reader (rasterio, pyarrow, zarr). Where a product has its own STAC
-catalog, look for a ``catalog.json`` in that folder and pass it to
-``georest.cloud.stac``.
+your own reader (rasterio, pyarrow, zarr). Many products also carry their own
+static STAC catalog (a ``catalog.json`` or ``collection.json`` at the top of
+the folder): :func:`stac_catalog` finds it, and ``stac.search`` takes a row
+of :func:`search` directly and searches that catalog.
 
 Copyright 2026 Lila Leatherman and Ian Housman
 
@@ -36,6 +38,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from . import _cache as _disk
 from ._frames import check_bbox, frame
 from ._http import _request
 
@@ -49,6 +52,11 @@ _COLUMNS = ["id", "title", "summary", "keywords", "license", "west", "south", "e
             "north", "format", "files", "size_mb", "updated", "featured", "url", "data_url"]
 
 _cache: list[dict] | None = None
+_DISK_KEY = "sourcecoop-products"
+#: how long a dataset's STAC catalog (or its absence) is remembered
+_STAC_SECONDS = 7 * 86_400
+#: where a product's own STAC catalog sits, tried in this order
+_STAC_FILES = ("catalog.json", "collection.json")
 
 
 def _load(refresh: bool = False) -> list[dict]:
@@ -56,6 +64,11 @@ def _load(refresh: bool = False) -> list[dict]:
     global _cache
     if _cache is not None and not refresh:
         return _cache
+    if not refresh:
+        kept = _disk.get(_DISK_KEY, _disk.DAY)
+        if isinstance(kept, list):
+            _cache = kept
+            return _cache
     raw = _request(CATALOG_URL, timeout=120).decode("utf-8", errors="replace")
     products: dict[str, dict] = {}
     for line in raw.splitlines():
@@ -77,8 +90,10 @@ def _load(refresh: bool = False) -> list[dict]:
         if rec.get("disabled") or rec.get("visibility") != "public":
             continue
         rec["account_id"], rec["product_id"] = account, product
+        rec.pop("readme", None)  # not searched; most of the file's size
         products[f"{account}/{product}"] = rec
     _cache = list(products.values())
+    _disk.put(_DISK_KEY, _cache)
     return _cache
 
 
@@ -208,14 +223,7 @@ def files(dataset: Any, pattern: str | None = None) -> Any:
     import pandas as pd
 
     from ._formats import opens_as
-    if isinstance(dataset, str):
-        ds = dataset.strip("/")
-    else:
-        get = dataset.get if hasattr(dataset, "get") else (lambda k, d=None: getattr(dataset, k, d))
-        ds = str(get("id") or "").strip("/")
-        url = str(get("data_url") or "")
-        if url.startswith(DATA_HOST):
-            ds = url[len(DATA_HOST):].strip("/") or ds
+    ds = _dataset_id(dataset)
     if not ds:
         raise ValueError("files takes a dataset id (account/product) or a row of sourcecoop.search.")
     fs = _data_fs()
@@ -232,3 +240,72 @@ def files(dataset: Any, pattern: str | None = None) -> Any:
     df = pd.DataFrame(rows, columns=["path", "url", "size_mb", "opens_as"])
     df["opens_as"] = df["opens_as"].astype(object).where(df["opens_as"].notna(), None)
     return df
+
+
+def _dataset_id(dataset: Any) -> str:
+    if isinstance(dataset, str):
+        return dataset.strip().strip("/")
+    get = dataset.get if hasattr(dataset, "get") else (lambda k, d=None: getattr(dataset, k, d))
+    ds = str(get("id") or "").strip("/")
+    url = str(get("data_url") or "")
+    if url.startswith(DATA_HOST):
+        ds = url[len(DATA_HOST):].strip("/") or ds
+    return ds
+
+
+def stac_catalog(dataset: Any) -> str | None:
+    """The URL of a dataset's own STAC catalog, or None if it has none.
+
+    Looks, in order, at STAC Index (26 Source Cooperative catalogs are
+    listed there, some in a subfolder), then for a ``catalog.json`` or
+    ``collection.json`` at the top of the dataset's folder. A dataset with
+    no JSON files is not asked. What is found, or not, is remembered on
+    disk for a week.
+
+    Args:
+        dataset: A dataset id (``"account/product"``) or a row of
+            :func:`search`.
+
+    Returns:
+        The catalog's URL (pass it as the catalog to ``georest.cloud.stac``),
+        or None.
+
+    Example::
+
+        from georest.cloud import sourcecoop, stac
+
+        row = sourcecoop.search("treemap").iloc[0]
+        sourcecoop.stac_catalog(row)            # its catalog.json
+        stac.collections(sourcecoop.stac_catalog(row))
+    """
+    from . import stac
+
+    ds = _dataset_id(dataset)
+    if not ds:
+        raise ValueError("stac_catalog takes a dataset id (account/product) or a row of sourcecoop.search.")
+    record = next((r for r in _load() if f"{r['account_id']}/{r['product_id']}" == ds), None)
+    if record is not None and "json" not in (record.get("exts") or record.get("ext_bytes") or {}):
+        return None
+    folder = _DATA_URL.format(account=ds.split("/")[0], product="/".join(ds.split("/")[1:]))
+    try:
+        for entry in stac._index_list():
+            url = str(entry.get("url") or "")
+            if url.startswith(folder) and url.lower().split("?")[0].endswith(".json"):
+                return url
+    except Exception:  # STAC Index down: look in the folder instead
+        pass
+    key = f"sourcecoop-stac-{ds}"
+    kept = _disk.get(key, _STAC_SECONDS)
+    if isinstance(kept, dict):
+        return kept.get("url")
+    found = None
+    for name in _STAC_FILES:
+        try:
+            doc = stac.fetch_json(folder + name, timeout=15, retries=1)
+        except Exception:
+            continue
+        if isinstance(doc, dict) and doc.get("type") in ("Catalog", "Collection"):
+            found = folder + name
+            break
+    _disk.put(key, {"url": found})
+    return found
