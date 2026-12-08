@@ -333,10 +333,14 @@ class TestArgumentChecks(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, message):
                 stac.search(*args, **kwargs)
 
-    def test_a_search_must_name_a_collection(self):
+    def test_a_blank_collection_in_a_catalog_of_several_lists_them(self):
+        from .support import FakeStacServer
+        server = FakeStacServer([{"id": "s2"}, {"id": "landsat"}])
         for blank in ("", "  ", [], None, [" "]):
             with self.subTest(blank=blank):
-                self.fail("at least one collection", ROOT, blank)
+                with patched_stac(fetch_json=server, post_json_body=lambda *a, **k: self.fail("searched")):
+                    with self.assertRaisesRegex(ValueError, "name one.*s2, landsat"):
+                        stac.search(ROOT, blank)
 
     def test_bbox_and_intersects_are_exclusive(self):
         self.fail("not both", ROOT, "c", bbox=BBOX, intersects=square(-114, 46))

@@ -333,12 +333,24 @@ where a catalog name goes.
 
 | Function | What it does |
 |---|---|
-| `stac.catalogs()` | The catalogs georest knows (Earth Search, Planetary Computer, USGS LandsatLook, two NASA CMR-STAC endpoints) and how each one's files are read: `open` (plain https), `sign` (needs a short-lived token, see `stac.sign`), `earthdata` (needs a NASA Earthdata login), `requester-pays` (the reader pays the storage provider) |
+| `stac.catalogs(query="", index=False)` | The catalogs georest knows (Earth Search, Planetary Computer, USGS LandsatLook, two NASA CMR-STAC endpoints, Portolan NL) and how each one's files are read: `open` (plain https), `sign` (needs a short-lived token, see `stac.sign`), `earthdata` (needs a NASA Earthdata login), `requester-pays` (the reader pays the storage provider), `login` (STAC Index lists it as protected or private), `unknown`. With `index=True` or a `query`, every catalog STAC Index lists follows, named by its STAC Index slug, which every function here takes as a catalog name. The list is kept on disk for a day (`$GEOREST_CACHE/stac`), and an older copy is used when STAC Index is down |
 | `stac.collections(catalog, query="")` | A catalog's collections, optionally filtered by a word, with the forest and land ones first and `featured` marked; `df.attrs["truncated"]` says if the listing was cut |
-| `stac.search(catalog, collections, bbox=, intersects=, datetime=, max_cloud_cover=, query=, max_items=100)` | Scenes over a bounding box or a GeoJSON shape (such as an EDW fire perimeter) and a date range, one row per scene, newest first. `df.attrs["truncated"]` is `True` when `max_items` stopped the fetch and `df.attrs["matched"]` is how many the server found. A projected or over-detailed shape (more than 10,000 vertices) is refused with the fix |
+| `stac.search(catalog, collections=None, bbox=, intersects=, datetime=, max_cloud_cover=, query=, max_items=100)` | Scenes over a bounding box or a GeoJSON shape (such as an EDW fire perimeter) and a date range, one row per scene, newest first. `catalog` may be a row of `discover.search`, `stac.collections`, `stac.catalogs` or `sourcecoop.search` (or a one-row table): the catalog, and the collection when the row names one, come from it. `collections` may be left out when the catalog has one collection, or when `query` is words that pick one ("sentinel-2 l2a"); otherwise the error lists them. A dict `query` is a property filter as before. `df.attrs["truncated"]` is `True` when `max_items` stopped the fetch and `df.attrs["matched"]` is how many the server found. A projected or over-detailed shape (more than 10,000 vertices) is refused with the fix |
 | `stac.assets(catalog, collection, item, sign=False)` | One scene's files, one row per file: `key`, `type`, `roles`, `access` and `href`. `s3://` links are returned as given, since they need an S3 reader |
 | `stac.footprints(scenes)` | The scenes' outlines as a GeoJSON FeatureCollection, for a map or the Esri tools |
 | `stac.sign(href, collection)` | Adds Planetary Computer's read token to a file link. The link carries a live token that expires, so do not save it |
+
+Catalogs differ, and `stac` absorbs what the catalogs STAC Index lists do differently (the sweep in
+`scripts/stac_index_sweep.py` tries every one): static catalogs are walked depth first, items before
+children, within a budget of documents; STAC before 1.0 (no `type`) is read; a catalog that holds
+items under no collection is searched as one; `rel="items"` pages are followed; a root URL with a
+query string keeps it; a server that refuses `sortby` is asked again without it; a server with no
+POST `/search` is asked with GET, then each collection's `/items`; an API root whose `/collections`
+fails is walked by its links. TLS trusts certifi's roots as well as the system's.
+
+`sourcecoop.stac_catalog(dataset)` gives a Source Cooperative dataset's own STAC catalog (from STAC
+Index, or a `catalog.json` or `collection.json` at the top of its folder), or None, remembered on disk
+for a week. The dataset catalog itself is kept on disk for a day.
 
 Transport: a 502, 503 or 504 is retried with a short backoff; a 429 (too many requests) is
 retried only if the server asks for 5 seconds or less, otherwise it is raised with `retry_after`
@@ -356,6 +368,30 @@ return links and metadata only: they never return a signed link, so `stac.sign` 
 fetches and simplifies itself so no shape passes through the model (not both; a filter matching
 none, or 20 or more, features is refused). It returns `count`, `rows`, `truncated`, `matched`
 and `catalog`, clamps `max_items` to 500, and fails as `{"error": ..., "hint": ...}`.
+
+## georest.discover
+
+One search across every source georest reads, at once, with per-source timeouts.
+
+| Function | What it does |
+|---|---|
+| `discover.search(query="", bbox=None, datetime=None, sources=None, limit=10, timeout=30)` | Rows from `directory`, `stac`, `sourcecoop`, `edw`, `agol`, `iipp` and `sciencebase` (`discover.SOURCES`), at most `limit` from each, best match first. Columns (`discover.COLUMNS`): `source`, `title`, `kind`, `summary`, `url`, `catalog`, `collection`, `id` (what to pass next: catalog and collection for `stac.search`, which also takes the row; the portal item id; the Source Cooperative dataset id; the ScienceBase item id), `reader` (the georest function that reads it) and `score`. Every word must match the start of a word in the title, summary or keywords, ignoring case and plurals; title words count most. `bbox` and `datetime` filter where the source records a place or time. `df.attrs["failed"]` lists `{"source", "error"}` for a source that failed or timed out, `df.attrs["seconds"]` each source's time, `df.attrs["partial"]` the STAC catalogs not yet read |
+
+STAC Index has no search of collections, so `discover` reads each catalog's list of collections
+(georest's catalogs and STAC Index's public ones; one request per page, or at most 40 documents of a
+static catalog, 20 seconds a request, 12 catalogs at a time), keeps each on disk for a week, and
+retries a catalog that did not answer after a day. A first search uses the catalogs that answer in
+time; the rest finish in the background. Source Cooperative rows whose dataset has its own STAC
+catalog say so (`kind` "dataset with a STAC catalog", `catalog` its STAC Index slug or URL).
+
+```python
+from georest import discover
+from georest.cloud import stac
+
+found = discover.search("treemap")
+row = found[found["source"] == "sourcecoop"].iloc[0]
+stac.search(row, bbox=(-114.2, 46.8, -113.8, 47.1))   # the 2023 TreeMap item
+```
 
 ## georest.directory
 

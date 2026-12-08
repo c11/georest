@@ -54,7 +54,7 @@ from . import catalogs as _registry
 from ._formats import opens_as
 from ._frames import check_bbox, frame
 from ._http import CloudError, fetch_json, post_json_body
-from ._static import absolute, kind_of, self_url, walk
+from ._static import absolute, self_url, walk
 
 _CATALOG_COLUMNS = ("name", "title", "url", "assets", "notes", "kind")
 _COLLECTION_COLUMNS = ("catalog", "id", "title", "summary", "license", "start", "end",
@@ -126,7 +126,7 @@ def catalogs(query: str = "", *, index: bool = False) -> Any:
         known = {r["url"].rstrip("/") for r in rows}
         for record in _index_list():
             entry = _registry.from_index(record)
-            if entry["url"] in known:
+            if entry["url"].rstrip("/") in known:
                 continue  # georest registers it under its own name
             rows.append({k: entry[k] for k in _CATALOG_COLUMNS})
     if terms:
@@ -677,20 +677,91 @@ def coverage(scenes: Any, area: Any, by: str = "day") -> Any:
 coverage.__doc__ = __import__("georest.cloud._coverage", fromlist=["coverage"]).coverage.__doc__
 
 
-def search(catalog: str, collections: Any, *, bbox: Any = None, intersects: Any = None,
+def _catalog_of(value: Any) -> tuple[Any, str | None]:
+    """(catalog, collection or None) from what ``search`` was given: a
+    catalog name or URL as it is, or a row that names its catalog."""
+    if isinstance(value, str):
+        return value, None
+    if hasattr(value, "iloc") and hasattr(value, "columns"):  # a DataFrame
+        if len(value) != 1:
+            raise ValueError(f"search takes one row; this table has {len(value)}. Pick one: table.iloc[0]")
+        value = value.iloc[0]
+    if not hasattr(value, "get"):
+        raise ValueError(f"catalog must be a catalog name, a URL or a row naming its catalog, "
+                         f"not {type(value).__name__}")
+
+    def get(key):
+        v = value.get(key)
+        return None if v is None or (isinstance(v, float) and v != v) or v == "" else v
+
+    if get("data_url") and not get("catalog") and str(get("data_url")).startswith("https://data.source.coop"):
+        from . import sourcecoop  # a Source Cooperative dataset: its own STAC catalog
+        url = sourcecoop.stac_catalog(value)
+        if not url:
+            raise ValueError(f"the Source Cooperative dataset {get('id')!r} has no STAC catalog of its own "
+                             f"(no catalog.json or collection.json); sourcecoop.files lists its files")
+        return url, None
+    if get("catalog"):
+        if "collection" in value:  # a discover or search row
+            return get("catalog"), get("collection")
+        return get("catalog"), get("id")  # a collections() row: its id is the collection
+    if get("name") and get("url"):  # a catalogs() row
+        return get("name"), None
+    raise ValueError("the row names no catalog; pass a row of discover.search, stac.collections, "
+                     "stac.catalogs or sourcecoop.search")
+
+
+def _choose_collection(entry: dict, words: str | None) -> str:
+    """The one collection of ``entry`` to search: the only one there is, or
+    the only one ``words`` pick. Otherwise a ValueError that lists them."""
+    found = collections(entry["name"], words or "", max_items=_PAGE_SIZE * 10)
+    ids = list(found["id"])
+    if len(ids) == 1:
+        return ids[0]
+    if words:
+        terms = words.lower().split()
+        exact = [c for c, t in zip(found["id"], found["title"]) if words.lower() in (c.lower(), str(t or "").lower())]
+        heads = [c for c, t in zip(found["id"], found["title"])
+                 if all(term in f"{c} {t or ''}".lower() for term in terms)]
+        for pick in (exact, heads):
+            if len(pick) == 1:
+                return pick[0]
+        if not ids:
+            raise ValueError(f"no collection in {entry['name']} matches {words!r}; "
+                             f"stac.collections({entry['name']!r}) lists them")
+    listed = ", ".join(ids)
+    raise ValueError(f"{entry['name']} has {len(ids)}{'+' if found.attrs.get('truncated') else ''} "
+                     f"collections{' matching ' + repr(words) if words else ''}; name one "
+                     f"(collections=...) or give words that pick one (query=...): {listed}")
+
+
+def search(catalog: Any, collections: Any = None, *, bbox: Any = None, intersects: Any = None,
            datetime: Any = None, max_cloud_cover: float | None = None,
-           query: dict | None = None, max_items: int = 100, newest_first: bool = True) -> Any:
+           query: dict | str | None = None, max_items: int = 100, newest_first: bool = True) -> Any:
     """Scenes in a STAC catalog over a place and a time, one row per scene.
 
     The result is small on purpose: ids, dates, cloud cover and where each
     scene is, not the scene's files. Use :func:`assets` for those links.
 
+    The simplest call passes a row that names its catalog, as found by
+    ``georest.discover.search``, :func:`collections`, :func:`catalogs` or
+    ``sourcecoop.search`` (a Source Cooperative dataset with its own STAC
+    catalog), and leaves the collection out::
+
+        stac.search(row, bbox=area)
+
     Args:
-        catalog: A name from :func:`catalogs` ("earth-search"), or the root URL
-            of any STAC API.
+        catalog: A name from :func:`catalogs` ("earth-search"), a STAC Index
+            slug, the root URL of any STAC API or the URL of a static
+            catalog, or a row (a ``pandas.Series``, a dict, or a one-row
+            ``DataFrame``) from ``georest.discover.search``,
+            :func:`collections`, :func:`find_collections`, :func:`catalogs`
+            or ``georest.cloud.sourcecoop.search``; the catalog, and the
+            collection when the row names one, are taken from it.
         collections: A collection id from :func:`collections` ("sentinel-2-l2a"),
-            or a list of ids. A search always names at least one; an
-            unscoped search of a whole catalog is rarely what is wanted.
+            or a list of ids. Leave it out when the catalog has only one
+            collection, when the row names one, or when ``query`` words pick
+            one; otherwise the error lists the collections to choose from.
         bbox: ``(west, south, east, north)`` in decimal degrees. Give this or
             ``intersects``, not both.
         intersects: A GeoJSON geometry, Feature or FeatureCollection, such as
@@ -704,6 +775,10 @@ def search(catalog: str, collections: Any, *, bbox: Any = None, intersects: Any 
             server.
         query: Extra property filters in the STAC query form, merged with
             ``max_cloud_cover``, for example ``{"platform": {"eq": "sentinel-2a"}}``.
+            Or, with ``collections`` left out, words that pick the collection
+            ("sentinel-2 l2a"): the one collection whose id, title or
+            description holds them all (or whose id or title does, when
+            several mention them).
         max_items: The most scenes to return (1 to 5000).
         newest_first: Order by capture date, newest first. When ``max_items``
             stops the fetch, the scenes dropped are the oldest.
@@ -723,7 +798,8 @@ def search(catalog: str, collections: Any, *, bbox: Any = None, intersects: Any 
     Raises:
         ValueError: If an argument is unusable (bad bbox, a geometry that looks
             projected or is too detailed, an unreadable date, ``max_items``
-            out of range). The message says what to change.
+            out of range), or no single collection can be chosen. The message
+            says what to change.
         CloudError: If the server cannot be reached or rejects the search; the
             message carries the server's explanation.
 
@@ -737,12 +813,9 @@ def search(catalog: str, collections: Any, *, bbox: Any = None, intersects: Any 
                              max_cloud_cover=20, max_items=10)
         scenes[["id", "datetime", "cloud_cover"]]
     """
-    entry = _resolve(catalog)
-    ids = [collections] if isinstance(collections, str) else list(collections or [])
-    ids = [str(c).strip() for c in ids if str(c).strip()]
-    if not ids:
-        raise ValueError("name at least one collection to search; stac.collections() "
-                         "lists them")
+    words = query if isinstance(query, str) else None
+    if words is not None:
+        query = None
     if isinstance(max_items, bool) or not isinstance(max_items, int) \
             or not 1 <= max_items <= _MAX_SEARCH_ITEMS:
         raise ValueError(f"max_items must be a whole number from 1 to {_MAX_SEARCH_ITEMS}")
@@ -750,6 +823,17 @@ def search(catalog: str, collections: Any, *, bbox: Any = None, intersects: Any 
         raise ValueError("give bbox or intersects, not both")
     if max_cloud_cover is not None and not 0 <= float(max_cloud_cover) <= 100:
         raise ValueError("max_cloud_cover is a percentage from 0 to 100")
+
+    if datetime is not None:
+        _datetime_range(datetime)  # a bad date is refused before any request
+    catalog, row_collection = _catalog_of(catalog)
+    if collections is None and row_collection and not words:
+        collections = row_collection
+    entry = _resolve(catalog)
+    ids = [collections] if isinstance(collections, str) else list(collections or [])
+    ids = [str(c).strip() for c in ids if str(c).strip()]
+    if not ids:
+        ids = [_choose_collection(entry, words)]
 
     body: dict[str, Any] = {"collections": ids}
     if bbox is not None:
