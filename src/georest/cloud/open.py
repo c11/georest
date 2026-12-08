@@ -74,8 +74,15 @@ def _collection_doc(catalog, collection):
 
 def _classes(collection, key, asset_raw, coll_doc):
     """{value: (name, color)} from STAC class metadata for this asset."""
-    meta = dict((coll_doc.get("item_assets") or {}).get(key) or {})
-    meta.update({k: v for k, v in (asset_raw or {}).items() if k in ("classification:classes", "file:values")})
+    meta = {}
+    for source in ((coll_doc.get("item_assets") or {}).get(key) or {}, asset_raw or {}):
+        # STAC 1.1 keeps a band's classes in "bands" (1.0: "raster:bands" or the asset itself)
+        bands = source.get("bands") or source.get("raster:bands") or []
+        first = bands[0] if bands and isinstance(bands[0], dict) else {}
+        for k in ("classification:classes", "file:values"):
+            found = source.get(k) or first.get(k)
+            if found:
+                meta[k] = found
     palette = PALETTES.get(collection, {})
     out = {}
     for c in meta.get("classification:classes") or []:
@@ -120,7 +127,9 @@ def _files_of(doc):
     for key, a in (doc.get("assets") or {}).items():
         href = absolute(a.get("href"), base) if base else a.get("href")
         rows.append({"key": key, "href": href, "type": a.get("type"), "opens_as": opens_as({**a, "href": href})})
-    return pd.DataFrame(rows, columns=["key", "href", "type", "opens_as"])
+    df = pd.DataFrame(rows, columns=["key", "href", "type", "opens_as"])
+    df.attrs["assets"] = doc.get("assets") or {}
+    return df
 
 
 #: A file named by a catalog opens only from the web or a cloud bucket, so a
@@ -186,7 +195,7 @@ def _open_one(catalog, collection, files, key, coll_doc):
     if names and all(re.fullmatch(r"b\d+", b) for b in info.bands):
         src._info = info = dataclasses.replace(info, bands=names)
     if not info.classes:
-        classes = _classes(collection, key, None, coll_doc)
+        classes = _classes(collection, key, (files.attrs.get("assets") or {}).get(key), coll_doc)
         if classes:
             src._info = dataclasses.replace(info, classes={info.bands[0]: classes})
     return src

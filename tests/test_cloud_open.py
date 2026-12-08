@@ -218,3 +218,31 @@ def test_to_collection_fetches_the_collection_once(files):
     assert col.labels == ["2024-07-01", "2024-07-02", "2024-07-03"]
     assert seen.count(ROOT + "/collections/lulc") == 1
     assert sorted(u for u in seen if "/items/" in u) == sorted(f"{ROOT}/collections/lulc/items/{i}" for i in "xyzw")
+
+
+def test_classes_in_the_items_own_stac_1_1_bands_become_the_legend(files):
+    # TreeMap's catalog: no item_assets, the classes on the item's asset, inside "bands"
+    it = scene("a", "treemap", {"FORTYPCD": files["full"]})
+    it["assets"]["FORTYPCD"]["bands"] = [{"name": "FORTYPCD", "classification:classes": [
+        {"value": 11, "name": "Ponderosa pine", "color_hint": "1B9E77"},
+        {"value": 7, "name": "Lodgepole pine"},
+    ]}]
+    t = web_for(files, [it])
+    t.table[ROOT + "/collections/treemap"] = collection("treemap")  # no item_assets
+    with patched_stac(fetch_json=t):
+        src = cloud_open.open_asset(row("a", cid="treemap"), "FORTYPCD")
+    (band,) = src.describe().bands
+    classes = src.describe().classes[band]
+    assert classes[11] == ("Ponderosa pine", "#1b9e77")
+    assert classes[7][0] == "Lodgepole pine" and classes[7][1].startswith("#")
+
+
+def test_classes_in_item_assets_stac_1_1_bands_become_the_legend(files):
+    it = scene("a", "lulc2", {"data": files["full"]})
+    t = web_for(files, [it])
+    t.table[ROOT + "/collections/lulc2"] = collection("lulc2", {"data": {"bands": [{"classification:classes": [
+        {"value": 2, "description": "Trees", "color_hint": "397d49"}]}]}})
+    with patched_stac(fetch_json=t):
+        src = cloud_open.open_asset(row("a", cid="lulc2"))
+    (band,) = src.describe().bands
+    assert src.describe().classes[band] == {2: ("Trees", "#397d49")}
