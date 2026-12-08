@@ -17,7 +17,9 @@ Text takes a small part of Markdown: paragraphs, ``#`` headings, ``-``
 lists, ``**bold**``, ``*italic*``, `` `code` `` and ``[links](url)``.
 Charts load Plotly once from its CDN; a map is the viewer's own page, with
 its tiles inline, in a frame. The page works offline except for those two
-scripts.
+scripts. A map draws on Google Maps, whose key allows named sites (localhost
+and georest.io for the key geoView ships with): open the report from a web
+server, not from a file, to see it.
 
 Copyright 2026 Ryan Rock and Ian Housman
 
@@ -64,8 +66,24 @@ th, td { padding: 5px 10px; border-bottom: 1px solid var(--line); text-align: le
 td.n, th.n { text-align: right; }
 thead th { background: var(--band); }
 iframe { width: 100%; border: 1px solid var(--line); border-radius: 4px; }
+.note { color: var(--muted); font-size: .92rem; }
 footer { color: var(--muted); font-size: .88rem; border-top: 1px solid var(--line); padding-top: 12px; }
 """
+
+
+#: Under a map when the report is opened from a file, where Google Maps does not load.
+_MAP_FROM_FILE = ("This map draws on Google Maps, which does not load in a page opened from a file. "
+                  "Open the report from a web server, for example <code>python -m http.server</code> "
+                  "in its folder and then http://localhost:8000.")
+
+#: Frames each map's page from a blob URL (see Report.map).
+_MAP_LOADER = """<script>
+for (const data of document.querySelectorAll("script.map-page")) {
+  const page = JSON.parse(data.textContent);
+  data.previousElementSibling.src = URL.createObjectURL(new Blob([page], {type: "text/html"}));
+  if (location.protocol === "file:") data.nextElementSibling.hidden = false;
+}
+</script>"""
 
 
 def _inline(text: str) -> str:
@@ -134,6 +152,7 @@ class Report:
         self._parts: list[str] = []
         self._sources: list[tuple[str, str, str]] = []
         self._plotly = False
+        self._maps = False
 
     def heading(self, text: str) -> Report:
         """A section heading."""
@@ -199,8 +218,14 @@ class Report:
         page = (m.export_html(inline=True) if tile_budget is None
                 else m.export_html(inline=True, tile_budget=int(tile_budget)))
         cap = f"<figcaption>{_inline(caption)}</figcaption>" if caption else ""
-        self._parts.append(f'<figure><iframe height="{int(height)}" loading="lazy" '
-                           f'srcdoc="{_html.escape(page, quote=True)}"></iframe>{cap}</figure>')
+        # The page rides along as JSON ("<" escaped, so nothing in it can end
+        # the script) and is framed from a blob URL: a srcdoc frame's address
+        # is about:srcdoc, which no Google Maps key allows.
+        data = json.dumps(page).replace("<", "\\u003c")
+        self._parts.append(f'<figure><iframe height="{int(height)}" title="Map"></iframe>'
+                           f'<script type="application/json" class="map-page">{data}</script>'
+                           f'<p class="note" hidden>{_MAP_FROM_FILE}</p>{cap}</figure>')
+        self._maps = True
         return self
 
     def source(self, title: str, url: str = "", note: str = "") -> Report:
@@ -222,12 +247,13 @@ class Report:
         made = _dt.date.today().isoformat()
         by = f" by {_html.escape(self.author)}" if self.author else ""
         script = f'<script src="{PLOTLY_JS}" charset="utf-8"></script>' if self._plotly else ""
+        maps = _MAP_LOADER if self._maps else ""
         return ("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">"
                 '<meta name="viewport" content="width=device-width, initial-scale=1">'
                 f"<title>{_html.escape(self.title)}</title><style>{_STYLE}</style>{script}</head>"
                 f"<body><main><header><h1>{_html.escape(self.title)}</h1>{sub}</header>"
                 + "\n".join(self._parts) + src +
-                f"<footer>Made {made}{by} with georest.</footer></main></body></html>\n")
+                f"<footer>Made {made}{by} with georest.</footer></main>{maps}</body></html>\n")
 
     def save(self, path: str | pathlib.Path) -> pathlib.Path:
         """Write the page; returns its path."""

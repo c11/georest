@@ -56,19 +56,56 @@ def test_charts_load_plotly_once_and_keep_their_data():
     assert '"sca"' in html and '"bars"' in html and "one" in html
 
 
+def _map_pages(html):
+    """The pages a report's maps carry, decoded from their JSON."""
+    import json
+    return [json.loads(m) for m in re.findall(r'<script type="application/json" class="map-page">(.*?)</script>',
+                                              html, re.S)]
+
+
 def test_a_map_is_embedded_as_its_own_page():
+    page = '<!doctype html><html><body><div id="map">"quoted" & more</div></body></html>'
+
     class FakeMap:
         def export_html(self, filename=None, inline=False, title=None):
             assert inline, "a report must carry its map's tiles"
-            return '<!doctype html><html><body><div id="map">"quoted" & more</div></body></html>'
+            return page
 
     r = report.Report("t")
     r.map(FakeMap(), caption="Where")
     html = r.html()
-    m = re.search(r'<iframe[^>]+srcdoc="([^"]*)"', html)
-    assert m, html
-    assert "&quot;quoted&quot; &amp;amp; more" in m.group(1) or "&quot;quoted&quot; &amp; more" in m.group(1)
-    assert "Where" in html
+    assert _map_pages(html) == [page]
+    assert "<iframe" in html and "Where" in html
+
+
+def test_a_map_is_not_framed_from_srcdoc():
+    """Google Maps refuses a frame whose address is about:srcdoc (the Maps
+    key allows named sites), so a map framed with srcdoc showed Google's
+    error instead of the map. The frame loads the page from a blob URL,
+    whose address is the report's own."""
+    class FakeMap:
+        def export_html(self, filename=None, inline=False, title=None):
+            return "<!doctype html><html><body>map</body></html>"
+
+    r = report.Report("t")
+    r.map(FakeMap())
+    html = r.html()
+    assert "srcdoc" not in html
+    assert "URL.createObjectURL" in html
+
+
+def test_a_map_page_cannot_close_the_report_s_script():
+    page = "<html><body><script>x = 1</script><!-- c --></body></html>"
+
+    class FakeMap:
+        def export_html(self, filename=None, inline=False, title=None):
+            return page
+
+    r = report.Report("t")
+    r.map(FakeMap())
+    html = r.html()
+    assert "<script>x = 1</script>" not in html
+    assert _map_pages(html) == [page]
 
 
 def test_sections_keep_their_order():
