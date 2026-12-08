@@ -143,15 +143,15 @@ test("sankeyGraph: classes per column come from the class values (charts.py offs
   assert.equal(g.nodes[0].color, "#333333");
 });
 
-test("saved image: titled with the card title, then area, years, unit and grid", () => {
+test("saved image: titled with the card title, then area, years and grid (the unit is on the y axis)", () => {
   const theme = { ink: "#111", mute: "#777", font: "Roboto" };
   const r = { title: "LCMS <Land> over time", data: { isCollection: true, rows: [{ x: "2015" }, { x: "2016" }, { x: "2023" }], areaLabel: "Map view", yLabel: "% Area", nominalScale: 30 } };
   const t = pngTitle(r, theme);
   assert.ok(t.text.startsWith("LCMS &lt;Land&gt; over time<br>"), t.text); // names are text
-  assert.match(t.text, /Map view, 2015-2023, % Area, 30 m grid<\/span>$/);
+  assert.match(t.text, /Map view, 2015-2023, 30 m grid<\/span>$/);
   // a single date has no year span
   const one = pngTitle({ title: "NLCD", data: { isCollection: false, rows: [{ x: "Trees" }], areaLabel: "a", yLabel: "ha", nominalScale: 30 } }, theme);
-  assert.match(one.text, /a, ha, 30 m grid/);
+  assert.match(one.text, /<span[^>]*>a, 30 m grid<\/span>$/);
   assert.equal(pngTitle({ data: {} }, theme), null);
 });
 

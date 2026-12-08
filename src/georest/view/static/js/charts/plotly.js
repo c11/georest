@@ -175,11 +175,12 @@ export function pngLegend(data, theme) {
 // The saved image's title. The original (area-charting.js makeChart) titled
 // it "layer<br>area"; on screen the card heading says what the chart is, so
 // the image carries it too: the card's title, then a smaller line with what
-// the image cannot otherwise say (the area, the years, the unit, the grid).
+// the image cannot otherwise say (the area, the years, the grid). The unit is
+// left out: the y axis already names it.
 export function pngTitle(r, theme) {
   const d = (r && r.data) || {};
   const span = d.isCollection && d.rows && d.rows.length ? (d.rows.length > 1 ? `${d.rows[0].x}-${d.rows[d.rows.length - 1].x}` : String(d.rows[0].x)) : "";
-  const sub = [d.areaLabel, span, d.yLabel, d.nominalScale ? `${d.nominalScale} m grid` : ""].filter((x) => x !== undefined && x !== null && String(x).trim() !== "");
+  const sub = [d.areaLabel, span, d.nominalScale ? `${d.nominalScale} m grid` : ""].filter((x) => x !== undefined && x !== null && String(x).trim() !== "");
   const head = esc((r && r.title) || d.layerName || "");
   if (!head) return null;
   const text = sub.length ? `${head}<br><span style="font-size:12px;color:${theme.mute}">${esc(sub.join(", "))}</span>` : head;
