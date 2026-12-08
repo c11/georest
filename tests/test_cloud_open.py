@@ -246,3 +246,17 @@ def test_classes_in_item_assets_stac_1_1_bands_become_the_legend(files):
         src = cloud_open.open_asset(row("a", cid="lulc2"))
     (band,) = src.describe().bands
     assert src.describe().classes[band] == {2: ("Trees", "#397d49")}
+
+
+def test_a_class_marked_nodata_is_not_a_legend(files):
+    # Planetary Computer's MRMS rainfall: a continuous band whose only class is
+    # its no-data value, marked "nodata": true. It is not a class layer.
+    it = scene("a", "mrms", {"cog": files["red"]})
+    it["assets"]["cog"]["raster:bands"] = [{"nodata": -1, "unit": "mm", "classification:classes": [
+        {"name": "no-data", "value": -1, "nodata": True,
+         "description": "No coverage or missing value (no-data)"}]}]
+    t = web_for(files, [it])
+    t.table[ROOT + "/collections/mrms"] = collection("mrms")
+    with patched_stac(fetch_json=t):
+        src = cloud_open.open_asset(row("a", cid="mrms"), "cog")
+    assert not src.describe().classes
