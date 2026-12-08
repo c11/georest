@@ -11,7 +11,7 @@ You may obtain a copy of the License at
 """
 from __future__ import annotations
 
-import collections
+import heapq
 import ipaddress
 import urllib.parse
 import warnings
@@ -20,12 +20,22 @@ import warnings
 PAGE_BUDGET = 200
 
 
+#: characters left as they are when a link is encoded (a link already
+#: percent-encoded is not encoded twice)
+_URL_SAFE = ":/?#[]@!$&'()*+,;=%~"
+
+
 def absolute(href, base):
-    """``href`` resolved against the document it came from; GDAL ``/vsi``
-    paths are kept as they are."""
+    """``href`` resolved against the document it came from, with spaces and
+    other characters a URL cannot hold percent-encoded (JRC LUCAS links
+    ``./AT (NUTS 0 region)/collection.json``); GDAL ``/vsi`` paths are kept
+    as they are."""
     if not href or not base or str(href).startswith("/vsi"):
         return href
-    return urllib.parse.urljoin(base, str(href))
+    joined = urllib.parse.urljoin(base, str(href))
+    if urllib.parse.urlsplit(joined).scheme in ("http", "https"):
+        return urllib.parse.quote(joined, safe=_URL_SAFE)
+    return joined
 
 
 def not_public(url):
@@ -78,8 +88,8 @@ def kind_of(doc) -> str | None:
 
 def walk(url, fetch, *, want="collections", page_budget=None, report=None):
     """(document, url) for each Collection (``want="collections"``) or Item
-    (``want="items"``) at or under ``url``, depth first in link order, a
-    document's items before its child catalogs. ``fetch(url)`` returns parsed
+    (``want="items"``) at or under ``url``, a document's items before its
+    child catalogs. ``fetch(url)`` returns parsed
     JSON. Each document is fetched once, so links that point back up are
     harmless; past ``page_budget`` documents (default PAGE_BUDGET) the walk
     stops with a warning, and ``report["stopped"]`` (when a dict is given)
@@ -97,21 +107,24 @@ def walk(url, fetch, *, want="collections", page_budget=None, report=None):
       links (a STAC API collection, an OGC API Records collection): each
       feature is an item.
 
-    Depth first, so a budget spent on a wide catalog (Earth Engine's has 135
-    provider catalogs) still reaches collections instead of only listing
-    the providers."""
+    Links are followed in order of their place among their siblings plus
+    their depth, so the walk goes down and across at once. A wide catalog (Earth Engine's has 135 provider catalogs) still reaches
+    collections within a budget, where breadth first only listed the
+    providers; and one deep branch (MSC GeoMet's first child is a tree of
+    dates) cannot spend the whole budget, as depth first did."""
     budget = PAGE_BUDGET if page_budget is None else page_budget
-    stack = [(url, False)]
+    heap = [(0, 0, url, 0, False)]  # (place among siblings + depth, order seen, url, depth, under a collection)
+    pushed = 1
     seen = {url}
     fetched = 0
-    while stack:
+    while heap:
         if fetched >= budget:
             if report is not None:
                 report["stopped"] = True
             warnings.warn(f"Stopped walking {url} after {budget} documents; the catalog is larger "
                           "(georest.cloud._static.PAGE_BUDGET sets the limit).", UserWarning, stacklevel=3)
             return
-        here, inside = stack.pop()
+        _key, _n, here, depth, inside = heapq.heappop(heap)
         fetched += 1
         try:
             doc = fetch(here)
@@ -156,7 +169,9 @@ def walk(url, fetch, *, want="collections", page_budget=None, report=None):
                     warnings.warn(f"Not following {nxt} from {here}: {why}.", UserWarning, stacklevel=3)
                     continue
                 follow.append((nxt, under))
-        stack.extend(reversed(follow))
+        for place, (nxt, flag) in enumerate(follow):
+            heapq.heappush(heap, (place + depth + 1, pushed, nxt, depth + 1, flag))
+            pushed += 1
 
 
 def is_static_url(url) -> bool:

@@ -212,14 +212,17 @@ def infer_access(url: str, listed_access: str | None = None) -> str:
 
 def from_index(record: dict) -> dict:
     """A registry-shaped entry for one catalog of STAC Index's list."""
+    from ._static import is_static_url
+
     url = str(record.get("url") or "").strip()
     access = infer_access(url, record.get("access"))
     notes = " ".join(str(record.get("summary") or "").split()) or None
     if access == "login":
         notes = f"STAC Index lists it as {record.get('access')}: it needs an account. " + (notes or "")
     return {"name": str(record.get("slug") or record.get("id")), "title": record.get("title") or url,
-            "url": url.rstrip("/"), "assets": access, "notes": notes,
-            "kind": "api" if record.get("isApi") else "static", "collections": {},
+            "url": url, "assets": access, "notes": notes,
+            # STAC Index's isApi is wrong for some catalog.json files
+            "kind": "static" if is_static_url(url) or not record.get("isApi") else "api", "collections": {},
             "stac_index": True}
 
 
@@ -253,7 +256,8 @@ def resolve(catalog: str, index=None) -> dict:
             if entry["url"].rstrip("/") == url:
                 return {"name": name, "kind": "api", **entry}
         from ._static import is_static_url
-        return {"name": url, "title": url, "url": url, "assets": infer_access(url),
+        # the URL as given: some servers answer only with the trailing slash
+        return {"name": url, "title": url, "url": key, "assets": infer_access(url),
                 "kind": "static" if is_static_url(url) else "api",
                 "notes": "Not in the georest registry; how its files are read is inferred from its host.",
                 "collections": {}}
@@ -263,7 +267,7 @@ def resolve(catalog: str, index=None) -> dict:
             if str(record.get("slug") or "").lower() == low:
                 entry = from_index(record)
                 for name, known in CATALOGS.items():  # a slug for a catalog georest registers
-                    if known["url"].rstrip("/") == entry["url"]:
+                    if known["url"].rstrip("/") == entry["url"].rstrip("/"):
                         return {"name": name, "kind": "api", **known}
                 return entry
     raise ValueError(f"unknown catalog {catalog!r}; use a name ({', '.join(CATALOGS)}), "

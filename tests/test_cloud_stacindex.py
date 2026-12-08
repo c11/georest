@@ -36,7 +36,7 @@ def test_a_stac_index_slug_names_its_catalog():
 
 def test_slugs_ignore_case_and_unknown_names_say_where_slugs_are():
     with patched_stac(fetch_json=index_web()):
-        assert stac._resolve("CBERS")["url"] == "https://stac.scitekno.com.br/v100"
+        assert stac._resolve("CBERS")["url"] == "https://stac.scitekno.com.br/v100/"  # as STAC Index lists it
         with pytest.raises(ValueError, match="STAC Index slug"):
             stac._resolve("no-such-catalog")
 
@@ -266,3 +266,56 @@ def test_an_api_root_whose_collections_endpoint_fails_is_walked_by_its_child_lin
     with patched_stac(fetch_json=web):
         df = stac.collections(API)
     assert list(df["id"]) == ["p1c"]
+
+
+# --------------------------------------------------------------------------
+# Live (STAC_LIVE=1): catalogs the sweep found georest failing on
+# --------------------------------------------------------------------------
+
+@pytest.mark.parametrize("slug", ["google-earth-engine", "usgs-3dep-lidar", "nasa-iserv", "paituli-stac-finland"])
+def test_live_stac_index_catalogs_that_used_to_fail_list_collections(slug):
+    from .support import LIVE_STAC
+    if not LIVE_STAC:
+        pytest.skip("network test; set STAC_LIVE=1 (or EDW_LIVE=1) to enable")
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        assert len(stac.collections(slug, max_items=20))
+
+
+def test_a_walk_does_not_sink_its_budget_into_one_deep_branch(monkeypatch):
+    """MSC GeoMet's first child is a date with a deep tree of its own; depth
+    first spent the whole budget there and found no collection."""
+    from georest.cloud import _static
+    R = "https://deep.example/catalog.json"
+    table = {R: cat(R, ["./d0/catalog.json", "./air/collection.json"])}
+    for i in range(30):  # a chain of catalogs, none a collection
+        u = f"https://deep.example/{'/'.join(f'd{j}' for j in range(i + 1))}/catalog.json"
+        table[u] = cat(u, [f"./d{i + 1}/catalog.json"], cid=f"d{i}")
+    table["https://deep.example/air/collection.json"] = coll("https://deep.example/air/collection.json", "air")
+    monkeypatch.setattr(_static, "PAGE_BUDGET", 10)
+    with patched_stac(fetch_json=Web(table)), pytest.warns(UserWarning, match="Stopped walking"):
+        df = stac.collections(R)
+    assert "air" in set(df["id"])
+
+
+def test_links_with_spaces_are_encoded():
+    """JRC LUCAS: ./AT (NUTS 0 region)/collection.json."""
+    from georest.cloud._static import absolute
+    assert absolute("./AT (NUTS 0 region)/collection.json", "https://x.example/stac/catalog.json") == \
+        "https://x.example/stac/AT%20(NUTS%200%20region)/collection.json"
+    assert absolute("./a%20b/c.json", "https://x.example/") == "https://x.example/a%20b/c.json"  # not twice
+
+
+def test_a_stac_index_json_url_is_static_whatever_isapi_says():
+    """boettiger-lab and ers-open-data are listed as APIs but are catalog.json files."""
+    entry = catalogs.from_index({"slug": "b", "url": "https://s3.example/stac/catalog.json", "isApi": True,
+                                 "access": "public"})
+    assert entry["kind"] == "static"
+
+
+def test_a_url_keeps_its_trailing_slash():
+    """api.fgdc.gov/states/al/ answers; without the slash it is a 404."""
+    entry = catalogs.from_index({"slug": "al", "url": "https://api.example.gov/states/al/", "isApi": False})
+    assert entry["url"] == "https://api.example.gov/states/al/"
+    assert catalogs.resolve("https://api.example.gov/states/al/")["url"] == "https://api.example.gov/states/al/"
