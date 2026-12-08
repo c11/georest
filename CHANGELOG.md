@@ -8,6 +8,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `examples/guide_snow_cover.ipynb`, "How much longer did Yosemite's snow last in the record
+  winter of 2023?": MODIS 8-day snow cover found with `discover.search` and read from Planetary
+  Computer, snow-covered area by elevation band with the Copernicus DEM, the Merced River at
+  Happy Isles, a GIBS time lapse, and a `georest.report` page of the findings.
 - `georest.cloud.sourcecoop.search(query, bbox=...)` finds open datasets on Source Cooperative
   (source.coop), which has no STAC search API, by searching its published catalog of datasets
   by word and bounding box. The MCP server gains `source_coop_search`.
