@@ -86,8 +86,8 @@ def _classes(collection, key, asset_raw, coll_doc):
     out = {}
     for c in meta.get("classification:classes") or []:
         name = c.get("description") or c.get("name") or str(c.get("value"))
-        if str(name).strip().lower() in _NO_DATA:
-            continue
+        if c.get("nodata") is True or str(name).strip().lower() in _NO_DATA:
+            continue  # the classification extension marks the no-data value
         color = c.get("color_hint")
         out[int(c["value"])] = (name, f"#{color.lstrip('#').lower()}" if color else palette.get(int(c["value"])))
     for c in meta.get("file:values") or []:

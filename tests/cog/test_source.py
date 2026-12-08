@@ -302,3 +302,45 @@ def test_a_zoomed_out_tile_prints_no_warning(cog_tif):
         tile = src.tile_array(0, 0, 0)
     assert tile is not None
     assert [w for w in caught if "ZoomOutsideNativeRange" in type(w.message).__name__] == []
+
+
+def _run_fresh(code):
+    """stderr of ``code`` run in a fresh Python, under the default warning
+    filters a script or notebook has (pytest swaps the filters per test, and
+    georest.cog sets its own when imported)."""
+    import os
+    import subprocess
+    import sys
+    import textwrap
+
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)}
+    env.pop("PYTHONWARNINGS", None)
+    done = subprocess.run([sys.executable, "-c", textwrap.dedent(code)], capture_output=True, text=True,
+                          env=env, timeout=300)
+    assert done.returncode == 0, done.stderr
+    return done.stderr
+
+
+def test_a_cog_without_overviews_reads_without_rio_tilers_warning(tmp_path):
+    # Planetary Computer's MRMS rainfall COGs are valid COGs with no overviews.
+    # georest checks every file itself; rio-tiler's note that it has none
+    # printed under every notebook cell that read one. A series is read in
+    # threads, where warnings.catch_warnings around the reader does not hold.
+    import rasterio
+    from rio_cogeo.cogeo import cog_translate
+    from rio_cogeo.profiles import cog_profiles
+
+    plain = tmp_path / "plain.tif"
+    with rasterio.open(plain, "w", driver="GTiff", width=600, height=600, count=1, dtype="float32",
+                       crs="EPSG:5070", transform=TRANSFORM, nodata=-1) as ds:
+        ds.write(np.ones((1, 600, 600), "float32"))
+    path = tmp_path / "no_overviews.tif"
+    cog_translate(str(plain), str(path), cog_profiles.get("deflate"), overview_level=0, quiet=True)
+    with rasterio.open(path) as ds:
+        assert not ds.overviews(1)
+    stderr = _run_fresh(f"""
+        from georest.cog import open_cog
+        series = open_cog({{str(i): {str(path)!r} for i in range(8)}})
+        print(series.reduce({inner_box()!r}, "mean"))
+    """)
+    assert "Overviews" not in stderr, stderr

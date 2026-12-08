@@ -301,8 +301,6 @@ def _compact(doc: dict, url: str) -> dict:
 
 def _read_collections(entry: dict) -> list[dict]:
     """A catalog's collections, a few requests at most."""
-    import warnings
-
     from .cloud import stac
     from .cloud._static import walk
 
@@ -310,10 +308,10 @@ def _read_collections(entry: dict) -> list[dict]:
         return stac.fetch_json(url, params, timeout=_REQUEST_SECONDS, retries=1)
 
     def walked():
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            return [_compact(doc, u) for doc, u in walk(entry["url"], get, want="collections",
-                                                         page_budget=_WALK_BUDGET)]
+        # quiet, not catch_warnings: this runs in a thread, and another
+        # thread's catch_warnings ending restores the filters under it
+        return [_compact(doc, u) for doc, u in walk(entry["url"], get, want="collections",
+                                                     page_budget=_WALK_BUDGET, quiet=True)]
 
     if entry.get("kind") == "static":
         return walked()
@@ -442,8 +440,9 @@ _SOURCES = {
 #: fields an adapter may add for ranking, not shown
 _HIDDEN = ("files", "format")
 
-#: what georest opens from Source Cooperative (the dataset's main file type)
-_OPENS = frozenset("tif tiff cog parquet geoparquet pmtiles fgb flatgeobuf zarr icechunk copc laz las gpkg "
+#: what georest opens from Source Cooperative (the dataset's main file type);
+#: not Icechunk, whose repositories georest.multidim does not read
+_OPENS = frozenset("tif tiff cog parquet geoparquet pmtiles fgb flatgeobuf zarr copc laz las gpkg "
                    "geojson json nc nc4 h5 hdf5 csv shp zip".split())
 #: ArcGIS item types that show data but are not it
 _NOT_DATA = ("web map", "web mapping application", "application", "storymap", "dashboard", "web scene",

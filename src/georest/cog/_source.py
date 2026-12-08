@@ -26,7 +26,7 @@ from rasterio.crs import CRS
 from rasterio.features import geometry_mask, rasterize
 from rasterio.transform import from_bounds
 from rasterio.warp import transform, transform_bounds, transform_geom
-from rio_tiler.errors import PointOutsideBounds, TileOutsideBounds, ZoomOutsideNativeRangeWarning
+from rio_tiler.errors import NoOverviewWarning, PointOutsideBounds, TileOutsideBounds, ZoomOutsideNativeRangeWarning
 from rio_tiler.io import Reader
 from rio_tiler.utils import render as _encode
 
@@ -34,6 +34,13 @@ from ..sources import Collection, Source, SourceInfo, Window, geometry_of
 from ..sources._viz import colorize, parse_color, plan_for
 from ._check import GDAL_DEFAULTS, checked_path, gdal_path, is_remote
 from ._write import read_classes
+
+# rio-tiler's note that a COG has no overviews, filtered once for the process
+# (warnings.catch_warnings around the reader is not thread-safe, and series
+# are read in threads): checked_path has judged every file, and a valid COG
+# without overviews (Planetary Computer's MRMS rainfall) is still read. Scoped
+# to the category and the module that raises it.
+warnings.filterwarnings("ignore", category=NoOverviewWarning, module=r"rio_tiler\.")
 
 #: The most pixels one read (a statistic, a transition) takes; larger areas
 #: are read at a coarser scale, and the result says which.

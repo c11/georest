@@ -113,3 +113,27 @@ def test_open_s3_files_are_read_without_signing():
     env = stac.gdal_env_for("earth-search", "cop-dem-glo-30", "s3://copernicus-dem-30m/x/x.tif")
     assert env == {"AWS_NO_SIGN_REQUEST": "YES"}
     assert stac.gdal_env_for("earth-search", "sentinel-2-l2a", "https://x/B04.tif") == {}
+
+
+def test_files_opened_side_by_side_share_one_token_request(clock):
+    # to_collection opens a series' files in threads; each one missing the
+    # cache at once asked Planetary Computer for the same token, and six
+    # Sentinel-1 passes drew a 429 (rate limit) from its token endpoint.
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    server = TokenServer(clock)
+    gate = threading.Barrier(8)
+
+    def slow(url, *a, **k):
+        time.sleep(0.2)   # a token request takes a moment; the others arrive meanwhile
+        return server(url, *a, **k)
+
+    def sign(i):
+        gate.wait()
+        return stac.sign(PC_FILE.replace("B04", f"B0{i}"), "sentinel-2-l2a")
+
+    with patched_stac(fetch_json=slow), ThreadPoolExecutor(8) as pool:
+        signed = list(pool.map(sign, range(8)))
+    assert server.issued == 1 and all(s.endswith("sig=T1") for s in signed)

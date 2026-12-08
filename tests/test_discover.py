@@ -452,6 +452,15 @@ def test_a_sourcecoop_dataset_with_a_catalog_or_known_files_ranks_first(monkeypa
     assert list(discover.search("snow cover")["id"]) == ["a/stac", "a/tif", "a/none"]
 
 
+def test_an_icechunk_dataset_ranks_below_a_zarr_one(monkeypatch):
+    # georest.multidim reads Zarr, not Icechunk repositories (Source Cooperative's
+    # International Precipitation Radar is one), so Icechunk is not ranked up
+    _set(monkeypatch, sourcecoop=[
+        {"title": "Rain radar", "kind": "dataset (icechunk)", "summary": "x", "id": "a/ice", "format": "icechunk"},
+        {"title": "Rain radar", "kind": "dataset (zarr)", "summary": "x", "id": "a/zarr", "format": "zarr"}])
+    assert list(discover.search("rain radar")["id"]) == ["a/zarr", "a/ice"]
+
+
 def test_close_scores_mix_sources_in_the_top_rows(monkeypatch):
     _set(monkeypatch,
          agol=[{"title": f"Radar imagery {i}", "kind": "Image Service", "summary": "radar"} for i in range(6)],
@@ -491,3 +500,23 @@ def test_a_stac_collection_ranks_above_a_stac_catalog(monkeypatch):
     _set(monkeypatch, stac=[{"title": "Snow cover", "kind": "STAC catalog (api)", "summary": "x", "id": "cat"},
                             {"title": "Snow cover", "kind": "STAC collection", "summary": "x", "id": "col"}])
     assert list(discover.search("snow cover")["id"]) == ["col", "cat"]
+
+
+def test_a_catalog_walk_that_stops_warns_nothing_even_when_another_thread_resets_the_filters(monkeypatch):
+    # discover reads catalogs in threads; a catch_warnings around one walk is
+    # undone when another thread's ends (they share one filter list), so the
+    # walk's "Stopped walking" warning printed under the caller's cell.
+    import warnings
+
+    from georest.cloud import stac
+
+    def chain(url, params=None, **kwargs):
+        warnings.resetwarnings()          # what another thread's catch_warnings exit does
+        warnings.simplefilter("error")
+        n = int(url.split("/")[-2])
+        return {"type": "Catalog", "id": str(n), "stac_version": "1.0.0", "description": "",
+                "links": [{"rel": "child", "href": f"https://h.example/{n + 1}/catalog.json"}]}
+
+    monkeypatch.setattr(stac, "fetch_json", chain)
+    with warnings.catch_warnings():
+        assert discover._read_collections({"url": "https://h.example/0/catalog.json", "kind": "static"}) == []

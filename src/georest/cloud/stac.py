@@ -45,6 +45,7 @@ import datetime as _dt
 import json
 import os
 import re
+import threading
 import time
 import urllib.parse
 from typing import Any
@@ -780,8 +781,9 @@ def search(catalog: Any, collections: Any = None, *, bbox: Any = None, intersect
             description holds them all (or whose id or title does, when
             several mention them).
         max_items: The most scenes to return (1 to 5000).
-        newest_first: Order by capture date, newest first. When ``max_items``
-            stops the fetch, the scenes dropped are the oldest.
+        newest_first: Order by capture date, newest first (False: oldest
+            first). When ``max_items`` stops the fetch, the scenes dropped are
+            the oldest (False: the newest).
 
     Returns:
         A ``pandas.DataFrame``, one row per scene: ``catalog``, ``collection``,
@@ -848,8 +850,9 @@ def search(catalog: Any, collections: Any = None, *, bbox: Any = None, intersect
         filters["eo:cloud_cover"] = {"lte": float(max_cloud_cover)}
     if filters:
         body["query"] = filters
-    if newest_first:
-        body["sortby"] = [{"field": "properties.datetime", "direction": "desc"}]
+    # always sent: without it a server returns its own order (Planetary
+    # Computer's is newest first), whatever newest_first asked for
+    body["sortby"] = [{"field": "properties.datetime", "direction": "desc" if newest_first else "asc"}]
     # One more than asked for, so a full result and a cut one can be told apart.
     body["limit"] = min(max_items + 1, _SEARCH_PAGE_SIZE)
 
@@ -1078,6 +1081,9 @@ _now = time.time
 #: five minutes before it expires
 _TOKENS: dict = {}
 _RENEW_BEFORE_S = 300
+#: one token request at a time, so files opened side by side (to_collection)
+#: share one instead of each asking (Planetary Computer answers that with 429)
+_TOKEN_LOCK = threading.Lock()
 
 
 def _container(href: str) -> str:
@@ -1091,9 +1097,14 @@ def _container(href: str) -> str:
 def _token(collection: str) -> tuple[str, float | None]:
     """Planetary Computer's read token for ``collection``, or for a storage
     container named ``account/container``, and its expiry."""
-    cached = _TOKENS.get(collection)
-    if cached and (cached[1] is None or cached[1] - _RENEW_BEFORE_S > _now()):
-        return cached
+    with _TOKEN_LOCK:
+        cached = _TOKENS.get(collection)
+        if cached and (cached[1] is None or cached[1] - _RENEW_BEFORE_S > _now()):
+            return cached
+        return _new_token(collection)
+
+
+def _new_token(collection: str) -> tuple[str, float | None]:
     reply = fetch_json(_SIGN_TOKEN_URL + urllib.parse.quote(collection, safe="/"))
     token = reply.get("token") if isinstance(reply, dict) else None
     if not token:

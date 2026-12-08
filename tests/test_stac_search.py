@@ -63,7 +63,13 @@ class TestRequestBody(unittest.TestCase):
     def test_newest_first_is_the_default_and_can_be_turned_off(self):
         self.assertEqual(self.body(bbox=BBOX)["sortby"],
                          [{"field": "properties.datetime", "direction": "desc"}])
-        self.assertNotIn("sortby", self.body(bbox=BBOX, newest_first=False))
+
+    def test_newest_first_false_asks_the_server_for_oldest_first(self):
+        # Without a sortby, a server returns its own order (Planetary Computer's is
+        # newest first), so newest_first=False must ask for oldest first, as the
+        # static, GET and items searches already sort it.
+        self.assertEqual(self.body(bbox=BBOX, newest_first=False)["sortby"],
+                         [{"field": "properties.datetime", "direction": "asc"}])
 
     def test_cloud_cover_is_sent_as_a_query_and_merged_with_the_callers(self):
         body = self.body(bbox=BBOX, max_cloud_cover=20,

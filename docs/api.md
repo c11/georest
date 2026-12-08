@@ -375,7 +375,7 @@ One search across every source georest reads, at once, with per-source timeouts.
 
 | Function | What it does |
 |---|---|
-| `discover.search(query="", bbox=None, datetime=None, sources=None, limit=10, timeout=30)` | Rows from `directory`, `stac`, `sourcecoop`, `edw`, `agol`, `iipp` and `sciencebase` (`discover.SOURCES`), at most `limit` from each, best match first. Columns (`discover.COLUMNS`): `source`, `title`, `kind`, `summary`, `url`, `catalog`, `collection`, `id` (what to pass next: catalog and collection for `stac.search`, which also takes the row; the portal item id; the Source Cooperative dataset id; the ScienceBase item id), `reader` (the georest function that reads it) and `score`. Every word must match the start of a word in the title, summary or keywords, ignoring case and plurals; title words count most. What georest can open ranks up (a STAC collection, a service, a Source Cooperative dataset with a STAC catalog or files georest reads) and what it cannot ranks down (a ScienceBase folder or item with no files, an ArcGIS web map or app, anything marked deprecated); each further row from the same source costs 0.3, so close scores mix sources at the top. `bbox` and `datetime` filter where the source records a place or time. `df.attrs["failed"]` lists `{"source", "error"}` for a source that failed or timed out, `df.attrs["seconds"]` each source's time, `df.attrs["partial"]` the STAC catalogs not yet read |
+| `discover.search(query="", bbox=None, datetime=None, sources=None, limit=10, timeout=30)` | Rows from `directory`, `stac`, `sourcecoop`, `edw`, `agol`, `iipp` and `sciencebase` (`discover.SOURCES`), at most `limit` from each, best match first. Columns (`discover.COLUMNS`): `source`, `title`, `kind`, `summary`, `url`, `catalog`, `collection`, `id` (what to pass next: catalog and collection for `stac.search`, which also takes the row; the portal item id; the Source Cooperative dataset id; the ScienceBase item id), `reader` (the georest function that reads it) and `score`. Every word must match the start of a word in the title, summary or keywords, ignoring case and plurals; title words count most. What georest can open ranks up (a STAC collection, a service, a Source Cooperative dataset with a STAC catalog or files georest reads; not an Icechunk repository, which `georest.multidim` does not read) and what it cannot ranks down (a ScienceBase folder or item with no files, an ArcGIS web map or app, anything marked deprecated); each further row from the same source costs 0.3, so close scores mix sources at the top. `bbox` and `datetime` filter where the source records a place or time. `df.attrs["failed"]` lists `{"source", "error"}` for a source that failed or timed out, `df.attrs["seconds"]` each source's time, `df.attrs["partial"]` the STAC catalogs not yet read |
 
 STAC Index has no search of collections, so `discover` reads each catalog's list of collections
 (georest's catalogs and STAC Index's public ones; one request per page, or at most 40 documents of a
@@ -393,6 +393,10 @@ row = found[found["source"] == "sourcecoop"].iloc[0]
 stac.search(row, bbox=(-114.2, 46.8, -113.8, 47.1))   # the 2023 TreeMap item
 ```
 
+[examples/guide_radar.ipynb](../examples/guide_radar.ipynb) starts from `discover.search` for both
+kinds of radar data (Sentinel-1 imaging radar and MRMS weather radar) and narrows each row with
+`stac.search`.
+
 ## georest.report
 
 `report.Report(title, subtitle="")` builds one self-contained HTML page in the order things are
@@ -401,8 +405,9 @@ added: `heading(text)`, `text(markdown)` (paragraphs, headings, lists, bold, ita
 caption)` (a Plotly figure; Plotly loads once from its CDN), `map(Map, caption, tile_budget=None)`
 (the viewer's page with its tiles inline, in a frame; lower `tile_budget` when a fine raster makes
 the page too large), `source(title, url, note)` (listed at the end), then `save(path)`. In a
-notebook the report shows inline. A worked example closes
-[examples/guide_forest_structure.ipynb](../examples/guide_forest_structure.ipynb).
+notebook the report shows inline. Worked examples close
+[examples/guide_forest_structure.ipynb](../examples/guide_forest_structure.ipynb) and
+[examples/guide_radar.ipynb](../examples/guide_radar.ipynb).
 
 ## georest.directory
 
