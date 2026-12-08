@@ -654,6 +654,32 @@ test("charter: a map with no Earth Engine layers charts by plug-in, without Eart
   assert.equal(store.get().chartArea.geojson, undefined);
 });
 
+test("charter: the plug-in jobs of one chart run share one run object (their tiles), a new one each run", async () => {
+  const store = createStore();
+  const api = createMapApi(store, {});
+  api.addEsriLayer("https://x/arcgis/rest/services/a/ImageServer", { canAreaChart: true, esriKind: "esri.image" }, "A", true);
+  api.addEsriLayer("https://x/arcgis/rest/services/b/ImageServer", { canAreaChart: true, esriKind: "esri.image" }, "B", true);
+  const runs = [];
+  const plugin = {
+    needsEE: false,
+    chart: (layer, area, cctx) => {
+      runs.push(cctx.run);
+      return Promise.resolve({ results: () => [{ id: layer.id + ":chart", layerId: layer.id, title: layer.name, kind: "chart", data: {} }] });
+    },
+  };
+  const charter = createAreaCharter(store, { plugin: () => plugin, zoom: () => 9 });
+  store.set({ tool: "chart" });
+  const G = (x) => ({ type: "Polygon", coordinates: [[[0, 0], [x, 0], [x, 1], [0, 0]]] });
+  await charter.chartArea(null, "One", { source: "draw", geojson: G(1) });
+  assert.equal(runs.length, 2);
+  assert.ok(runs[0] && typeof runs[0] === "object", "a run object");
+  assert.equal(runs[0], runs[1], "both jobs of the run share it");
+  await charter.chartArea(null, "Two", { source: "draw", geojson: G(2) });
+  assert.equal(runs.length, 4);
+  assert.equal(runs[2], runs[3]);
+  assert.notEqual(runs[2], runs[0], "a new one for the next run");
+});
+
 test("chartChoiceLayers: the chart settings list the layers in the Layers list's order, top first", () => {
   const L = (id, extra = {}) => ({ id, name: id, kind: "ee", chartable: true, visible: true, viz: {}, ...extra });
   // added a, b, c, d; the list shows the last added on top, then the user dragged

@@ -23,6 +23,12 @@ import { framesOf } from "./tileframes.js";
 
 // Tiles read for one frame at most: the zoom steps down until the area fits.
 export const MAX_TILES = 64;
+// A WMS GetMap over the area is at most this many pixels a side (8 map
+// tiles), well inside what WMS servers allow by default (2048 or more).
+export const MAX_GETMAP = 2048;
+// Decoded tiles one chart run keeps for its other jobs (a time lapse's line
+// and Sankey read the same tiles): at most this many bytes of pixels.
+export const RUN_TILE_BYTES = 64 * 1024 * 1024;
 // Euclidean RGB distance under which a color is on the palette ramp.
 export const RAMP_MAX = NEAREST_MAX;
 // The light grouping of colors with no legend: channels to multiples of 8.
@@ -32,6 +38,8 @@ export const TOP_COLORS = 12;
 export const OTHER_COLOR = "#9e9e9e";
 // Web Mercator meters per pixel of a 256 px tile at zoom 0, at the equator
 const MPP0 = 156543.03392804097;
+// Web Mercator's half width, in meters
+const HALF = 20037508.342789244;
 const BAND = "value";
 const MEAN = "Mean";
 // Class values: 10, 11, ... 99. Histogram keys sort as strings, so values of
@@ -378,6 +386,108 @@ export async function loadTile(url) {
   return { data: ctx.getImageData(0, 0, w, h).data, width: w, height: h };
 }
 
+// One chart run's tiles, shared by its jobs: a time lapse's line and Sankey
+// charts read the same tiles, and a tile server may not let the browser
+// cache them (NASA GIBS answers no-store). A job says which URLs it will
+// read (want), reads them (read: one load however many jobs ask, at the
+// same time or later) and lets each go when done with it (done); a tile no
+// job still wants is dropped, and past `budget` bytes of pixels the oldest
+// kept tiles are dropped (read again if asked for). A failed read is not
+// kept, so a retry reads again. A URL no job wanted is read, not kept.
+export function runTiles(load, budget = RUN_TILE_BYTES) {
+  const entries = new Map(); // url -> {wants, promise, bytes}
+  let bytes = 0;
+  const drop = (url) => {
+    const e = entries.get(url);
+    if (!e) return;
+    entries.delete(url);
+    bytes -= e.bytes;
+  };
+  return {
+    want(url) {
+      const e = entries.get(url) || { wants: 0, promise: null, bytes: 0 };
+      e.wants++;
+      entries.set(url, e);
+    },
+    read(url) {
+      const e = entries.get(url);
+      if (!e) return load(url);
+      if (!e.promise) {
+        const p = Promise.resolve().then(() => load(url));
+        e.promise = p;
+        p.then(
+          (img) => {
+            if (entries.get(url) !== e || e.promise !== p) return;
+            e.bytes = img && img.data ? img.data.length : 0;
+            bytes += e.bytes;
+            // the oldest kept tiles go first; never the one just read
+            for (const [u, x] of entries) {
+              if (bytes <= budget) break;
+              if (u !== url && x.bytes) drop(u);
+            }
+          },
+          () => {
+            if (entries.get(url) === e && e.promise === p) e.promise = null;
+          }
+        );
+      }
+      return e.promise;
+    },
+    done(url) {
+      const e = entries.get(url);
+      if (e && --e.wants <= 0) drop(url);
+    },
+    size: () => entries.size,
+    bytes: () => bytes,
+  };
+}
+
+// A WMS template ({bbox} or {bbox-epsg-3857} with WIDTH=256 and HEIGHT=256)
+// as a GetMap for a block of map tiles: (x0, y0, x1, y1, z) -> url, or null
+// for any other template.
+export function getMapFor(template) {
+  const t = typeof template === "string" ? template : "";
+  if (t.indexOf("{bbox") < 0 || !/[?&]WIDTH=256(?=&|$)/i.test(t) || !/[?&]HEIGHT=256(?=&|$)/i.test(t)) return null;
+  if (/\{[xyz]\}/.test(t)) return null;
+  return (x0, y0, x1, y1, z) => {
+    const size = (2 * HALF) / Math.pow(2, z);
+    const w = -HALF + x0 * size;
+    const n = HALF - y0 * size;
+    const box = `${w},${HALF - (y1 + 1) * size},${-HALF + (x1 + 1) * size},${n}`;
+    return t
+      .split("{bbox-epsg-3857}")
+      .join(box)
+      .split("{bbox}")
+      .join(box)
+      .replace(/([?&]WIDTH=)256(?=&|$)/i, `$1${(x1 - x0 + 1) * 256}`)
+      .replace(/([?&]HEIGHT=)256(?=&|$)/i, `$1${(y1 - y0 + 1) * 256}`);
+  };
+}
+
+// The tiles in blocks of at most MAX_GETMAP pixels a side: [[tile, ...]].
+function blocksOf(tiles) {
+  const k = Math.max(1, Math.floor(MAX_GETMAP / 256));
+  const xa = Math.min(...tiles.map((t) => t.x));
+  const ya = Math.min(...tiles.map((t) => t.y));
+  const out = new Map();
+  tiles.forEach((t) => {
+    const key = `${Math.floor((t.x - xa) / k)},${Math.floor((t.y - ya) / k)}`;
+    if (!out.has(key)) out.set(key, []);
+    out.get(key).push(t);
+  });
+  return [...out.values()];
+}
+
+// One 256 px map tile's piece of a larger image.
+function cut(img, ox, oy) {
+  const out = new Uint8ClampedArray(256 * 256 * 4);
+  for (let row = 0; row < 256; row++) {
+    const at = ((oy + row) * img.width + ox) * 4;
+    out.set(img.data.subarray(at, at + 256 * 4), row * 256 * 4);
+  }
+  return { data: out, width: 256, height: 256 };
+}
+
 // The masked pixels of one tile at one size: their indices and areas.
 function maskedPixels(rings, z, t, w, h) {
   const m = tileMask(rings, z, t.x, t.y, w, h);
@@ -425,8 +535,12 @@ export async function tileChart(layer, area, cctx, deps = {}) {
     return t.masks.get(k);
   };
   let tileWidth = 256;
+  // the run's tiles, shared with its other jobs (cctx.run: one per chart run)
+  const run = cctx.run && typeof cctx.run === "object" ? cctx.run : null;
+  if (run && !(run.tiles instanceof Map)) run.tiles = new Map();
+  const shared = run ? run.tiles.get(load) || run.tiles.set(load, runTiles(load)).get(load) : null;
   const read = async (url) => {
-    const once = () => load(url);
+    const once = () => (shared ? shared.read(url) : load(url));
     try {
       try {
         return await once();
@@ -443,15 +557,65 @@ export async function tileChart(layer, area, cctx, deps = {}) {
   const lat = (bbox[1] + bbox[3]) / 2;
   const ground = () => (MPP0 / 2 ** z) * (256 / tileWidth) * Math.cos((lat * Math.PI) / 180);
   const urlOf = (f, t) => f.urlFor({ x: t.x, y: t.y }, z);
+  // a tile read for this job: wanted from the run's tiles up front, let go once read
+  const wanted = (url) => {
+    if (shared) shared.want(url);
+    return url;
+  };
+  const readOnce = async (url) => {
+    try {
+      return await read(url);
+    } finally {
+      if (shared) shared.done(url);
+    }
+  };
 
   if (cctx.kind === "sankey") return sankeyChart();
 
   // ---- class areas, means or colors, per frame ----
+  // A WMS frame is read as one GetMap per block of tiles (one over most
+  // areas) and cut into its tiles; a WMS that refuses it, or answers another
+  // size, is read tile by tile.
+  const pieces = new Map(); // "frame|x,y" -> Promise of a tile's pixels
+  frames.forEach((f, fi) => {
+    const getMap = tiles.length > 1 ? getMapFor(f.template) : null;
+    if (!getMap) return;
+    blocksOf(tiles).forEach((block) => {
+      if (block.length < 2) return;
+      const xs = block.map((t) => t.x);
+      const ys = block.map((t) => t.y);
+      const x0 = Math.min(...xs), y0 = Math.min(...ys), x1 = Math.max(...xs), y1 = Math.max(...ys);
+      const url = wanted(getMap(x0, y0, x1, y1, z));
+      let image = null;
+      const whole = () =>
+        image ||
+        (image = Promise.resolve()
+          .then(() => (shared ? shared.read(url) : load(url)))
+          .then(
+            (img) => (img && img.width === (x1 - x0 + 1) * 256 && img.height === (y1 - y0 + 1) * 256 ? img : null),
+            () => null
+          ));
+      let left = block.length;
+      block.forEach((t) =>
+        pieces.set(`${fi}|${t.x},${t.y}`, async () => {
+          try {
+            const img = await whole();
+            return img ? cut(img, (t.x - x0) * 256, (t.y - y0) * 256) : await read(urlOf(f, t));
+          } finally {
+            if (--left === 0) {
+              image = null;
+              if (shared) shared.done(url);
+            }
+          }
+        })
+      );
+    });
+  });
   const tallies = frames.map(() => ({ classes: {}, sum: 0, weight: 0, colors: new Map(), unmatched: 0, pixels: 0 }));
   const jobs = [];
-  frames.forEach((f, fi) => tiles.forEach((t) => jobs.push([fi, t])));
-  await mapLimit(jobs, 8, async ([fi, t]) => {
-    const img = await read(urlOf(frames[fi], t));
+  frames.forEach((f, fi) => tiles.forEach((t) => jobs.push([fi, t, pieces.has(`${fi}|${t.x},${t.y}`) ? null : wanted(urlOf(f, t))])));
+  await mapLimit(jobs, 8, async ([fi, t, url]) => {
+    const img = url ? await readOnce(url) : await pieces.get(`${fi}|${t.x},${t.y}`)();
     if (!img) return;
     tileWidth = img.width;
     const { idx, area: areas } = maskOf(t, img.width, img.height);
@@ -552,9 +716,10 @@ export async function tileChart(layer, area, cctx, deps = {}) {
     const names = transitionBandNames(periods);
     const raw = {};
     names.forEach((n) => (raw[n] = {}));
+    const urls = new Map(tiles.map((t) => [t, needed.map((fi) => wanted(urlOf(frames[fi], t)))]));
     await mapLimit(tiles, 4, async (t) => {
       const imgs = new Map();
-      await Promise.all(needed.map(async (fi) => imgs.set(fi, await read(urlOf(frames[fi], t)))));
+      await Promise.all(needed.map(async (fi, k) => imgs.set(fi, await readOnce(urls.get(t)[k]))));
       const first = [...imgs.values()].find(Boolean);
       if (!first) return;
       tileWidth = first.width;
