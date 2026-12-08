@@ -152,3 +152,8 @@ def test_charts_load_the_plotly_js_their_figures_are_written_for():
     html = r.html()
     assert f"https://cdn.plot.ly/plotly-{get_plotlyjs_version()}.min.js" in html
 
+
+def test_a_list_item_can_wrap_onto_more_lines():
+    html = report.markdown("- first item,\n  wrapped onto a second line\n- second item")
+    assert "<li>first item, wrapped onto a second line</li>" in html
+    assert "<li>second item</li>" in html and "<p>" not in html

@@ -120,9 +120,15 @@ def markdown(text: str) -> str:
         if head and len(lines) == 1:
             level = len(head.group(1)) + 1  # the report's own title is the h1
             out.append(f"<h{level}>{_inline(head.group(2))}</h{level}>")
-        elif all(re.match(r"^\s*[-*]\s+", ln) for ln in lines):
-            items = "".join(f"<li>{_inline(re.sub(r'^\s*[-*]\s+', '', ln))}</li>" for ln in lines)
-            out.append(f"<ul>{items}</ul>")
+        elif re.match(r"^\s*[-*]\s+", lines[0]):
+            # an item runs on over the lines that do not start a new one
+            items: list[str] = []
+            for ln in lines:
+                if re.match(r"^\s*[-*]\s+", ln):
+                    items.append(re.sub(r"^\s*[-*]\s+", "", ln))
+                else:
+                    items[-1] += " " + ln.strip()
+            out.append("<ul>" + "".join(f"<li>{_inline(item)}</li>" for item in items) + "</ul>")
         else:
             out.append(f"<p>{_inline(' '.join(ln.strip() for ln in lines))}</p>")
     return "\n".join(out)
