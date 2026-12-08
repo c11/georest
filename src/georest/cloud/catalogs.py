@@ -45,6 +45,9 @@ ASSET_ACCESS = {
     "earthdata": "Downloads need a free NASA Earthdata Login token.",
     "requester-pays": "s3:// links in a requester-pays bucket; reading needs AWS "
                       "credentials, and the reader pays the transfer cost.",
+    "login": "The catalog needs an account (STAC Index lists it as protected or private).",
+    "unknown": "A catalog georest has not registered, on a host it does not know; "
+               "try a file and see.",
 }
 
 #: Catalog name -> entry. ``collections`` maps a collection id to its note and,
@@ -176,21 +179,70 @@ def names() -> list[str]:
     return list(CATALOGS)
 
 
-def resolve(catalog: str) -> dict:
+#: Hosts whose files are read in a known way, for catalogs georest has not
+#: registered (a STAC Index catalog, a URL): the first suffix that matches wins.
+_HOST_ACCESS = (
+    ("planetarycomputer.microsoft.com", "sign"),
+    ("earthdata.nasa.gov", "earthdata"),
+    ("data.source.coop", "open"),
+    ("source.coop", "open"),
+)
+
+
+def infer_access(url: str, listed_access: str | None = None) -> str:
+    """How a catalog's files are probably read, from where it is and how STAC
+    Index lists it: a registered catalog's own value for a URL under its
+    root; ``sign`` or ``earthdata`` for those hosts; ``login`` for a catalog
+    STAC Index lists as protected or private; ``open`` for Source
+    Cooperative; otherwise ``unknown``."""
+    import urllib.parse
+
+    text = str(url or "").rstrip("/")
+    for entry in CATALOGS.values():
+        if text.startswith(entry["url"].rstrip("/")):
+            return entry["assets"]
+    host = (urllib.parse.urlsplit(text).hostname or "").lower()
+    if listed_access in ("protected", "private"):
+        return "login"
+    for suffix, access in _HOST_ACCESS:
+        if host == suffix or host.endswith("." + suffix):
+            return access
+    return "unknown"
+
+
+def from_index(record: dict) -> dict:
+    """A registry-shaped entry for one catalog of STAC Index's list."""
+    url = str(record.get("url") or "").strip()
+    access = infer_access(url, record.get("access"))
+    notes = " ".join(str(record.get("summary") or "").split()) or None
+    if access == "login":
+        notes = f"STAC Index lists it as {record.get('access')}: it needs an account. " + (notes or "")
+    return {"name": str(record.get("slug") or record.get("id")), "title": record.get("title") or url,
+            "url": url.rstrip("/"), "assets": access, "notes": notes,
+            "kind": "api" if record.get("isApi") else "static", "collections": {},
+            "stac_index": True}
+
+
+def resolve(catalog: str, index=None) -> dict:
     """The registry entry for a catalog name, or a bare entry for a URL.
 
     Args:
-        catalog: A name from :data:`CATALOGS` ("earth-search"), or the root
-            URL of any STAC API (``https://...``), which is used as given.
+        catalog: A name from :data:`CATALOGS` ("earth-search"), a STAC Index
+            slug ("usgs-landsat") when ``index`` is given, or the root URL of
+            any STAC API or the URL of a static catalog file (``https://...``),
+            which is used as given.
+        index: A callable returning STAC Index's list of catalogs (dicts with
+            ``slug``, ``url``, ``isApi``, ``access``), consulted for a name
+            that is not registered.
 
     Returns:
-        A dict with ``name``, ``title``, ``url``, ``assets``, ``notes`` and
-        ``collections``. A URL that is not registered has ``assets`` set to
-        ``"unknown"``.
+        A dict with ``name``, ``title``, ``url``, ``assets``, ``notes``,
+        ``kind`` and ``collections``. A URL that is not registered has
+        ``assets`` inferred from its host (see :func:`infer_access`).
 
     Raises:
-        ValueError: If ``catalog`` is neither a registered name nor an
-            http(s) URL. The message lists the names.
+        ValueError: If ``catalog`` is none of those. The message lists the
+            registered names.
     """
     key = str(catalog or "").strip()
     if key in CATALOGS:
@@ -201,9 +253,19 @@ def resolve(catalog: str) -> dict:
             if entry["url"].rstrip("/") == url:
                 return {"name": name, "kind": "api", **entry}
         from ._static import is_static_url
-        return {"name": url, "title": url, "url": url, "assets": "unknown",
+        return {"name": url, "title": url, "url": url, "assets": infer_access(url),
                 "kind": "static" if is_static_url(url) else "api",
-                "notes": "Not in the georest registry; how its files are read is not known.",
+                "notes": "Not in the georest registry; how its files are read is inferred from its host.",
                 "collections": {}}
-    raise ValueError(f"unknown catalog {catalog!r}; use a name ({', '.join(CATALOGS)}) "
+    if key and index is not None:
+        low = key.lower()
+        for record in index():
+            if str(record.get("slug") or "").lower() == low:
+                entry = from_index(record)
+                for name, known in CATALOGS.items():  # a slug for a catalog georest registers
+                    if known["url"].rstrip("/") == entry["url"]:
+                        return {"name": name, "kind": "api", **known}
+                return entry
+    raise ValueError(f"unknown catalog {catalog!r}; use a name ({', '.join(CATALOGS)}), "
+                     f"a STAC Index slug (stac.catalogs(index=True) lists them), "
                      f"or the root URL of a STAC API")

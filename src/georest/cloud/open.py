@@ -20,7 +20,6 @@ import math
 import warnings
 from typing import Any
 
-from . import catalogs as _registry
 from . import stac
 
 #: formats found in catalogs that georest opens in a later release
@@ -65,11 +64,11 @@ def _where(row):
 
 
 def _collection_doc(catalog, collection):
-    entry = _registry.resolve(catalog)
+    entry = stac._resolve(catalog)
     if stac._is_static(entry):
         return stac._static_collection(entry, collection)[0]
     import urllib.parse
-    return stac.fetch_json(f"{entry['url']}/collections/{urllib.parse.quote(collection, safe='')}")
+    return stac.fetch_json(stac._join(entry["url"], "collections", urllib.parse.quote(collection, safe="")))
 
 
 def _classes(collection, key, asset_raw, coll_doc):

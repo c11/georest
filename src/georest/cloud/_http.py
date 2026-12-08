@@ -29,7 +29,9 @@ You may obtain a copy of the License at
 
 from __future__ import annotations
 
+import functools
 import json
+import ssl
 import time
 import urllib.error
 import urllib.parse
@@ -53,8 +55,31 @@ _RETRY_BASE = 1.0  # seconds; attempt n sleeps _RETRY_BASE * 2**n (1 s, 2 s, ...
 _RATE_LIMIT_MAX_WAIT = 5
 _ERROR_BODY_CHARS = 400
 
+@functools.lru_cache(maxsize=1)
+def _context() -> ssl.SSLContext:
+    """TLS settings: the system's trusted roots and certifi's together.
+
+    Windows adds a root to its store only when a browser first needs it, so
+    Python, which reads the store as it is, could not verify about a fifth of
+    the catalogs STAC Index lists ("unable to get local issuer
+    certificate"). certifi's bundle is loaded on top; the system's own roots
+    (an organization's, say) are kept.
+    """
+    ctx = ssl.create_default_context()
+    try:
+        import certifi
+    except ImportError:  # pragma: no cover - certifi comes with requests, pyproj and rasterio
+        return ctx
+    ctx.load_verify_locations(cafile=certifi.where())
+    return ctx
+
+
+def _open(req, timeout=None):
+    return urllib.request.urlopen(req, timeout=timeout, context=_context())
+
+
 # Module-level bindings so tests can stand in for the network and the clock.
-_urlopen = urllib.request.urlopen
+_urlopen = _open
 _sleep = time.sleep
 
 
