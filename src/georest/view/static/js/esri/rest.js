@@ -118,15 +118,20 @@ export async function esriRequest(url, params = {}, opts = {}) {
   return body;
 }
 
+// make() once per key for the page's life; one that failed is asked again.
+function once(map, key, make) {
+  if (!map.has(key)) {
+    const pr = make();
+    map.set(key, pr);
+    pr.catch(() => map.get(key) === pr && map.delete(key));
+  }
+  return map.get(key);
+}
+
 // Service metadata (?f=json), asked once per URL for the page's life.
 const INFO = new Map();
 export function serviceInfo(url, opts = {}) {
-  if (!INFO.has(url)) {
-    const pr = esriRequest(url, {}, opts);
-    INFO.set(url, pr);
-    pr.catch(() => INFO.get(url) === pr && INFO.delete(url));
-  }
-  return INFO.get(url);
+  return once(INFO, url, () => esriRequest(url, {}, opts));
 }
 
 export function isWebMercator(sr) {
@@ -264,29 +269,63 @@ export function timeSteps(info, years = null) {
   return (years || []).map((y) => ({ label: String(y), time: yearSpan(y) }));
 }
 
+const yearFieldOf = (info) => ((info && info.fields) || []).find((f) => String(f.name).toLowerCase() === "year") || null;
+
 // The distinct catalog years of a time-enabled image service with no
 // interval (the `year` field, else the start time field as years), sorted;
-// null for anything else.
+// null for anything else. Asked once per service for the page's life: every
+// chart, the Sankey period editor and the timelapse share it.
+const YEARS = new Map();
 export async function catalogYears(url, info, opts = {}) {
   const ti = info && info.timeInfo;
   if (!ti || Number(ti.defaultTimeInterval) > 0 || !/\/ImageServer$/i.test(normalizeUrl(url))) return null;
-  const fields = info.fields || [];
-  const yearField = fields.find((f) => String(f.name).toLowerCase() === "year");
+  const yearField = yearFieldOf(info);
   const field = yearField ? yearField.name : ti.startTimeField;
   if (!field) return null;
-  const out = await esriRequest(normalizeUrl(url) + "/query", {
-    where: "1=1",
-    outFields: field,
-    returnDistinctValues: true,
-    returnGeometry: false,
-    orderByFields: field,
-  }, opts);
-  const years = new Set();
-  (out.features || []).forEach((f) => {
-    let v = f.attributes && f.attributes[field];
-    if (v === null || v === undefined) return;
-    if (!yearField) v = /^\d{8}$/.test(String(v)) ? Number(String(v).slice(0, 4)) : new Date(v).getUTCFullYear();
-    if (Number.isFinite(Number(v))) years.add(Number(v));
+  const u = normalizeUrl(url);
+  return once(YEARS, `${u} ${field}`, async () => {
+    const out = await esriRequest(u + "/query", {
+      where: "1=1",
+      outFields: field,
+      returnDistinctValues: true,
+      returnGeometry: false,
+      orderByFields: field,
+    }, opts);
+    const years = new Set();
+    (out.features || []).forEach((f) => {
+      let v = f.attributes && f.attributes[field];
+      if (v === null || v === undefined) return;
+      if (!yearField) v = /^\d{8}$/.test(String(v)) ? Number(String(v).slice(0, 4)) : new Date(v).getUTCFullYear();
+      if (Number.isFinite(Number(v))) years.add(Number(v));
+    });
+    return [...years].sort((a, b) => a - b);
+  }).then((ys) => ys.slice());
+}
+
+// An image service catalog's object ids by its `year` field, in one request
+// asked once per service: {byYear: Map year -> [object ids], complete}, where
+// complete is false when the service cut the answer short at its record
+// limit (or left an image's id out). null for a service with no year field.
+const ITEMS = new Map();
+export async function catalogItems(url, info, opts = {}) {
+  const yf = yearFieldOf(info);
+  if (!yf) return null;
+  const u = normalizeUrl(url);
+  const oid = (info && info.objectIdField) || (((info && info.fields) || []).find((f) => f.type === "esriFieldTypeOID") || {}).name || "OBJECTID";
+  return once(ITEMS, `${u} ${oid} ${yf.name}`, async () => {
+    const out = await esriRequest(u + "/query", { where: "1=1", outFields: `${oid},${yf.name}`, returnGeometry: false }, opts);
+    const idField = out.objectIdFieldName || oid;
+    const byYear = new Map();
+    let complete = !out.exceededTransferLimit;
+    (out.features || []).forEach((f) => {
+      const a = f.attributes || {};
+      const y = Number(a[yf.name]);
+      if (a[yf.name] === null || a[yf.name] === undefined || !Number.isFinite(y)) return;
+      // an image the answer does not name cannot be asked for
+      if (a[idField] === undefined || a[idField] === null) return void (complete = false);
+      if (!byYear.has(y)) byYear.set(y, []);
+      byYear.get(y).push(a[idField]);
+    });
+    return { byYear: new Map([...byYear.entries()].sort((a, b) => a[0] - b[0])), complete };
   });
-  return [...years].sort((a, b) => a - b);
 }
