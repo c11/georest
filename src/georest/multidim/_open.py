@@ -455,8 +455,7 @@ def _cached_store(url, storage_options):
                 data = await asyncio.shield(fut)
                 if data is None:
                     # as zarr's own get_ranges says so (zarr 3 runs on Python 3.11 and later)
-                    import builtins
-                    raise builtins.ExceptionGroup(f"No {key} in the store", [FileNotFoundError(key)])
+                    raise ExceptionGroup(f"No {key} in the store", [FileNotFoundError(key)])  # noqa: F821
                 yield [(i, _buffer(prototype, data))]
 
     return CachedStore(FsspecStore.from_url(url, storage_options=storage_options, read_only=True))
