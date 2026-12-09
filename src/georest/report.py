@@ -149,6 +149,8 @@ def _number(v: Any) -> tuple[str, bool]:
     if isinstance(v, float):
         if v != v:  # NaN
             return "", True
+        if v in (float("inf"), float("-inf")):   # an open-ended range's bound
+            return ("inf" if v > 0 else "-inf"), True
         if v == int(v) and abs(v) >= 1000:
             return f"{int(v):,}", True
         digits = 2 if abs(v) >= 1 or v == 0 else 4

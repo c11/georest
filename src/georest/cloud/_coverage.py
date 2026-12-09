@@ -51,19 +51,43 @@ def _get(row, key):
 
 
 def _polygons(geom):
-    """[[exterior ring, hole, ...], ...] for a GeoJSON Polygon or MultiPolygon,
-    or a [west, south, east, north] box."""
+    """[[exterior ring, hole, ...], ...] for a GeoJSON Polygon or MultiPolygon
+    (or a Feature, FeatureCollection or GeometryCollection of them, as
+    ``stac.search(intersects=...)`` takes), or a [west, south, east, north] box."""
     if isinstance(geom, (list, tuple)) and len(geom) >= 4 and all(isinstance(v, (int, float)) for v in geom[:4]):
         w, s, e, n = (float(v) for v in (geom[:4] if len(geom) == 4 else (geom[0], geom[1], geom[3], geom[4])))
         return [[[(w, s), (e, s), (e, n), (w, n), (w, s)]]]
     if isinstance(geom, dict):
-        if geom.get("type") == "Feature":
+        kind = geom.get("type")
+        if kind == "Feature":
             return _polygons(geom.get("geometry"))
-        if geom.get("type") == "Polygon":
+        if kind == "Polygon":
             return [geom["coordinates"]]
-        if geom.get("type") == "MultiPolygon":
+        if kind == "MultiPolygon":
             return list(geom["coordinates"])
+        if kind in ("FeatureCollection", "GeometryCollection"):
+            parts = geom.get("features") if kind == "FeatureCollection" else geom.get("geometries")
+            polys = [p for part in parts or [] if part
+                     for p in (_polygons(part) if _has_polygon(part) else [])]
+            if polys:
+                return polys
+            raise ValueError(f"An area is a [west, south, east, north] box or a GeoJSON polygon; "
+                             f"this {kind} holds no polygon.")
     raise ValueError(f"An area is a [west, south, east, north] box or a GeoJSON polygon; got {geom!r}.")
+
+
+def _has_polygon(geom) -> bool:
+    """Whether a Feature or geometry inside a collection is (or holds) a polygon;
+    points and lines in a collection are left out of an area."""
+    if not isinstance(geom, dict):
+        return False
+    kind = geom.get("type")
+    if kind == "Feature":
+        return _has_polygon(geom.get("geometry"))
+    if kind in ("FeatureCollection", "GeometryCollection"):
+        parts = geom.get("features") if kind == "FeatureCollection" else geom.get("geometries")
+        return any(_has_polygon(p) for p in parts or [])
+    return kind in ("Polygon", "MultiPolygon")
 
 
 def _inside(xs, ys, polygons):
@@ -101,7 +125,8 @@ def coverage(scenes, area, by: str = "day"):
     pandas Series indexed by the date label, in time order.
 
     ``scenes`` is a ``stac.search`` result (or a list of its rows); ``area``
-    a ``[west, south, east, north]`` box or a GeoJSON polygon, in degrees;
+    a ``[west, south, east, north]`` box or a GeoJSON polygon (a Feature or
+    FeatureCollection of them too, as ``stac.search`` takes), in degrees;
     ``by`` groups scenes as ``to_collection`` does ("day", "month", "year" or
     "time"). No pixels are read, so a footprint's edge counts as data.
 
