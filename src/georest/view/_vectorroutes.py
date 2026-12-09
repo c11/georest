@@ -40,7 +40,20 @@ def _oid(info) -> str:
 MAX_RECORDS = 2000
 
 _REGISTRY: dict = {}
+#: ids of layers whose map was cleared: their requests are answered at once
+_RETIRED: set = set()
 _LOCK = threading.Lock()
+#: what a cleared map's layer answers
+CLEARED = "This map was cleared (Map.clearMap), so its layer is no longer read; run its cell again to draw it."
+
+
+def retire(ids) -> None:
+    """Drop the sources of a cleared map's layers: their tiles still asked
+    for (an earlier map left open) are answered at once, not read."""
+    with _LOCK:
+        for sid in ids:
+            if _REGISTRY.pop(sid, None) is not None:
+                _RETIRED.add(sid)
 
 
 def register(source, drawing_info=None, name=None) -> str:
@@ -51,9 +64,15 @@ def register(source, drawing_info=None, name=None) -> str:
     return sid
 
 
+class Cleared(Exception):
+    """A cleared map's layer."""
+
+
 def _entry(sid):
     e = _REGISTRY.get(sid)
     if e is None:
+        if sid in _RETIRED:
+            raise Cleared()
         raise NotFound()
     return e
 
@@ -327,6 +346,8 @@ def handle(method, path, query_string, body=None):
             if len(parts) == 5 and parts[3] == "0" and parts[4] == "query":
                 return _json(query(sid, q))
         raise NotFound()
+    except Cleared:
+        return 200, json.dumps({"error": {"code": 410, "message": CLEARED}}).encode(), "application/json", dict(CORS)
     except NotFound:
         return 404, b"not found", "text/plain; charset=utf-8", dict(CORS)
     except (BadRequest, ValueError, KeyError, TypeError) as e:

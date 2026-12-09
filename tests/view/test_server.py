@@ -217,3 +217,47 @@ def test_the_server_queues_a_whole_maps_worth_of_tile_requests():
     5 connections refuses most of them while the first are read."""
     from georest.view._server import _HTTPServer
     assert _HTTPServer.request_queue_size >= 128
+
+
+def test_requests_are_answered_on_threads_the_server_keeps(srv, monkeypatch):
+    # On Windows a thread that ends while GDAL reads on another can deadlock the
+    # process (the loader lock): a server that made a thread per request stopped
+    # answering at all, its next map included, after a map of remote vector tiles
+    import threading
+
+    from georest.view import _vectorroutes
+    seen = []
+
+    def handle(method, path, query, body=None):
+        seen.append(threading.current_thread())
+        return 200, b"{}", "application/json", {}
+    monkeypatch.setattr(_vectorroutes, "handle", handle)
+    for _ in range(3 * _server._HTTPServer.workers):
+        assert get(srv.base + "/vector/x/FeatureServer/0/query?f=json")[0] == 200
+    assert len(set(seen)) <= _server._HTTPServer.workers
+    assert all(t.is_alive() for t in set(seen))
+
+
+def test_a_page_is_answered_while_tiles_are_slow(srv, monkeypatch):
+    import threading
+    import time
+
+    from georest.view import _vectorroutes
+    release = threading.Event()
+
+    def slow(method, path, query, body=None):
+        release.wait(20)
+        return 200, b"{}", "application/json", {}
+    monkeypatch.setattr(_vectorroutes, "handle", slow)
+    url = srv.url_for(new_document())
+    waiting = [threading.Thread(target=get, args=(srv.base + "/vector/x/FeatureServer/0/query",)) for _ in range(12)]
+    for t in waiting:
+        t.start()
+    time.sleep(0.3)
+    t0 = time.time()
+    status = get(url.split("?doc=")[0].replace("/geoview/geoview.html", "") + url.split("?doc=")[1])[0]
+    took = time.time() - t0
+    release.set()
+    for t in waiting:
+        t.join()
+    assert status == 200 and took < 2

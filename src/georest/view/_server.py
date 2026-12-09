@@ -146,18 +146,58 @@ def forward(url: str, method: str, body: bytes | None, headers: dict, token: str
     raise ProxyRefused("too many redirects")
 
 
-class _HTTPServer(http.server.ThreadingHTTPServer):
+class _HTTPServer(http.server.HTTPServer):
+    """An HTTP server whose requests are answered by a fixed set of worker
+    threads, kept for the server's life.
+
+    Not a thread per request (ThreadingHTTPServer): on Windows a thread that
+    ends while GDAL reads on another can deadlock the process on the loader
+    lock, and the server then never starts the thread for its next request,
+    the next map's page included."""
     # Never share a port: on Windows SO_REUSEADDR lets a second server bind a
     # port already in use, so ask for the port exclusively instead.
     allow_reuse_address = False
     # a map asks for many tiles at once (a 3D view, a hundred); Python's default
     # queue of 5 refuses the rest while the first are read
     request_queue_size = 256
+    #: the worker threads; a browser opens at most six connections to one
+    #: server, so pages and documents are answered while every tile is slow
+    workers = 32
+    daemon_threads = True
 
     def server_bind(self):
         if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         super().server_bind()
+
+    def server_activate(self):
+        import queue
+        super().server_activate()
+        self._requests = queue.SimpleQueue()
+        self._workers = [threading.Thread(target=self._work, name=f"geoview-worker-{i}", daemon=True)
+                         for i in range(self.workers)]
+        for t in self._workers:
+            t.start()
+
+    def process_request(self, request, client_address):
+        self._requests.put((request, client_address))
+
+    def _work(self):
+        while True:
+            request, client_address = self._requests.get()
+            if request is None:
+                return
+            try:
+                self.finish_request(request, client_address)
+            except Exception:  # noqa: BLE001 - one bad request does not end the worker
+                self.handle_error(request, client_address)
+            finally:
+                self.shutdown_request(request)
+
+    def server_close(self):
+        super().server_close()
+        for _ in getattr(self, "_workers", []):
+            self._requests.put((None, None))
 
 
 class ViewServer:
@@ -222,6 +262,10 @@ def _static_path(rel: str):
 
 def _handler_for(server: ViewServer):
     class Handler(http.server.BaseHTTPRequestHandler):
+        # a connection that sends nothing (a browser opens some ahead of need)
+        # gives its worker back after this many seconds
+        timeout = 30
+
         def log_message(self, *a):
             pass
 
