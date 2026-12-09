@@ -178,7 +178,9 @@ function ringArea(ring) {
 const isClockwise = (ring) => ringArea(ring) < 0;
 
 // Esri JSON geometry to GeoJSON. Polygon rings: a clockwise ring starts a
-// polygon, counterclockwise rings that follow are its holes (Esri JSON's rule).
+// polygon, counterclockwise rings that follow are its holes (Esri JSON's rule);
+// they come out in GeoJSON's winding (RFC 7946): outer rings counterclockwise,
+// holes clockwise.
 export function toGeoJSON(g) {
   if (!g) return null;
   if (typeof g.x === "number" && typeof g.y === "number") return { type: "Point", coordinates: [g.x, g.y] };
@@ -196,6 +198,7 @@ export function toGeoJSON(g) {
       else polys[polys.length - 1].push(ring);
     });
     if (!polys.length) return null;
+    polys.forEach((p) => p.forEach((ring, i) => isClockwise(ring) === (i === 0) && ring.reverse()));
     return polys.length === 1 ? { type: "Polygon", coordinates: polys[0] } : { type: "MultiPolygon", coordinates: polys };
   }
   if (typeof g.xmin === "number") {

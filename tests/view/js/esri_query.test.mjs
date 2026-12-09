@@ -22,7 +22,7 @@ test("identifyMap asks the visible sublayers within 8 pixels in this view", asyn
   assert.equal(p.imageDisplay, "800,600,96");
   assert.equal(p.mapExtent, "-105.08,40.58,-105.056,40.596");
   assert.equal(p.sr, "4326");
-  assert.equal(p.returnGeometry, "false");
+  assert.equal(p.returnGeometry, "true");
   assert.deepEqual(JSON.parse(p.geometry), { x: -105.068, y: 40.59, spatialReference: { wkid: 4326 } });
   const hits = response("nfhl_identify").results;
   assert.equal(rs.length, hits.length);
@@ -127,4 +127,84 @@ test("the values over time are colored by class, even when a swatch has no color
   assert.ok(cc, "class colors on the line");
   const y = s.data.series[0].y;
   y.forEach((v, i) => assert.equal(cc[i], v === 3 ? null : colors[v - 1].color, `value ${v}`));
+});
+
+// The Query tool's halo: what identify hits on a map or tile service is
+// outlined on the map, as a feature layer's hits are.
+const CW_SQUARE = [[-105.07, 40.585], [-105.07, 40.595], [-105.06, 40.595], [-105.06, 40.585], [-105.07, 40.585]]; // Esri outer ring
+const CCW_HOLE = [[-105.068, 40.588], [-105.062, 40.588], [-105.062, 40.592], [-105.068, 40.592], [-105.068, 40.588]];
+const twiceArea = (ring) => ring.reduce((a, [x, y], i) => {
+  const [x2, y2] = ring[(i + 1) % ring.length];
+  return a + (x * y2 - x2 * y);
+}, 0);
+const withGeometry = () => {
+  const r = response("nfhl_identify");
+  return { ...r, results: r.results.map((h) => ({ ...h, geometryType: "esriGeometryPolygon", geometry: { rings: [CW_SQUARE, CCW_HOLE], spatialReference: { wkid: 4326 } } })) };
+};
+
+test("identifyMap asks for geometry in WGS84, generalized to about a screen pixel", async () => {
+  const fetch = fakeFetch([[NFHL + "/identify", withGeometry()]]);
+  await identifyMap(NFHL, ZONE, VIEW, { layers: "show:28" }, { fetch, info: response("nfhl_info"), layer: LAYER, onVectors: () => {} });
+  const p = fetch.calls[0].params;
+  assert.equal(p.returnGeometry, "true");
+  assert.equal(p.sr, "4326");
+  const px = (VIEW.bounds.east - VIEW.bounds.west) / VIEW.width;
+  assert.ok(Math.abs(Number(p.maxAllowableOffset) - px) < px * 1e-6, p.maxAllowableOffset);
+});
+
+test("identifyMap sends the features it hits to onVectors as GeoJSON, rings in GeoJSON winding", async () => {
+  const fetch = fakeFetch([[NFHL + "/identify", withGeometry()]]);
+  const got = [];
+  const rs = await identifyMap(NFHL, ZONE, VIEW, { layers: "show:28" }, { fetch, info: response("nfhl_info"), layer: LAYER, onVectors: (v) => got.push(v) });
+  assert.equal(got.length, 1);
+  const fc = got[0];
+  assert.equal(fc.type, "FeatureCollection");
+  assert.equal(fc.features.length, response("nfhl_identify").results.length);
+  const g = fc.features[0].geometry;
+  assert.equal(g.type, "Polygon");
+  assert.equal(g.coordinates.length, 2, "outer ring and hole");
+  assert.ok(twiceArea(g.coordinates[0]) > 0, "outer ring counterclockwise");
+  assert.ok(twiceArea(g.coordinates[1]) < 0, "hole clockwise");
+  assert.equal(fc.features[0].properties.FLD_ZONE, "AE");
+  // the cards are what they were without geometry
+  const plain = await identifyMap(NFHL, ZONE, VIEW, { layers: "show:28" }, { fetch: fakeFetch([[NFHL + "/identify", "nfhl_identify"]]), info: response("nfhl_info"), layer: LAYER });
+  assert.deepEqual(rs, plain);
+});
+
+test("identifyMap with no geometry in the answer sends nothing to onVectors", async () => {
+  const got = [];
+  await identifyMap(NFHL, ZONE, VIEW, {}, { fetch: fakeFetch([[NFHL + "/identify", "nfhl_identify"]]), info: response("nfhl_info"), layer: LAYER, onVectors: (v) => got.push(v) });
+  await identifyMap(NFHL, ZONE, VIEW, {}, { fetch: fakeFetch([[() => true, { results: [] }]]), info: response("nfhl_info"), layer: LAYER, onVectors: (v) => got.push(v) });
+  assert.deepEqual(got, []);
+});
+
+test("Query on a map service outlines what it hit (queryPoint onVectors)", async () => {
+  const layers = [{ id: "a", name: "Flood", kind: "esri.map", item: NFHL, visible: true, queryable: true, viz: {} }];
+  const fetch = fakeFetch([[NFHL, "nfhl_info"], [NFHL + "/identify", withGeometry()]]);
+  const vectors = [];
+  const rs = await queryPoint(engineFor(layers), layers, ZONE, {}, { fetch, view: VIEW, onVectors: (v) => vectors.push(v) });
+  assert.equal(rs.length, response("nfhl_identify").results.length);
+  assert.equal(vectors.length, 1);
+  assert.equal(vectors[0].features[0].geometry.type, "Polygon");
+});
+
+test("Query on a tile service outlines what the map service behind it hit", async () => {
+  const layers = [{ id: "t", name: "Topo", kind: "esri.tile", item: TOPO, visible: true, queryable: true, viz: {} }];
+  const hits = response("topo_identify");
+  const answer = { ...hits, results: hits.results.slice(0, 2).map((h) => ({ ...h, geometry: { x: -105.068, y: 40.59, spatialReference: { wkid: 4326 } } })) };
+  const fetch = fakeFetch([[TOPO, "topo_info"], [TOPO + "/identify", answer]]);
+  const vectors = [];
+  await queryPoint(engineFor(layers), layers, ZONE, {}, { fetch, view: VIEW, onVectors: (v) => vectors.push(v) });
+  assert.equal(vectors.length, 1);
+  assert.deepEqual(vectors[0].features[0].geometry, { type: "Point", coordinates: [-105.068, 40.59] });
+});
+
+test("Query on an image service asks for no geometry and outlines nothing", async () => {
+  const layers = [{ id: "i", name: "LCMS", kind: "esri.image", item: LCMS, visible: true, queryable: true, viz: {} }];
+  const fetch = fakeFetch([[LCMS, "lcms_info"], [LCMS + "/identify", "lcms_identify"], [() => true, { layers: [] }]]);
+  const vectors = [];
+  await queryPoint(engineFor(layers), layers, ZONE, {}, { fetch, view: VIEW, onVectors: (v) => vectors.push(v) });
+  const id = fetch.calls.find((c) => c.base === LCMS + "/identify");
+  assert.equal(id.params.returnGeometry, "false");
+  assert.deepEqual(vectors, []);
 });

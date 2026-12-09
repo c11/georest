@@ -1,7 +1,7 @@
 // The Query tool on ArcGIS map, tile and image services, as the ArcGIS JS
 // API's popups ask them: identify at the clicked point, within geoView's point
 // tolerance in screen pixels. Answers become geoView's own result cards.
-import { esriRequest } from "./rest.js";
+import { esriRequest, toGeoJSON } from "./rest.js";
 import { layerChoice } from "./legend.js";
 import { tableResults, imageResult, seriesResult, POINT_TOLERANCE_PX } from "../engine/query.js";
 
@@ -14,11 +14,22 @@ function identifyLayers(info, spec) {
   return ids.length ? "visible:" + ids.join(",") : "visible";
 }
 
-// identifyMap(url, point, view, esriOpts, {fetch, info, layer, precision})
-// -> result cards: one attribute table per feature hit.
+// One screen pixel of the view, in degrees: how far identify may generalize
+// the shapes it returns (an outline drawn on the map needs no more).
+function pixelDegrees(view) {
+  const b = view.bounds;
+  const span = b.east >= b.west ? b.east - b.west : b.east + 360 - b.west;
+  const px = span / Math.max(1, view.width);
+  return px > 0 && Number.isFinite(px) ? px : null;
+}
+
+// identifyMap(url, point, view, esriOpts, {fetch, info, layer, precision, onVectors})
+// -> result cards: one attribute table per feature hit. The features' shapes,
+// in WGS84 GeoJSON, go to onVectors (the Query tool's outline of what was hit).
 export async function identifyMap(url, point, view, esriOpts = {}, opts = {}) {
   const o = esriOpts || {};
   const b = view.bounds;
+  const offset = pixelDegrees(view);
   const params = {
     geometry: pointGeometry(point),
     geometryType: "esriGeometryPoint",
@@ -27,12 +38,17 @@ export async function identifyMap(url, point, view, esriOpts = {}, opts = {}) {
     tolerance: POINT_TOLERANCE_PX,
     mapExtent: [b.west, b.south, b.east, b.north].join(","),
     imageDisplay: `${Math.round(view.width)},${Math.round(view.height)},96`,
-    returnGeometry: false,
+    returnGeometry: true,
   };
+  if (offset) params.maxAllowableOffset = offset;
   if (Array.isArray(o.time) && o.time.length === 2) params.time = o.time.join(",");
   const out = await esriRequest(url + "/identify", params, { fetch: opts.fetch, signal: opts.signal });
   const layer = opts.layer;
   const hits = out.results || [];
+  const features = hits
+    .map((h) => ({ type: "Feature", properties: h.attributes || {}, geometry: toGeoJSON(h.geometry) }))
+    .filter((f) => f.geometry);
+  if (features.length && opts.onVectors) opts.onVectors({ type: "FeatureCollection", features });
   if (!hits.length) return tableResults(layer, { features: [] }, point, opts.precision);
   return hits.map((h, i) => {
     const r = tableResults(layer, { features: [{ properties: h.attributes || {} }] }, point, opts.precision)[0];
