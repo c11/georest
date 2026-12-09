@@ -141,6 +141,7 @@ def _files_of(doc):
         rows.append({"key": key, "href": href, "type": a.get("type"), "opens_as": opens_as({**a, "href": href})})
     df = pd.DataFrame(rows, columns=["key", "href", "type", "opens_as"])
     df.attrs["assets"] = doc.get("assets") or {}
+    df.attrs["properties"] = doc.get("properties") or {}
     return df
 
 
@@ -200,6 +201,10 @@ def _open_one(catalog, collection, files, key, coll_doc):
     # a file that stores integers (hundredths of a degree) and says how to
     # read them only in the catalog
     scale, offset = _linear(key, (files.attrs.get("assets") or {}).get(key), coll_doc)
+    if (files.attrs.get("properties") or {}).get("earthsearch:boa_offset_applied") is True:
+        # Earth Search's Sentinel-2 L2A from baseline 04.00 on: the offset its
+        # raster:bands lists was already taken off the file's numbers
+        offset = None
     if catalog is None:
         src = COGSource(href, scale=scale, offset=offset)
     else:

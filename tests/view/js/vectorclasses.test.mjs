@@ -51,3 +51,57 @@ test("colorProperty colors each feature by a number along a palette (carbon per 
   // a comma-separated palette, as geeViz takes it
   assert.equal(classStyler({ colorProperty: "t", min: 0, max: 1, palette: "ff0000,0000ff" })({ props: { t: 1 } }, 8, {}).strokeColor, "#0000ff");
 });
+
+// styles (with styleProperty, else the classProperty): a look of its own for
+// some values of a field, over the class or ramp color, so one layer can show
+// what used to take a layer per class (counties too uncertain to report
+// outlined in orange, counties with none drawn as an outline only).
+test("styles give some values of a field their own stroke and fill, over the class color", () => {
+  const viz = {
+    classProperty: "forest land class",
+    class_values: ["under 250,000 acres", "Too uncertain to report", "No forest land sampled"],
+    class_palette: ["edf8e9", "d9480f", "bdbdbd"],
+    styles: {
+      "under 250,000 acres": { strokeColor: "555555" },
+      "Too uncertain to report": { strokeWeight: 3, fillOpacity: 0.25 },
+      "No forest land sampled": { strokeColor: "#555555", fillOpacity: 0 },
+    },
+  };
+  const styleFor = classStyler(viz);
+  const base = { strokeColor: "#9e9e9e", strokeWeight: 1, strokeOpacity: 1, fillOpacity: 0.8 };
+  const low = styleFor({ props: { "forest land class": "under 250,000 acres" } }, 8, base);
+  assert.equal(low.fillColor, "#edf8e9");
+  assert.equal(low.strokeColor, "#555555");
+  assert.equal(low.fillOpacity, 0.8);
+  const shaky = styleFor({ props: { "forest land class": "Too uncertain to report" } }, 8, base);
+  assert.equal(shaky.strokeColor, "#d9480f");
+  assert.equal(shaky.strokeWeight, 3);
+  assert.equal(shaky.fillOpacity, 0.25);
+  const none = styleFor({ props: { "forest land class": "No forest land sampled" } }, 8, base);
+  assert.equal(none.strokeColor, "#555555");
+  assert.equal(none.fillOpacity, 0);
+  assert.equal(styleFor({ props: { "forest land class": "Too uncertain to report" } }, 9, base), shaky); // cached
+  // the opacity slider fades a value's own opacities with the layer's
+  const faded = styleFor({ props: { "forest land class": "Too uncertain to report" } }, 8, { ...base, strokeOpacity: 0.5, fillOpacity: 0.5 });
+  assert.equal(faded.fillOpacity, 0.125);
+  assert.equal(faded.strokeOpacity, 0.5);
+});
+
+test("styles on another field than the colors: a ramp of numbers, with unreportable counties outlined", () => {
+  const viz = { colorProperty: "tons", min: 0, max: 100, palette: ["000000", "ffffff"],
+    styleProperty: "reportable", styles: { no: { strokeColor: "d62728", strokeWeight: 3 }, false: { strokeWeight: 5 } } };
+  const styleFor = classStyler(viz);
+  const base = { strokeColor: "#555555", strokeWeight: 1 };
+  const bad = styleFor({ props: { tons: 100, reportable: "no" } }, 8, base);
+  assert.equal(bad.fillColor, "#ffffff");
+  assert.equal(bad.strokeColor, "#d62728");
+  assert.equal(bad.strokeWeight, 3);
+  const good = styleFor({ props: { tons: 100, reportable: "yes" } }, 8, base);
+  assert.equal(good.strokeColor, "#ffffff");
+  assert.equal(good.strokeWeight, 1);
+  assert.equal(styleFor({ props: { tons: 0, reportable: false } }, 8, base).strokeWeight, 5); // a boolean's text
+  // with no colors at all, styles alone
+  const only = classStyler({ styleProperty: "kind", styles: { gage: { strokeColor: "d9480f", strokeWeight: 9 } } });
+  assert.equal(only({ props: { kind: "gage" } }, 8, base).strokeWeight, 9);
+  assert.equal(only({ props: { kind: "site" } }, 8, base), base);
+});
