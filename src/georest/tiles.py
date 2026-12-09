@@ -155,6 +155,19 @@ def _range(text: str | None) -> tuple[float, float] | None:
     return low, high
 
 
+def _label_number(text: str | None) -> float | None:
+    """The number a legend's end label gives: "1.0", or an open end such as
+    "< 200.0" or "≥ 350.0" (GIBS's labels for the bins that catch everything
+    below and above the ramp, whose own edges are not the ramp's range)."""
+    if text is None:
+        return None
+    v = _number(text)
+    if v is not None:
+        return v
+    m = re.fullmatch(r"\s*(?:<|>|≤|≥|<=|>=)?\s*(-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)\s*[^\d\s]*\s*", str(text))
+    return float(m.group(1)) if m else None
+
+
 def _plain(v: float) -> float | int:
     return int(v) if float(v).is_integer() else v
 
@@ -201,8 +214,8 @@ def _colormap(url: str) -> dict:
         if not palette:
             continue
         out["palette"] = palette
-        low = _number(legend.get("minLabel")) if legend is not None else None
-        high = _number(legend.get("maxLabel")) if legend is not None else None
+        low = _label_number(legend.get("minLabel")) if legend is not None else None
+        high = _label_number(legend.get("maxLabel")) if legend is not None else None
         low = low if low is not None else (min(lows) if lows else None)
         high = high if high is not None else (max(highs) if highs else None)
         if low is not None and high is not None:
