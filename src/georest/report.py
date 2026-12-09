@@ -15,11 +15,16 @@ handful of results worth keeping and hand the page to someone else::
 
 Text takes a small part of Markdown: paragraphs, ``#`` headings, ``-``
 lists, ``**bold**``, ``*italic*``, `` `code` `` and ``[links](url)``.
-Charts load Plotly once from its CDN; a map is the viewer's own page, with
-its tiles inline, in a frame. The page works offline except for those two
-scripts. A map draws on Google Maps, whose key allows named sites (localhost
+Charts load Plotly once from its CDN. A map is the viewer's own page in a
+frame, carrying its tiles and this georest's viewer (its scripts, styles
+and logos) inline, so it draws the same whichever georest release is on the
+CDN and whatever GEOREST_VIEW_ASSETS says. What still loads from the web is
+the libraries: Plotly, and for a map Google Maps, d3 and Bootstrap's
+styles. A map draws on Google Maps, whose key allows named sites (localhost
 and georest.io for the key geoView ships with): open the report from a web
-server, not from a file, to see it.
+server, not from a file, to see it. In a notebook, the report shows itself
+in a frame (its ``_repr_html_``), so ``display(r)`` or ending a cell with
+``r`` shows the page as saved.
 
 Copyright 2026 Ryan Rock and Ian Housman
 
@@ -229,13 +234,20 @@ class Report:
         return self
 
     def map(self, m: Any, caption: str = "", *, height: int = 560, tile_budget: int | None = None) -> Report:
-        """A georest.view (or geeViz) Map as it is now, in a frame, with its tiles inline.
+        """A georest.view Map as it is now, in a frame, with its tiles and
+        georest's viewer inline (whatever GEOREST_VIEW_ASSETS says).
 
         ``tile_budget`` caps the raster tiles baked into the page (see the
         map's ``export_html``): lower it when a fine raster (lidar at a
         meter or two) makes the page too large."""
+        from .view._page import self_contained
+
         page = (m.export_html(inline=True) if tile_budget is None
                 else m.export_html(inline=True, tile_budget=int(tile_budget)))
+        # the viewer goes with the map: the one on jsDelivr is the release's,
+        # which a development copy is ahead of and an older release cannot
+        # draw baked tiles with
+        page = self_contained(page)
         cap = f"<figcaption>{_inline(caption)}</figcaption>" if caption else ""
         # The page rides along as JSON ("<" escaped, so nothing in it can end
         # the script) and is framed from a blob URL: a srcdoc frame's address
@@ -281,5 +293,8 @@ class Report:
         p.write_text(self.html(), encoding="utf-8")
         return p
 
-    def _repr_html_(self) -> str:
-        return self.html()
+    def _repr_html_(self, height: int = 800) -> str:
+        """The page in a frame of its own: inline, its styles would restyle the
+        whole notebook."""
+        return (f'<iframe srcdoc="{_html.escape(self.html(), quote=True)}" title="{_html.escape(self.title)}" '
+                f'style="width:100%;height:{int(height)}px;border:1px solid #d9ded9"></iframe>')

@@ -1481,8 +1481,11 @@ class mapper:
 
     def export_html(self, filename=None, asset_base=None, title=None, inline=False, tile_budget=None):
         """A page that carries the map: the viewer's files from ``asset_base``
-        (default: jsDelivr at this georest release). Written to ``filename``
-        when given. Secured layers need the local server or the geeViz agent.
+        (default: jsDelivr at this georest release), or the viewer itself
+        inline with ``asset_base="inline"`` (about 1.3 MB more, and it draws
+        with this copy's viewer whatever is released). Written to
+        ``filename`` when given. Secured layers need the local server or the
+        geeViz agent.
 
         COG layers are baked: their tiles go in a ``<name>_tiles/`` folder
         beside ``filename``, or inline as data URIs with ``inline=True`` (and
@@ -1499,7 +1502,11 @@ class mapper:
             from ._bake import COG_TILE_BUDGET, bake
             doc = bake(doc, filename, inline=inline,
                        tile_budget=COG_TILE_BUDGET if tile_budget is None else int(tile_budget))
-        html = page_html(doc, asset_base or cdn_base(), self._key())
+        if asset_base == "inline":
+            from ._page import self_contained
+            html = self_contained(page_html(doc, cdn_base(), self._key()))
+        else:
+            html = page_html(doc, asset_base or cdn_base(), self._key())
         if filename:
             with open(filename, "w", encoding="utf-8") as f:
                 f.write(html)
