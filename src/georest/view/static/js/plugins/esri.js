@@ -149,8 +149,9 @@ export const esriPlugin = {
     const info = await serviceInfo(url, { fetch: qctx.fetch });
     const common = { fetch: qctx.fetch, info, layer, precision: qctx.query && qctx.query.precision };
     if (serviceKind(url, info, opts) === "esri.feature") return queryFeatures(target, layer, point, qctx, common);
+    // an image service answers with pixel values: no shapes to outline
     if (/\/ImageServer$/i.test(url)) return identifyImage(url, point, opts, layer.legend, common);
-    return identifyMap(url, point, qctx.view || viewAround(point), opts, common);
+    return identifyMap(url, point, qctx.view || viewAround(point), opts, { ...common, onVectors: qctx.onVectors });
   },
   // The service's legend (/legend), once it is drawn; its swatches' colors
   // are read for charts and query cards.

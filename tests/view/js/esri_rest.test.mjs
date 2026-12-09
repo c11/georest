@@ -118,6 +118,20 @@ test("toGeoJSON puts counterclockwise rings in the polygon before them as holes"
   assert.equal(two.type, "MultiPolygon");
 });
 
+test("toGeoJSON writes rings in GeoJSON winding: outer counterclockwise, holes clockwise", () => {
+  const outer = [[0, 0], [0, 10], [10, 10], [10, 0], [0, 0]]; // clockwise, Esri's outer ring
+  const hole = [[2, 2], [8, 2], [8, 8], [2, 8], [2, 2]]; // counterclockwise, Esri's hole
+  const area2 = (ring) => ring.reduce((a, [x, y], i) => {
+    const [x2, y2] = ring[(i + 1) % ring.length];
+    return a + (x * y2 - x2 * y);
+  }, 0);
+  const g = toGeoJSON({ rings: [outer, hole] });
+  assert.ok(area2(g.coordinates[0]) > 0, "outer counterclockwise");
+  assert.ok(area2(g.coordinates[1]) < 0, "hole clockwise");
+  const m = toGeoJSON({ rings: [outer, outer.map(([x, y]) => [x + 20, y])] });
+  m.coordinates.forEach((p) => assert.ok(area2(p[0]) > 0));
+});
+
 const signedArea = (ring) => ring.reduce((a, [x, y], i) => {
   const [x2, y2] = ring[(i + 1) % ring.length];
   return a + (x * y2 - x2 * y);
