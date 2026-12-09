@@ -57,7 +57,7 @@ function chartFigure(r, settings, big) {
   const line = token("--dz-line");
   const fontSize = settings.yLabelFontSize || 10;
   const traces = [];
-  d.series.forEach((s) => {
+  d.series.forEach((s, i) => {
     const name = (String(s.name).slice(0, 50).match(/.{1,15}/g) || [s.name]).join("<br>");
     const y = s.y.map(round);
     const base = {
@@ -66,6 +66,9 @@ function chartFigure(r, settings, big) {
       customdata: s.labels.map((l) => (l === null ? "" : l)),
       hovertemplate: s.labels.some((l) => l !== null) ? (d.classAxis ? "%{x}<br>%{customdata}<extra></extra>" : "%{x}<br>%{customdata} (%{y})<extra></extra>") : "%{x}<br>%{y}<extra></extra>",
       name,
+      // a series' markers and its colored steps are one legend entry: a
+      // click hides them together
+      legendgroup: "s" + i,
     };
     if (!s.classColors) {
       traces.push({ ...base, mode: "lines+markers", line: { color: s.color || undefined, width: 1 }, marker: { size: 6 } });
@@ -73,7 +76,7 @@ function chartFigure(r, settings, big) {
     }
     // Thematic: each point in its class's color, and the line held as a step in
     // the class of the year it starts from, so the line's color is the class.
-    traces.push(...classSegments(d.x, y, s.classColors, mute));
+    traces.push(...classSegments(d.x, y, s.classColors, mute, base.legendgroup));
     traces.push({ ...base, mode: "markers", marker: { size: 7, color: s.classColors.map((c) => c || mute), line: { width: 1, color: token("--dz-solid") } } });
   });
   let yaxis = { tickfont: { size: fontSize, color: mute }, gridcolor: line, zerolinecolor: line, automargin: true, title: d.yLabel ? { text: d.yLabel, font: { size: 12 } } : undefined };
@@ -111,7 +114,10 @@ export function seriesLegend(count, fontSize) {
   if (count < 2) return { showlegend: false, room: 0 };
   return {
     showlegend: true,
-    legend: { orientation: "h", x: 0, xanchor: "left", y: 1.02, yanchor: "bottom", font: { size: fontSize } },
+    // a click hides or shows a line, a double click shows only it (again: all);
+    // uirevision keeps that through a redraw (a theme or settings change)
+    legend: { orientation: "h", x: 0, xanchor: "left", y: 1.02, yanchor: "bottom", font: { size: fontSize },
+      itemclick: "toggle", itemdoubleclick: "toggleothers", uirevision: "series" },
     room: 28,
   };
 }
@@ -119,7 +125,7 @@ export function seriesLegend(count, fontSize) {
 // Step-line traces for a thematic series: one trace per run of points that
 // share a class color, each held level until the next point (hv), drawn under
 // the markers, without hover or legend entries.
-export function classSegments(x, y, colors, fallback) {
+export function classSegments(x, y, colors, fallback, group) {
   const out = [];
   let run = null;
   for (let i = 0; i < y.length - 1; i++) {
@@ -136,7 +142,7 @@ export function classSegments(x, y, colors, fallback) {
     run.ys.push(y[i + 1]);
     run.end = i + 1;
   }
-  return out.map((r) => ({ x: r.xs, y: r.ys, mode: "lines", line: { color: r.color, width: 2, shape: "hv" }, hoverinfo: "skip", showlegend: false }));
+  return out.map((r) => ({ x: r.xs, y: r.ys, mode: "lines", line: { color: r.color, width: 2, shape: "hv" }, hoverinfo: "skip", showlegend: false, legendgroup: group }));
 }
 
 function plot(chartEl, r, settings, big) {

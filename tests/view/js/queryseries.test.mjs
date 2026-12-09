@@ -66,3 +66,16 @@ test("several lines get a legend above the chart, with room made for it", () => 
   assert.ok(many.room > 0, "the card grows to hold it");
   assert.deepEqual(seriesLegend(1, 10), { showlegend: false, room: 0 });
 });
+
+test("a query chart's legend toggles a line on click and shows only it on double click, kept across redraws", () => {
+  const { legend } = seriesLegend(3, 10);
+  assert.equal(legend.itemclick, "toggle");
+  assert.equal(legend.itemdoubleclick, "toggleothers");
+  assert.ok(legend.uirevision, "a redraw (theme, settings) keeps which lines are hidden");
+});
+
+test("a thematic line's colored steps belong to its legend entry, so they hide with it", () => {
+  const segs = classSegments(["a", "b", "c"], [1, 3, 3], ["#0a0", "#cc0", "#cc0"], "#888", "s1");
+  assert.ok(segs.length > 0);
+  segs.forEach((s) => assert.equal(s.legendgroup, "s1"));
+});

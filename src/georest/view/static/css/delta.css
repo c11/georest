@@ -200,6 +200,8 @@ table.kv tr + tr { border-top: 1px solid var(--dz-line); }
 .legend-mini { display: flex; flex-wrap: wrap; gap: 3px 10px; font-size: 11px; color: var(--dz-mute); margin-top: 6px; }
 .legend-mini span { display: flex; align-items: center; gap: 4px; overflow-wrap: anywhere; }
 .legend-mini i { width: 9px; height: 9px; border-radius: 2px; display: inline-block; flex: none; box-shadow: inset 0 0 0 1px var(--dz-swatch-edge); }
+.legend-mini .legend-pick { cursor: pointer; user-select: none; }
+.legend-mini .legend-pick.off { opacity: 0.4; }
 .sankey-wrap { position: relative; width: 100%; margin-top: 6px; }
 .sankey-wrap svg { width: 100%; height: auto; display: block; }
 .sankey-wrap.big { width: min(900px, calc(100vw - 80px)); }

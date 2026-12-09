@@ -77,6 +77,7 @@ export function chartFigure(r, theme, chartSettings = {}, opts = {}) {
       stackgroup: stack ? 0 : undefined,
       type: bar ? "bar" : undefined,
       mode: "lines+markers",
+      visible: opts.hidden && opts.hidden.has(c) ? "legendonly" : true,
       name: plotName(c, st.chartLabelMaxLength, st.chartLabelMaxWidth),
       hovertemplate: "%{x}<br>%{fullData.name}: %{y}<extra></extra>",
       line: { color: colors[i], width: 1.5 },
@@ -122,7 +123,25 @@ export function chartFigure(r, theme, chartSettings = {}, opts = {}) {
 // names its classes on its axis: no legend.
 export const needsLegend = (r) => !!(r && r.data && r.data.isCollection);
 
-function legendEl(r, theme) {
+// Which lines are hidden after a click on the legend entry `name`: a click
+// hides or shows that line; a double click shows only it, or, when it is
+// already the only one shown, shows them all (as Plotly's own legend does).
+export function legendClick(hidden, names, name, double) {
+  const next = new Set(hidden);
+  if (!double) {
+    if (next.has(name)) next.delete(name);
+    else next.add(name);
+    return next;
+  }
+  const onlyShown = names.every((n) => (n === name) !== next.has(n));
+  if (onlyShown) return new Set();
+  return new Set(names.filter((n) => n !== name));
+}
+
+// A double click is two clicks first: a click waits this long for a second.
+const DOUBLE_CLICK_MS = 250;
+
+function legendEl(r, theme, hidden, onPick) {
   const d = r.data;
   const names = d.isCollection ? d.columns : barData(r).rawNames;
   const colors = fill(d.isCollection ? d.colors : barData(r).colors, theme);
@@ -133,6 +152,19 @@ function legendEl(r, theme) {
     const sw = document.createElement("i");
     sw.style.background = colors[i];
     s.append(sw, document.createTextNode(String(n)));
+    if (d.isCollection && onPick) {
+      s.className = hidden.has(n) ? "legend-pick off" : "legend-pick";
+      s.title = "Click to hide or show; double click to show only this";
+      let timer = null;
+      s.addEventListener("click", (e) => {
+        if (e.detail > 1) return; // the double click handles it
+        timer = setTimeout(() => onPick(n, false), DOUBLE_CLICK_MS);
+      });
+      s.addEventListener("dblclick", () => {
+        clearTimeout(timer);
+        onPick(n, true);
+      });
+    }
     box.appendChild(s);
   });
   return box;
@@ -147,14 +179,23 @@ export function renderChart(el, r, theme, chartSettings = {}, opts = {}) {
     plotEl.className = "achart-plot";
     el.replaceChildren(plotEl);
   }
-  const { traces, layout, config } = chartFigure(r, theme, chartSettings, opts);
+  // the lines hidden from the legend, kept on the card through redraws
+  if (!el._hiddenLines || el._hiddenFor !== r) {
+    el._hiddenLines = new Set();
+    el._hiddenFor = r;
+  }
+  const hidden = el._hiddenLines;
+  const { traces, layout, config } = chartFigure(r, theme, chartSettings, { ...opts, hidden });
   window.Plotly.react(plotEl, traces, layout, config);
   const old = el.querySelector(".legend-mini");
   if (!needsLegend(r)) {
     if (old) old.remove();
     return plotEl;
   }
-  const leg = legendEl(r, theme);
+  const leg = legendEl(r, theme, hidden, (name, double) => {
+    el._hiddenLines = legendClick(el._hiddenLines, r.data.columns, name, double);
+    renderChart(el, r, theme, chartSettings, opts);
+  });
   if (old) old.replaceWith(leg);
   else el.appendChild(leg);
   return plotEl;

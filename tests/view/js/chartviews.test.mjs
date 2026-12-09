@@ -222,3 +222,29 @@ test("a Sankey chart as HTML: its drawing inside a titled page", () => {
   assert.match(html, /<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="10" height="10"><\/svg>/);
   assert.match(html, /background:#111111/);
 });
+
+import { legendClick } from "../../../src/georest/view/static/js/charts/plotly.js";
+
+test("an area chart's legend: a click toggles one line", () => {
+  const names = ["Trees", "Grass", "Water"];
+  let hidden = legendClick(new Set(), names, "Grass", false);
+  assert.deepEqual([...hidden], ["Grass"]);
+  hidden = legendClick(hidden, names, "Grass", false);
+  assert.deepEqual([...hidden], []);
+});
+
+test("an area chart's legend: a double click shows only that line, and again shows them all", () => {
+  const names = ["Trees", "Grass", "Water"];
+  let hidden = legendClick(new Set(["Trees"]), names, "Water", true);
+  assert.deepEqual([...hidden].sort(), ["Grass", "Trees"]);
+  hidden = legendClick(hidden, names, "Water", true);
+  assert.deepEqual([...hidden], []);
+});
+
+test("an area chart draws its hidden lines as legend-only", () => {
+  const r = { data: { isCollection: true, columns: ["Trees", "Grass"], colors: ["#0a0", "#cc0"], rows: [{ x: "2020", values: [1, 2] }],
+                      precision: {}, settings: { chartType: "line", chartLabelMaxLength: 100, chartLabelMaxWidth: 40, showGrid: true, hovermode: "x" } } };
+  const theme = { series: ["#111"], mute: "#888", line: "#ddd", ink: "#000", solid: "#fff", font: "sans" };
+  const { traces } = chartFigure(r, theme, {}, { hidden: new Set(["Grass"]) });
+  assert.deepEqual(traces.map((t) => t.visible), [true, "legendonly"]);
+});
