@@ -311,17 +311,10 @@ class VectorSource:
 
     def _arrow_info(self) -> dict:
         import json as _json
-
-        import pyarrow.parquet as pq
-        fs, path = self._fs_path()
         if _ext(self.src) in (".parquet", ".geoparquet"):
-            f = fs.open(path, "rb") if fs is not None else path
-            try:
-                pf = pq.ParquetFile(f)
-                schema, count = pf.schema_arrow, pf.metadata.num_rows
-            finally:
-                if fs is not None:
-                    f.close()
+            open_file, _fetch, key = self._parquet_access()
+            md, schema, _size = _parquet_meta(open_file, key)
+            count = md.num_rows
         else:
             df = self._arrow_read()
             schema, count = None, len(df)
@@ -350,16 +343,38 @@ class VectorSource:
         return {"name": _stem(self.src), "fields": fields, "geometry_type": gtype, "crs": crs,
                 "bounds": [float(v) for v in bounds] if bounds is not None else None, "count": int(count)}
 
-    def _arrow_read(self, bbox=None, columns=None, ids=None):
-        """A GeoDataFrame indexed by each row's place in the file (its id)."""
+    def _parquet_access(self):
+        """(open_file, fetch, key) for a GeoParquet file: ``open_file()`` a
+        file object, ``fetch([(start, end), ...])`` those byte ranges (a
+        store's own range requests, several at once, not its buffered file,
+        which reads megabytes past each one), and the file's key in the
+        caches."""
+        fs, path = self._fs_path()
+
+        def open_file():
+            return fs.open(path, "rb") if fs is not None else open(path, "rb")
+
+        def fetch(ranges):
+            if fs is not None:
+                return fs.cat_ranges([path] * len(ranges), [a for a, _ in ranges], [b for _, b in ranges])
+            with open(path, "rb") as f:
+                out = []
+                for a, b in ranges:
+                    f.seek(a)
+                    out.append(f.read(b - a))
+                return out
+        return open_file, fetch, (self.src, os.path.getmtime(path) if fs is None else None)
+
+    def _arrow_read(self, bbox=None, columns=None, ids=None, where=None):
+        """A GeoDataFrame indexed by each row's place in the file (its id).
+        ``where`` is applied here for GeoParquet only (read first, by
+        itself); the caller filters other formats."""
         import geopandas as gpd
         import numpy as np
         fs, path = self._fs_path()
         if _ext(self.src) in (".parquet", ".geoparquet"):
-            def open_file():
-                return fs.open(path, "rb") if fs is not None else open(path, "rb")
-            key = (self.src, os.path.getmtime(path) if fs is None else None)
-            return _parquet_rows(open_file, key, bbox, columns, ids)
+            open_file, fetch, key = self._parquet_access()
+            return _parquet_rows(open_file, key, bbox, columns, ids, where=where, fetch=fetch)
         f = fs.open(path, "rb") if fs is not None else path
         try:
             df = gpd.read_feather(f, columns=columns)
@@ -498,15 +513,19 @@ class VectorSource:
         if columns is not None:
             need = list(dict.fromkeys(list(columns) + (_where_fields(where, self.info()["fields"]) if where else [])))
             need.append(_geometry_column(self))
-        df = self._arrow_read(bbox=b, columns=need, ids=None if ids is None else [int(i) for i in ids])
-        if ids is not None:
+        if ids is not None or (where or "").strip() in ("1=1", ""):
             where = None
+        parquet = _ext(self.src) in (".parquet", ".geoparquet")
+        df = self._arrow_read(bbox=b, columns=need, ids=None if ids is None else [int(i) for i in ids],
+                              where=where if parquet else None)
+        if parquet:
+            where = None  # applied as the file was read
         if mask is not None:
             m = mask if hasattr(mask, "geom_type") else shapely.geometry.shape(mask.get("geometry", mask))
             if crs and not _is_wgs84(crs):
                 m = _shape_from_degrees(m, crs)
             df = df[df.intersects(m)]
-        if where and where.strip() not in ("1=1", ""):
+        if where:
             df = df[_where_mask(df, where)]
         if offset:
             df = df.iloc[int(offset):]
@@ -534,81 +553,245 @@ class VectorSource:
 _ARROW = (".parquet", ".geoparquet", ".arrow", ".arrows", ".feather")
 
 
-#: row groups read from GeoParquet files, most recently used last, kept up to
-#: this many rows in all: a map panning over one area reads them once
-PARQUET_CACHE_ROWS = 4_000_000
-#: row groups fetched at once
+#: column chunks read from GeoParquet files, most recently used last, kept up
+#: to this many bytes in all: a map panning over one area reads them once
+PARQUET_CACHE_BYTES = 512_000_000
+#: row groups read at once
 PARQUET_WORKERS = 8
+#: column chunks of a row group closer than this many bytes are fetched in one request
+PARQUET_GAP = 256 * 1024
 _PQ_META: dict = {}
+_PQ_STATS: dict = {}
 _PQ_GROUPS: "dict" = {}
 _PQ_PENDING: "dict" = {}
 _PQ_LOCK = threading.Lock()
 
 
 def _parquet_meta(open_file, key):
-    """(metadata, arrow schema) of a Parquet file, read once per file."""
+    """(metadata, arrow schema, file size in bytes) of a Parquet file, read
+    once per file."""
     import pyarrow.parquet as pq
     with _PQ_LOCK:
         hit = _PQ_META.get(key)
     if hit is None:
         with open_file() as f:
             pf = pq.ParquetFile(f)
-            hit = (pf.metadata, pf.schema_arrow)
+            f.seek(0, 2)
+            hit = (pf.metadata, pf.schema_arrow, f.tell())
         with _PQ_LOCK:
             _PQ_META[key] = hit
     return hit
 
 
-def _row_group(open_file, key, md, g, cols):
-    """One row group's table (the columns asked for), from the cache or read."""
+class _Fetched:
+    """A read-only file of which only some byte ranges were fetched: what
+    pyarrow reads a row group's column chunks from."""
+
+    def __init__(self, parts, size):
+        self.parts = sorted(parts)  # [(start, bytes)]
+        self.size, self.pos, self.closed = size, 0, False
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def writable(self):
+        return False
+
+    def tell(self):
+        return self.pos
+
+    def seek(self, offset, whence=0):
+        self.pos = offset if whence == 0 else self.pos + offset if whence == 1 else self.size + offset
+        return self.pos
+
+    def read(self, n=-1):
+        end = self.size if n is None or n < 0 else min(self.size, self.pos + n)
+        for start, data in self.parts:
+            if start <= self.pos and end <= start + len(data):
+                out = data[self.pos - start:end - start]
+                self.pos = end
+                return out
+        raise OSError(f"bytes {self.pos}-{end} of the Parquet file were not fetched")
+
+    def close(self):
+        self.closed = True
+
+
+def _chunk_spans(md, g, cols):
+    """The byte ranges of the column chunks of ``cols`` (top-level fields) in
+    row group ``g``, neighbors merged."""
+    rg = md.row_group(g)
+    spans = []
+    for c in range(rg.num_columns):
+        col = rg.column(c)
+        path = col.path_in_schema
+        if not any(path == n or path.startswith(n + ".") for n in cols):
+            continue
+        start = col.data_page_offset
+        if col.dictionary_page_offset is not None and 0 < col.dictionary_page_offset < start:
+            start = col.dictionary_page_offset
+        spans.append((start, start + col.total_compressed_size))
+    spans.sort()
+    merged = []
+    for a, b in spans:
+        if merged and a - merged[-1][1] <= PARQUET_GAP:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], b))
+        else:
+            merged.append((a, b))
+    return merged
+
+
+def _read_columns(fetch, md, size, g, cols):
+    """Row group ``g``'s ``cols``, fetching only their column chunks."""
     import pyarrow.parquet as pq
+    spans = _chunk_spans(md, g, cols)
+    blobs = fetch(spans) if spans else []
+    f = _Fetched([(a, bytes(b)) for (a, _), b in zip(spans, blobs)], size)
+    return pq.ParquetFile(f, metadata=md, pre_buffer=False).read_row_group(g, columns=list(cols))
+
+
+def _row_group(fetch, key, md, size, g, cols):
+    """One row group's table of ``cols`` (top-level fields), each column from
+    the cache or fetched; a column several reads want at once is fetched by
+    one of them, the others wait for it."""
     import concurrent.futures
-    ck = (key, g, None if cols is None else tuple(cols))
+
+    import pyarrow as pa
+    have, mine, waits = {}, [], {}
     with _PQ_LOCK:
-        t = _PQ_GROUPS.pop(ck, None)
-        if t is not None:
-            _PQ_GROUPS[ck] = t  # most recently used last
-            return t
-        # the map asks for several tiles at once: one fetch per row group, the others wait for it
-        pending = _PQ_PENDING.get(ck)
-        mine = pending is None
-        if mine:
-            pending = _PQ_PENDING[ck] = concurrent.futures.Future()
-    if not mine:
-        return pending.result()
-    try:
-        with open_file() as f:
-            t = pq.ParquetFile(f, metadata=md).read_row_group(g, columns=cols)
-    except BaseException as e:
+        for c in cols:
+            ck = (key, g, c)
+            t = _PQ_GROUPS.pop(ck, None)
+            if t is not None:
+                _PQ_GROUPS[ck] = t  # most recently used last
+                have[c] = t
+                continue
+            pending = _PQ_PENDING.get(ck)
+            if pending is None:
+                _PQ_PENDING[ck] = concurrent.futures.Future()
+                mine.append(c)
+            else:
+                waits[c] = pending
+    if mine:
+        try:
+            t = _read_columns(fetch, md, size, g, mine)
+        except BaseException as e:
+            with _PQ_LOCK:
+                futures = [_PQ_PENDING.pop((key, g, c)) for c in mine]
+            for fut in futures:
+                fut.set_exception(e)
+            raise
         with _PQ_LOCK:
-            _PQ_PENDING.pop(ck, None)
-        pending.set_exception(e)
-        raise
+            futures = []
+            for c in mine:
+                one = t.select([c])
+                have[c] = _PQ_GROUPS[(key, g, c)] = one
+                futures.append((_PQ_PENDING.pop((key, g, c)), one))
+            total = sum(x.nbytes for x in _PQ_GROUPS.values())
+            while len(_PQ_GROUPS) > 1 and total > PARQUET_CACHE_BYTES:
+                total -= _PQ_GROUPS.pop(next(iter(_PQ_GROUPS))).nbytes
+        for fut, one in futures:
+            fut.set_result(one)
+    for c, fut in waits.items():
+        have[c] = fut.result()
+    return pa.Table.from_arrays([have[c].column(0) for c in cols], names=list(cols))
+
+
+_EQUALS = re.compile(r"""^\s*"?([A-Za-z_][\w]*)"?\s*=\s*('(?:[^']|'')*'|-?\d+(?:\.\d+)?)\s*$""")
+
+
+def _where_equals(where):
+    """{field: value} for the ``field = value`` terms a where needs all of
+    (joined by AND, no OR or parentheses): what a row group's statistics can
+    rule out."""
+    if not where or re.search(r"\bOR\b|\(|\bNOT\b", where, re.IGNORECASE):
+        return {}
+    out = {}
+    for term in re.split(r"\bAND\b", where, flags=re.IGNORECASE):
+        m = _EQUALS.match(term)
+        if m:
+            v = m.group(2)
+            out[m.group(1)] = v[1:-1].replace("''", "'") if v.startswith("'") else float(v)
+    return out
+
+
+def _parquet_stats(key, md):
+    """[{column path: (min, max)}] for each row group of a Parquet file, from
+    its statistics, worked out once per file (a map asks for many tiles)."""
     with _PQ_LOCK:
-        _PQ_GROUPS[ck] = t
-        _PQ_PENDING.pop(ck, None)
-        while len(_PQ_GROUPS) > 1 and sum(x.num_rows for x in _PQ_GROUPS.values()) > PARQUET_CACHE_ROWS:
-            _PQ_GROUPS.pop(next(iter(_PQ_GROUPS)))
-    pending.set_result(t)
-    return t
+        hit = _PQ_STATS.get(key)
+    if hit is None:
+        hit = []
+        for g in range(md.num_row_groups):
+            rg = md.row_group(g)
+            have = {}
+            for c in range(rg.num_columns):
+                col = rg.column(c)
+                st = col.statistics
+                if st is not None and st.has_min_max:
+                    try:
+                        have[col.path_in_schema] = (st.min, st.max)
+                    except Exception:  # noqa: BLE001 - a type pyarrow cannot give min and max of
+                        pass
+            hit.append(have)
+        with _PQ_LOCK:
+            _PQ_STATS[key] = hit
+    return hit
 
 
-def _parquet_rows(open_file, key, bbox, columns, ids):
-    """Rows of a GeoParquet file as a GeoDataFrame indexed by row number,
-    reading only the row groups a bbox (by the bbox covering column's
-    statistics) or a list of ids can be in, several at once, and keeping
-    recent ones for the next read."""
+def _outside(minmax, value) -> bool:
+    """Whether a column chunk's (min, max) rules ``value`` out."""
+    lo, hi = minmax
+    if isinstance(value, str):
+        ok = isinstance(lo, str) and isinstance(hi, str)
+    else:
+        ok = all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in (lo, hi))
+    return ok and (value < lo or value > hi)
+
+
+def _where_rows(table, where, count):
+    """Rows (positions) of an arrow table of ``count`` rows matching an SQL condition."""
+    import numpy as np
+    import pandas as pd
+    attrs = table.to_pandas() if table.num_columns else pd.DataFrame(index=range(count))
+    return np.nonzero(_attr_mask(attrs, where))[0]
+
+
+def _parquet_rows(open_file, key, bbox, columns, ids, where=None, fetch=None):
+    """Rows of a GeoParquet file as a GeoDataFrame indexed by row number.
+
+    Only what the rows need is read: the row groups a bbox (by the bbox
+    covering column's statistics), a where (by its fields' statistics) or a
+    list of ids can be in; in those, the bbox column and the where's fields
+    first, to find the rows; then the other columns asked for (and the
+    geometry) only in row groups with rows left, decoding only those rows.
+    Each column chunk is fetched by its own byte range, several row groups at
+    once, and recent ones are kept for the next read."""
     import concurrent.futures
     import json as _json
 
     import geopandas as gpd
     import numpy as np
+    import pyarrow.compute as pc
     import shapely
-    md, schema = _parquet_meta(open_file, key)
+    if fetch is None:
+        def fetch(ranges):
+            with open_file() as f:
+                out = []
+                for a, b in ranges:
+                    f.seek(a)
+                    out.append(f.read(b - a))
+                return out
+    md, schema, size = _parquet_meta(open_file, key)
     geo = _json.loads((schema.metadata or {}).get(b"geo", b"{}") or b"{}")
     gcol = geo.get("primary_column", "geometry")
     meta = (geo.get("columns") or {}).get(gcol, {})
     cover = (meta.get("covering") or {}).get("bbox")
+    names = schema.names
+    cover_col = cover["xmin"][0] if cover and cover["xmin"][0] in names else None
     starts = np.cumsum([0] + [md.row_group(i).num_rows for i in range(md.num_row_groups)])
     groups = list(range(md.num_row_groups))
     if ids is not None:
@@ -616,46 +799,73 @@ def _parquet_rows(open_file, key, bbox, columns, ids):
         groups = sorted({int(np.searchsorted(starts, i, side="right") - 1) for i in want if 0 <= i < starts[-1]})
     elif bbox is not None and not cover and md.num_row_groups > 1:
         import warnings
-        size = sum(md.row_group(i).total_byte_size for i in range(md.num_row_groups))
+        total = sum(md.row_group(i).total_byte_size for i in range(md.num_row_groups))
         warnings.warn(f"This GeoParquet has no bounding box column (a 'covering'), so reading one area reads all "
-                      f"{md.num_row_groups:,} row groups (about {size / 1e9:.1f} GB uncompressed). Rewrite it with "
+                      f"{md.num_row_groups:,} row groups (about {total / 1e9:.1f} GB uncompressed). Rewrite it with "
                       "georest.vector.write_vector, which adds one, or use the dataset's PMTiles or partitioned "
                       "files for maps.", UserWarning, stacklevel=4)
-    if ids is None and bbox is not None and cover:
-        paths = {k: ".".join(v) for k, v in cover.items()}
+    if ids is not None:
+        where = None
+    equals = {k: v for k, v in _where_equals(where).items() if k in names}
+    if ids is None and ((bbox is not None and cover) or equals):
+        paths = {k: ".".join(v) for k, v in cover.items()} if bbox is not None and cover else {}
+        ranges = _parquet_stats(key, md)
         keep = []
         for g in groups:
-            rg = md.row_group(g)
-            stats = {}
-            for c in range(rg.num_columns):
-                col = rg.column(c)
-                for k, pth in paths.items():
-                    if col.path_in_schema == pth and col.statistics is not None and col.statistics.has_min_max:
-                        stats[k] = (col.statistics.min, col.statistics.max)
-            if len(stats) < 4 or not (stats["xmax"][1] < bbox[0] or stats["xmin"][0] > bbox[2]
-                                      or stats["ymax"][1] < bbox[1] or stats["ymin"][0] > bbox[3]):
+            have = ranges[g]
+            stats = {k: have[pth] for k, pth in paths.items() if pth in have}
+            out = any(f in have and _outside(have[f], v) for f, v in equals.items())
+            if paths and len(stats) == 4 and (stats["xmax"][1] < bbox[0] or stats["xmin"][0] > bbox[2]
+                                              or stats["ymax"][1] < bbox[1] or stats["ymin"][0] > bbox[3]):
+                out = True
+            if not out:
                 keep.append(g)
         groups = keep
-    names = schema.names
-    cols = None
-    if columns is not None:
-        cols = [c for c in dict.fromkeys(list(columns) + [gcol]) if c in names]
-        if bbox is not None and cover and cover["xmin"][0] in names:
-            cols.append(cover["xmin"][0])  # the bbox column: rows are filtered before their geometry is decoded
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(PARQUET_WORKERS, len(groups)))) as pool:
-        tables = list(pool.map(lambda g: _row_group(open_file, key, md, g, cols), groups))
-    frames = []
-    for g, t in zip(groups, tables):
+    wfields = [f for f in _where_fields(where, {n: None for n in names if n not in (gcol, cover_col)})] \
+        if where else []
+    box_first = bbox is not None and cover_col is not None
+    first = ([cover_col] if box_first else []) + wfields
+    if columns is None:
+        out_cols = [n for n in names if n != gcol]
+    else:
+        out_cols = [c for c in dict.fromkeys(columns) if c in names and c != gcol]
+    workers = max(1, min(PARQUET_WORKERS, len(groups)))
+
+    def rows_of(g):
+        """Positions in row group g of the rows asked for (None: all of them)."""
         rows = None
-        if bbox is not None and cover and cover["xmin"][0] in t.column_names:
-            import pyarrow.compute as pc
-            box = t.column(cover["xmin"][0]).combine_chunks()
-            part = {k: box.field(v[1]) for k, v in cover.items()}
-            keep = pc.invert(pc.or_(pc.or_(pc.less(part["xmax"], bbox[0]), pc.greater(part["xmin"], bbox[2])),
-                                    pc.or_(pc.less(part["ymax"], bbox[1]), pc.greater(part["ymin"], bbox[3]))))
-            rows = np.nonzero(keep.to_numpy(zero_copy_only=False))[0]
+        if ids is not None:
+            rows = want[(want >= starts[g]) & (want < starts[g + 1])] - starts[g]
+        if not first and not where:
+            return rows
+        t = _row_group(fetch, key, md, size, g, first)
+        if rows is not None:
             t = t.take(rows)
-        df = t.drop([gcol]).to_pandas() if gcol in t.column_names else t.to_pandas()
+        sel = np.arange(md.row_group(g).num_rows if rows is None else len(rows))
+        if box_first:
+            box = t.column(cover_col).combine_chunks()
+            part = {k: box.field(v[1]) for k, v in cover.items()}
+            inside = pc.invert(pc.or_(pc.or_(pc.less(part["xmax"], bbox[0]), pc.greater(part["xmin"], bbox[2])),
+                                      pc.or_(pc.less(part["ymax"], bbox[1]), pc.greater(part["ymin"], bbox[3]))))
+            sel = np.nonzero(inside.to_numpy(zero_copy_only=False))[0]
+        if where:
+            sel = sel[_where_rows(t.select(wfields).take(sel), where, len(sel))]
+        return sel if rows is None else rows[sel]
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        found = list(pool.map(rows_of, groups))
+    hits = [(g, r) for g, r in zip(groups, found) if r is None or len(r)]
+
+    def read(hit):
+        g, rows = hit
+        t = _row_group(fetch, key, md, size, g, out_cols + [gcol])
+        return t if rows is None else t.take(rows)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(PARQUET_WORKERS, len(hits)))) as pool:
+        tables = list(pool.map(read, hits))
+    frames = []
+    for (g, rows), t in zip(hits, tables):
+        df = t.drop([gcol]).to_pandas()
         geom = t.column(gcol)
         if str(geom.type) in ("binary", "large_binary") or meta.get("encoding", "WKB").upper() == "WKB":
             gs = shapely.from_wkb(np.asarray(geom.to_pylist(), dtype=object))
@@ -667,8 +877,8 @@ def _parquet_rows(open_file, key, bbox, columns, ids):
     if not frames:
         empty = schema.empty_table()
         df = empty.drop([gcol]).to_pandas().drop(columns=["bbox"], errors="ignore")
-        if cols is not None:
-            df = df[[c for c in cols if c != gcol and c in df.columns]]
+        if columns is not None:
+            df = df[[c for c in out_cols if c in df.columns]]
         return gpd.GeoDataFrame(df, geometry=gpd.GeoSeries([], crs=_parquet_crs(meta)), crs=_parquet_crs(meta))
     import pandas as pd
     df = gpd.GeoDataFrame(pd.concat(frames), geometry="geometry", crs=frames[0].crs)
@@ -701,10 +911,15 @@ def _where_fields(where: str, fields: dict) -> list[str]:
 def _where_mask(df, where: str):
     """Rows of ``df`` matching an SQL condition, by SQLite (standard
     library), so the condition means what it means to every SQL reader."""
+    return _attr_mask(df.drop(columns=[df.geometry.name]), where)
+
+
+def _attr_mask(attrs, where: str):
+    """Rows of a table of attributes matching an SQL condition (see _where_mask)."""
     import sqlite3
 
     import numpy as np
-    attrs = df.drop(columns=[df.geometry.name]).copy()
+    attrs = attrs.copy()
     for c in attrs.columns:
         if attrs[c].dtype == object:
             attrs[c] = attrs[c].map(lambda v: v if v is None or isinstance(v, (str, int, float)) else str(v))
@@ -729,31 +944,57 @@ def _stem(src: str) -> str:
     return name[: -len(ext)] if ext else name
 
 
+_WGS84: dict = {}
+_TRANSFORMERS = threading.local()
+
+
 def _is_wgs84(crs) -> bool:
     try:
+        known = _WGS84.get(crs)
+    except TypeError:  # an unhashable CRS (a dict)
+        known = None
+    if known is not None:
+        return known
+    try:
         from pyproj import CRS
-        return CRS.from_user_input(crs).equals(CRS.from_epsg(4326), ignore_axis_order=True)
+        out = CRS.from_user_input(crs).equals(CRS.from_epsg(4326), ignore_axis_order=True)
     except Exception:  # noqa: BLE001
-        return str(crs).upper() in ("EPSG:4326", "OGC:CRS84", "WGS84")
+        out = str(crs).upper() in ("EPSG:4326", "OGC:CRS84", "WGS84")
+    try:
+        _WGS84[crs] = out
+    except TypeError:
+        pass
+    return out
+
+
+def _transformer(src, dst):
+    """A pyproj Transformer (always x, y), made once per thread and pair of
+    CRSs: making one takes a tenth of a second, and a map asks for many
+    tiles."""
+    from pyproj import Transformer
+    made = getattr(_TRANSFORMERS, "made", None)
+    if made is None:
+        made = _TRANSFORMERS.made = {}
+    try:
+        t = made.get((src, dst))
+    except TypeError:
+        return Transformer.from_crs(src, dst, always_xy=True)
+    if t is None:
+        t = made[(src, dst)] = Transformer.from_crs(src, dst, always_xy=True)
+    return t
 
 
 def _to_degrees(bounds, crs):
-    from pyproj import Transformer
-    t = Transformer.from_crs(crs, 4326, always_xy=True)
-    return t.transform_bounds(*bounds, densify_pts=21)
+    return _transformer(crs, 4326).transform_bounds(*bounds, densify_pts=21)
 
 
 def _from_degrees(bounds, crs):
-    from pyproj import Transformer
-    t = Transformer.from_crs(4326, crs, always_xy=True)
-    return t.transform_bounds(*bounds, densify_pts=21)
+    return _transformer(4326, crs).transform_bounds(*bounds, densify_pts=21)
 
 
 def _shape_from_degrees(geom, crs):
     import shapely.ops
-    from pyproj import Transformer
-    t = Transformer.from_crs(4326, crs, always_xy=True)
-    return shapely.ops.transform(t.transform, geom)
+    return shapely.ops.transform(_transformer(4326, crs).transform, geom)
 
 
 def _geojson(df) -> dict:

@@ -216,11 +216,11 @@ def test_concurrent_reads_of_a_row_group_fetch_it_once(tmp_path, plots, monkeypa
     reads = []
     real = pq.ParquetFile.read_row_group
 
-    def slow(self, g, **k):
-        reads.append(g)
+    def slow(self, g, columns=None, **k):
+        reads.extend((g, c) for c in columns or ["*"])
         import time
         time.sleep(0.3)
-        return real(self, g, **k)
+        return real(self, g, columns=columns, **k)
     monkeypatch.setattr(pq.ParquetFile, "read_row_group", slow)
     src = vector.open_vector(path)
     threads = [threading.Thread(target=src.read, kwargs={"bbox": (-105.31, 39.99, -105.18, 40.12),
@@ -229,7 +229,8 @@ def test_concurrent_reads_of_a_row_group_fetch_it_once(tmp_path, plots, monkeypa
         t.start()
     for t in threads:
         t.join()
-    assert len(reads) == 1
+    # the bbox column (to find the rows in the area), then the plot and geometry columns: each fetched once
+    assert sorted(reads) == [(0, "bbox"), (0, "geometry"), (0, "plot")]
 
 
 def test_reading_an_area_of_geoparquet_with_no_bbox_column_says_it_reads_all_of_it(tmp_path, plots):
@@ -280,3 +281,114 @@ def test_a_kmz_opens(tmp_path, plots):
     with zipfile.ZipFile(tmp_path / "plots.kmz", "w") as zf:
         zf.write(tmp_path / "doc.kml", "doc.kml")
     assert vector.open_vector(str(tmp_path / "plots.kmz")).info()["count"] == 9
+
+
+def _row_groups(path, df, size):
+    """Write ``df`` as GeoParquet with a bbox column and ``size`` rows per
+    row group, in its own order (write_vector sorts features by place)."""
+    df.to_parquet(path, write_covering_bbox=True, row_group_size=size)
+
+
+def _record_reads(monkeypatch):
+    """[(row group, columns)] of every row group read from a Parquet file."""
+    import pyarrow.parquet as pq
+    reads = []
+    real = pq.ParquetFile.read_row_group
+
+    def rec(self, g, columns=None, **k):
+        reads.append((g, None if columns is None else list(columns)))
+        return real(self, g, columns=columns, **k)
+    monkeypatch.setattr(pq.ParquetFile, "read_row_group", rec)
+    return reads
+
+
+def test_an_area_reads_geometry_only_from_row_groups_with_features_in_it(tmp_path, monkeypatch):
+    # row group 0 spans the view by its statistics (one point west of it, one east) but holds nothing in it,
+    # as a national file's row groups often do: its geometry is not read
+    pts = [(-120, 30), (-100, 45), (-110.1, 37.1), (-109.9, 36.9)]
+    df = gpd.GeoDataFrame({"i": range(4), "name": list("abcd")},
+                          geometry=gpd.points_from_xy(*zip(*pts)), crs=4326)
+    path = str(tmp_path / "wide.parquet")
+    _row_groups(path, df, 2)
+    reads = _record_reads(monkeypatch)
+    got = vector.read_vector(path, bbox=(-110.5, 36.5, -109.5, 37.5))
+    assert sorted(got["i"]) == [2, 3] and sorted(got["name"]) == ["c", "d"]
+    assert not [cols for g, cols in reads if g == 0 and (cols is None or "geometry" in cols)]
+
+
+def test_a_where_reads_its_fields_first_and_the_rest_only_where_it_matches(tmp_path, monkeypatch):
+    # towns sorted into row groups, as a national file is by its codes
+    towns = ["Assen"] * 3 + ["Breda"] * 3 + ["Delft"] * 3
+    df = gpd.GeoDataFrame({"town": towns, "people": range(9)},
+                          geometry=gpd.points_from_xy(range(9), range(9)), crs=4326)
+    path = str(tmp_path / "towns.parquet")
+    _row_groups(path, df, 3)
+    whole = vector.read_vector(path)
+    vector._PQ_GROUPS.clear()
+    reads = _record_reads(monkeypatch)
+    got = vector.read_vector(path, where="town = 'Delft'")
+    assert list(got.columns) == list(whole.columns)
+    assert got.equals(whole[whole["town"] == "Delft"])
+    # row groups 0 and 1 cannot hold Delft by their statistics: neither is read
+    assert {g for g, _ in reads} == {2}
+
+
+def test_a_where_matching_part_of_a_row_group_keeps_the_files_ids(tmp_path, monkeypatch):
+    towns = ["Assen", "Delft", "Breda", "Delft", "Assen", "Delft"]
+    df = gpd.GeoDataFrame({"town": towns, "people": range(6)},
+                          geometry=gpd.points_from_xy(range(6), range(6)), crs=4326)
+    path = str(tmp_path / "mixed.parquet")
+    _row_groups(path, df, 3)
+    got = vector.read_vector(path, where="town = 'Delft' AND people > 1", columns=["people"])
+    assert list(got.index) == [3, 5] and list(got["people"]) == [3, 5] and list(got.columns) == ["people", "geometry"]
+    assert vector.read_vector(path, where="town = 'Zwolle'").empty
+
+
+class _ReadaheadFS:
+    """A web file system as fsspec's HTTP one is: open() reads through a 5 MB
+    block cache, cat_ranges fetches exact ranges. Counts bytes fetched."""
+
+    def __init__(self, data):
+        import fsspec.spec
+        fs = self
+        self.data, self.fetched = data, 0
+
+        class File(fsspec.spec.AbstractBufferedFile):
+            def _fetch_range(self, start, end):
+                fs.fetched += end - start
+                return fs.data[start:end]
+
+        class FS(fsspec.spec.AbstractFileSystem):
+            cachable = False
+
+            def _open(self, path, mode="rb", block_size=None, **kw):
+                return File(self, path, mode, block_size=block_size or 5 * 2 ** 20, cache_type="bytes",
+                            size=len(fs.data))
+
+            def info(self, path, **kw):
+                return {"name": path, "size": len(fs.data), "type": "file"}
+
+            def cat_file(self, path, start=None, end=None, **kw):
+                start, end = start or 0, len(fs.data) if end is None else end
+                fs.fetched += end - start
+                return fs.data[start:end]
+        self.fs = FS()
+
+
+def test_a_web_geoparquet_fetches_only_the_column_chunks_a_view_needs(tmp_path, monkeypatch):
+    import fsspec
+    import numpy as np
+    n = 20000
+    df = gpd.GeoDataFrame({"i": np.arange(n), "notes": [f"{k:0100d}" for k in range(n)]},
+                          geometry=gpd.points_from_xy(np.linspace(-120, -100, n), np.linspace(30, 45, n)), crs=4326)
+    path = str(tmp_path / "web.parquet")
+    _row_groups(path, df, 1000)
+    data = open(path, "rb").read()
+    web = _ReadaheadFS(data)
+    real = fsspec.filesystem
+    monkeypatch.setattr(fsspec, "filesystem", lambda p, **k: web.fs if p in ("http", "https") else real(p, **k))
+    src = vector.open_vector("https://example.test/web.parquet")
+    got = src.read(bbox=(-120, 30, -119, 31), columns=["i"])
+    assert len(got) > 0 and set(got.columns) == {"i", "geometry"}
+    # the footer, the bbox column of the row groups in view, and their i and geometry: not the notes, not 5 MB blocks
+    assert web.fetched < len(data) / 5, (web.fetched, len(data))
