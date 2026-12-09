@@ -66,7 +66,8 @@ lcms.lcms_summary("Land_Cover", state="Oregon", county="Crook")
 # Cloud-native catalogs: find satellite scenes over a place (links only, no pixels)
 from georest.cloud import stac
 
-scenes = stac.search("earth-search", "sentinel-2-l2a", bbox=(-105.9, 40.5, -105.4, 40.8),
+# no catalog named: every catalog with that collection is searched (or query="snow cover")
+scenes = stac.search(collections="sentinel-2-l2a", bbox=(-105.9, 40.5, -105.4, 40.8),
                      datetime="2020-08-13/2020-11-11", max_cloud_cover=30)
 first = scenes.iloc[0]
 stac.assets(first["catalog"], first["collection"], first["id"])   # one row per file, with its link

@@ -164,7 +164,7 @@ def test_api_item_assets_say_what_they_open_as():
 def test_catalogs_with_stac_index_list_known_ones_first():
     with patched_stac(fetch_json=Web({"https://stacindex.org/api/catalogs": fixture("stacindex_catalogs")})):
         df = stac.catalogs(index=True)
-    known = stac.catalogs()
+    known = stac.catalogs(index=False)
     assert list(df["name"][: len(known)]) == list(known["name"])
     assert len(df) == len(known) + len(fixture("stacindex_catalogs"))
     assert set(df["kind"]) <= {"api", "static"}
@@ -194,3 +194,8 @@ def test_a_broken_child_link_is_skipped_with_a_warning_and_the_rest_walked():
 def test_a_catalog_whose_root_fails_raises():
     with patched_stac(fetch_json=Web({})), pytest.raises(CloudError):
         stac.collections("portolan-nl")
+
+
+def test_catalogs_lists_every_catalog_stac_index_lists_by_default():
+    with patched_stac(fetch_json=Web({"https://stacindex.org/api/catalogs": fixture("stacindex_catalogs")})):
+        assert len(stac.catalogs()) == len(stac.catalogs(index=False)) + len(fixture("stacindex_catalogs"))

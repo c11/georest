@@ -520,3 +520,109 @@ def test_a_catalog_walk_that_stops_warns_nothing_even_when_another_thread_resets
     monkeypatch.setattr(stac, "fetch_json", chain)
     with warnings.catch_warnings():
         assert discover._read_collections({"url": "https://h.example/0/catalog.json", "kind": "static"}) == []
+
+
+# --------------------------------------------------------------------------
+# stac.search with no catalog: every catalog
+# --------------------------------------------------------------------------
+
+H3 = "https://three.example/catalog.json"
+
+
+def three_web():
+    return Web({H3: cat(H3, ["./a/collection.json", "./s/collection.json"]),
+                "https://three.example/a/collection.json": coll("https://three.example/a/collection.json",
+                                                                "ndvi-2021", items=["./i.json"]),
+                "https://three.example/a/i.json": item("https://three.example/a/i.json", "n2", "ndvi-2021",
+                                                       "2021-06-01T00:00:00Z", None, (0, 0, 1, 1)),
+                "https://three.example/s/collection.json": coll("https://three.example/s/collection.json",
+                                                                "snow-cover")})
+
+
+def every_catalog(monkeypatch):
+    """Two static catalogs stand for every catalog: STAC Index lists them by slug."""
+    from georest.cloud import catalogs as registry
+    listing = [{"slug": "two", "url": H, "isApi": False, "access": "public", "title": "Two"},
+               {"slug": "three", "url": H3, "isApi": False, "access": "public", "title": "Three"}]
+    monkeypatch.setattr(discover, "_stac_catalogs", lambda: [registry.from_index(r) for r in listing])
+    monkeypatch.setattr(discover, "_HARVESTED", {})
+    table = {"https://stacindex.org/api/catalogs": listing, **two_web().table, **three_web().table}
+    return Web(table)
+
+
+def test_with_no_catalog_every_catalog_is_searched(monkeypatch):
+    web = every_catalog(monkeypatch)
+    with patched_stac(fetch_json=web):
+        scenes = stac.search(query="ndvi")
+    assert list(scenes["id"]) == ["n2", "n1"]  # newest first, across catalogs
+    assert list(scenes["catalog"]) == ["three", "two"]
+    assert list(scenes["collection"]) == ["ndvi-2021", "ndvi-2020"]
+
+
+def test_with_no_catalog_a_collection_id_is_searched_wherever_it_is(monkeypatch):
+    web = every_catalog(monkeypatch)
+    with patched_stac(fetch_json=web):
+        assert list(stac.search(collections="ndvi-2020")["id"]) == ["n1"]
+
+
+def test_with_no_catalog_max_items_applies_to_the_whole_result(monkeypatch):
+    web = every_catalog(monkeypatch)
+    with patched_stac(fetch_json=web):
+        scenes = stac.search(query="ndvi", max_items=1)
+    assert list(scenes["id"]) == ["n2"]
+    assert scenes.attrs["truncated"] is True
+
+
+def test_with_no_catalog_one_that_fails_is_reported_not_raised(monkeypatch):
+    web = every_catalog(monkeypatch)
+    down = "https://three.example/a/collection.json"
+
+    def fetch(url, *a, **k):  # the collection answers when listed, then goes down
+        if url.rstrip("/") == down and web.urls.count(down) >= 1:
+            raise CloudError("down", status=503)
+        return web(url, *a, **k)
+
+    with patched_stac(fetch_json=fetch), pytest.warns(UserWarning, match="could not be searched"):
+        scenes = stac.search(query="ndvi")
+    assert list(scenes["id"]) == ["n1"]
+    assert [(f["catalog"], f["collection"]) for f in scenes.attrs["failed"]] == [("three", "ndvi-2021")]
+
+
+def test_with_no_catalog_words_or_collections_say_what_to_find():
+    with pytest.raises(ValueError, match="query="):
+        stac.search(bbox=AREA)
+
+
+def test_with_no_catalog_a_collection_two_catalogs_link_to_is_searched_once(monkeypatch):
+    """STAC Index lists catalogs that only link to another's collections
+    (GeoPlatform's links Earth Search's Sentinel-2): searched once, under
+    the first catalog listed."""
+    from georest.cloud import catalogs as registry
+    web = every_catalog(monkeypatch)
+    H4 = "https://four.example/catalog.json"
+    web.table[H4] = cat(H4, ["https://two.example/a/collection.json"])
+    listing = web.table["https://stacindex.org/api/catalogs"] + [
+        {"slug": "four", "url": H4, "isApi": False, "access": "public", "title": "Four"}]
+    web.table["https://stacindex.org/api/catalogs"] = listing
+    monkeypatch.setattr(discover, "_stac_catalogs", lambda: [registry.from_index(r) for r in listing])
+    with patched_stac(fetch_json=web):
+        scenes = stac.search(collections="ndvi-2020")
+    assert list(scenes["id"]) == ["n1"] and list(scenes["catalog"]) == ["two"]
+
+
+def test_with_no_catalog_a_slow_collection_is_reported_after_timeout(monkeypatch):
+    web = every_catalog(monkeypatch)
+    slow = "https://three.example/a/collection.json"
+
+    def fetch(url, *a, **k):  # listed quickly, then slow to search
+        if url.rstrip("/") == slow and web.urls.count(slow) >= 1:
+            time.sleep(5)
+        return web(url, *a, **k)
+
+    started = time.time()
+    with patched_stac(fetch_json=fetch), pytest.warns(UserWarning, match="could not be searched"):
+        scenes = stac.search(query="ndvi", timeout=1.5)
+    assert time.time() - started < 4.5
+    assert list(scenes["id"]) == ["n1"]
+    assert scenes.attrs["failed"][0]["collection"] == "ndvi-2021"
+    assert "timed out" in scenes.attrs["failed"][0]["error"]

@@ -8,7 +8,7 @@ cloud-native ecosystem::
 
     from georest.cloud import stac
 
-    stac.catalogs()                                  # the catalogs georest knows
+    stac.catalogs()                                  # every catalog georest can search
     stac.collections("planetary-computer", "fire")   # collections matching a word
     stac.search("earth-search", "sentinel-2-l2a",    # scenes over a place and dates
                 bbox=(-114.2, 46.8, -113.8, 47.1), datetime="2024-06-01/2024-09-30",
@@ -94,13 +94,14 @@ _SIGN_TOKEN_URL = "https://planetarycomputer.microsoft.com/api/sas/v1/token/"
 _SIGNED_HOST_SUFFIX = ".blob.core.windows.net"
 
 
-def catalogs(query: str = "", *, index: bool = False) -> Any:
-    """The STAC catalogs georest knows, and how each one's files are read.
+def catalogs(query: str = "", *, index: bool = True) -> Any:
+    """Every STAC catalog georest can search, and how each one's files are read.
 
-    With ``index=True`` (or a ``query``), the public catalogs listed in STAC
-    Index (https://stacindex.org) follow georest's own, so the search reaches
-    catalogs georest does not know by name; pass their ``url`` as
-    ``catalog`` to the other functions. ``query`` keeps the catalogs whose
+    georest's own catalogs come first, then every catalog STAC Index
+    (https://stacindex.org) lists, named by its STAC Index slug; every
+    function here takes either name as ``catalog``. STAC Index's list is
+    fetched once and kept on disk for a day. ``index=False`` lists only
+    georest's own, without fetching anything. ``query`` keeps the catalogs whose
     name, title or notes hold every word. ``kind`` is "api" (searched on the
     server) or "static" (catalog files georest walks, as Portolan's).
 
@@ -123,7 +124,7 @@ def catalogs(query: str = "", *, index: bool = False) -> Any:
         entry = _resolve(name)
         rows.append({"name": name, "title": entry["title"], "url": entry["url"],
                      "assets": entry["assets"], "notes": entry["notes"], "kind": entry.get("kind", "api")})
-    if index or terms:
+    if index:
         known = {r["url"].rstrip("/") for r in rows}
         for record in _index_list():
             entry = _registry.from_index(record)
@@ -736,15 +737,22 @@ def _choose_collection(entry: dict, words: str | None) -> str:
                      f"(collections=...) or give words that pick one (query=...): {listed}")
 
 
-def search(catalog: Any, collections: Any = None, *, bbox: Any = None, intersects: Any = None,
+def search(catalog: Any = None, collections: Any = None, *, bbox: Any = None, intersects: Any = None,
            datetime: Any = None, max_cloud_cover: float | None = None,
-           query: dict | str | None = None, max_items: int = 100, newest_first: bool = True) -> Any:
+           query: dict | str | None = None, max_items: int = 100, newest_first: bool = True,
+           timeout: float = 60.0) -> Any:
     """Scenes in a STAC catalog over a place and a time, one row per scene.
 
     The result is small on purpose: ids, dates, cloud cover and where each
     scene is, not the scene's files. Use :func:`assets` for those links.
 
-    The simplest call passes a row that names its catalog, as found by
+    The simplest call leaves the catalog out and says what to look for; every
+    catalog (georest's own and every public one STAC Index lists) is
+    searched::
+
+        stac.search(query="sentinel-2", bbox=area, datetime="2024-07")
+
+    Or pass a row that names its catalog, as found by
     ``georest.discover.search``, :func:`collections`, :func:`catalogs` or
     ``sourcecoop.search`` (a Source Cooperative dataset with its own STAC
     catalog), and leaves the collection out::
@@ -752,7 +760,11 @@ def search(catalog: Any, collections: Any = None, *, bbox: Any = None, intersect
         stac.search(row, bbox=area)
 
     Args:
-        catalog: A name from :func:`catalogs` ("earth-search"), a STAC Index
+        catalog: Leave it out to search every catalog: the collections whose
+            id, title, description or keywords hold the ``query`` words (or
+            whose id is in ``collections``), and that cover ``bbox`` and
+            ``datetime``, are searched together, and their scenes merged.
+            Or a name from :func:`catalogs` ("earth-search"), a STAC Index
             slug, the root URL of any STAC API or the URL of a static
             catalog, or a row (a ``pandas.Series``, a dict, or a one-row
             ``DataFrame``) from ``georest.discover.search``,
@@ -784,6 +796,8 @@ def search(catalog: Any, collections: Any = None, *, bbox: Any = None, intersect
         newest_first: Order by capture date, newest first (False: oldest
             first). When ``max_items`` stops the fetch, the scenes dropped are
             the oldest (False: the newest).
+        timeout: With no catalog, seconds to wait for the collections; one
+            still being searched then is listed in ``df.attrs["failed"]``.
 
     Returns:
         A ``pandas.DataFrame``, one row per scene: ``catalog``, ``collection``,
@@ -793,7 +807,10 @@ def search(catalog: Any, collections: Any = None, *, bbox: Any = None, intersect
         ``bbox`` and ``geometry`` (GeoJSON, for :func:`footprints`).
         ``df.attrs["truncated"]`` is True when ``max_items`` stopped the
         fetch, and ``df.attrs["matched"]`` is the number of scenes the server
-        says matched, or None. A collection id the server does not know gives
+        says matched, or None. With no catalog, ``df.attrs["failed"]`` lists
+        ``{"catalog", "collection", "error"}`` for each collection that could
+        not be searched, and ``df.attrs["partial"]`` the catalogs whose
+        collections were still being read (a first search; they are kept). A collection id the server does not know gives
         an empty table, not an error, so an empty result is worth checking
         against :func:`collections`.
 
@@ -828,6 +845,10 @@ def search(catalog: Any, collections: Any = None, *, bbox: Any = None, intersect
 
     if datetime is not None:
         _datetime_range(datetime)  # a bad date is refused before any request
+    if catalog is None:
+        return _search_every_catalog(collections, words, bbox=bbox, intersects=intersects, datetime=datetime,
+                                     max_cloud_cover=max_cloud_cover, query=query, max_items=max_items,
+                                     newest_first=newest_first, timeout=timeout)
     catalog, row_collection = _catalog_of(catalog)
     if collections is None and row_collection and not words:
         collections = row_collection
@@ -877,6 +898,95 @@ def search(catalog: Any, collections: Any = None, *, bbox: Any = None, intersect
                                   when, filters, max_items, newest_first)
         except Exception:
             raise first from None
+
+
+def _search_every_catalog(collections, words, *, bbox, intersects, datetime, max_cloud_cover, query,
+                          max_items, newest_first, timeout):
+    """``search`` with no catalog: the collections that match, in every
+    catalog, searched together; their scenes merged, newest first."""
+    import queue
+    import warnings
+
+    import pandas as pd
+
+    from .. import discover
+
+    ids = [collections] if isinstance(collections, str) else list(collections or [])
+    ids = [str(c).strip() for c in ids if str(c).strip()]
+    if not ids and not words:
+        raise ValueError('with no catalog, say what to look for: words (query="snow cover") or collection ids '
+                         '(collections="sentinel-2-l2a"); or name a catalog (stac.catalogs() lists them)')
+    box = list(check_bbox(bbox)) if bbox is not None else (
+        _intersects_box({"intersects": _check_geometry(_geometry_of(intersects))}) if intersects is not None
+        else None)
+    started = time.time()
+    entries = discover._stac_catalogs()
+    lists, partial = discover._collections_of(entries, started + min(25.0, float(timeout) / 2))
+    if words:
+        found = discover.search(words, bbox=box, datetime=datetime, sources="stac", limit=_MAX_SEARCH_ITEMS)
+        wanted = {(r["catalog"], r["collection"]) for _, r in found.iterrows()
+                  if r["collection"] and (not ids or r["collection"] in ids)}
+    else:
+        wanted = None
+    # in catalog order (georest's own first); a collection that several
+    # catalogs link to (GeoPlatform's links Earth Search's) is searched once
+    pairs, seen = [], set()
+    for e in entries:
+        for c in lists.get(e["url"]) if isinstance(lists.get(e["url"]), list) else []:
+            key = (e["name"], c.get("id"))
+            if (key in wanted) if wanted is not None else c.get("id") in ids:
+                url = str(c.get("url") or key).rstrip("/")
+                if url not in seen:
+                    seen.add(url)
+                    pairs.append(key)
+
+    def one(pair):
+        name, cid = pair
+        try:
+            return search(name, cid, bbox=bbox, intersects=intersects, datetime=datetime,
+                          max_cloud_cover=max_cloud_cover, query=query, max_items=max_items,
+                          newest_first=newest_first), None
+        except Exception as e:  # one collection never sinks the others
+            return None, {"catalog": name, "collection": cid, "error": " ".join(str(e).split())}
+
+    # daemon threads, so a slow collection is not waited for past timeout
+    todo, done = queue.Queue(), queue.Queue()
+    for pair in pairs:
+        todo.put(pair)
+
+    def worker():
+        while True:
+            try:
+                pair = todo.get_nowait()
+            except queue.Empty:
+                return
+            done.put((pair, *one(pair)))
+
+    for _ in range(min(16, len(pairs))):
+        threading.Thread(target=worker, daemon=True, name="georest-stac-search").start()
+    results = {}
+    deadline = started + float(timeout)
+    while len(results) < len(pairs):
+        try:
+            pair, df, err = done.get(timeout=max(0.0, deadline - time.time()))
+        except queue.Empty:
+            break
+        results[pair] = (df, err)
+    frames = [results[p][0] for p in pairs if p in results and results[p][0] is not None and len(results[p][0])]
+    failed = [results[p][1] if p in results else
+              {"catalog": p[0], "collection": p[1], "error": f"timed out after {float(timeout):g} s"}
+              for p in pairs if p not in results or results[p][1]]
+    if failed:
+        warnings.warn(f"{len(failed)} of {len(pairs)} collections could not be searched; "
+                      f'df.attrs["failed"] lists them', UserWarning, stacklevel=3)
+    out = pd.concat(frames, ignore_index=True) if frames else frame([], _SCENE_COLUMNS)
+    if len(out):
+        when = pd.to_datetime(out["datetime"], utc=True, errors="coerce", format="mixed")
+        out = out.iloc[when.sort_values(ascending=not newest_first, na_position="last").index].reset_index(drop=True)
+    truncated = len(out) > max_items or any(df.attrs.get("truncated") for df in frames)
+    out = out.iloc[:max_items].reset_index(drop=True)
+    out.attrs.update(truncated=bool(truncated), matched=None, failed=failed, partial=partial)
+    return out
 
 
 def _intersects_box(body: dict) -> list | None:

@@ -20,13 +20,13 @@ def many(n, prefix="c"):
 
 class TestCatalogs(unittest.TestCase):
     def test_one_row_per_registered_catalog(self):
-        df = stac.catalogs()
+        df = stac.catalogs(index=False)
         self.assertEqual(list(df["name"]), catalogs.names())
         self.assertEqual(list(df.columns), ["name", "title", "url", "assets", "notes", "kind"])
 
     def test_no_network_is_touched(self):
         with patched_stac(fetch_json=lambda *a, **k: self.fail("catalogs() made a request")):
-            self.assertGreater(len(stac.catalogs()), 0)
+            self.assertGreater(len(stac.catalogs(index=False)), 0)
 
 
 class TestCollectionsPaging(unittest.TestCase):
