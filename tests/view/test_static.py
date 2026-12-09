@@ -119,3 +119,45 @@ def test_figure_cards_are_taller_than_area_charts():
     assert m and int(m.group(1)) >= 320
     js = (static / "js" / "ui" / "output.js").read_text(encoding="utf-8")
     assert 'el("div", "achart fig")' in js
+
+
+def _modules_of(page):
+    import json
+    m = re.search(r'<script type="application/json" id="geoview-modules">(.*?)</script>', page, re.S)
+    assert m, "no module map"
+    return json.loads(m.group(1))
+
+
+def test_a_self_contained_page_carries_every_module_it_imports():
+    """export_html(asset_base="inline"): the viewer's styles, scripts, modules
+    and logos are in the page, so it draws with no georest files to fetch
+    (from a file, a blob URL, or after a release the CDN does not have)."""
+    from georest.view._map import mapper
+
+    page = mapper().export_html(asset_base="inline")
+    assert "<base " not in page
+    assert not re.search(r'(?:src|href)="\./', page)
+    modules = _modules_of(page)
+    on_disk = {"georest-view/" + p.relative_to(STATIC).as_posix() for p in (STATIC / "js").rglob("*.js")}
+    reached = set(modules)
+    assert "georest-view/js/main.js" in reached and reached <= on_disk
+    for name, source in modules.items():
+        code = strip_js_comments(source)
+        assert not re.search(r'(?:from|import)\s*\(?\s*["\']\.{1,2}/', code), (name, "relative import left")
+        for ref in re.findall(r'(?:from|import)\s*\(?\s*"(georest-view/[^"]+)"', code):
+            assert ref in modules, (name, ref)
+        assert "./images/" not in code, name
+    # every module the viewer's own imports reach from main.js is carried
+    want, todo = set(), ["js/main.js"]
+    while todo:
+        p = todo.pop()
+        if p in want:
+            continue
+        want.add(p)
+        text = strip_js_comments((STATIC / p).read_text(encoding="utf-8"))
+        for ref in re.findall(r'(?:from|import)\s*\(?\s*"(\.{1,2}/[^"]+)"', text):
+            todo.append((STATIC / p).parent.joinpath(ref).resolve().relative_to(STATIC.resolve()).as_posix())
+    assert {"georest-view/" + p for p in want} == reached
+    for css in ("tokens.css", "delta.css"):
+        assert (STATIC / "css" / css).read_text(encoding="utf-8")[:200] in page
+    assert "data:image/png;base64," in page

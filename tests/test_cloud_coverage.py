@@ -58,3 +58,25 @@ def test_to_collection_keeps_only_dates_that_cover_the_area(monkeypatch):
         col = cloud_open.to_collection(ROWS, "vv", cover=AREA)
     assert col.labels == ["2019-03-18"]
     assert sorted(opened) == ["east", "west"]
+
+
+def test_the_area_can_be_a_feature_collection_as_search_takes():
+    """stac.search(intersects=...) takes a FeatureCollection (a fire perimeter
+    from EDW); the coverage of the same area takes it too, all its polygons
+    together (the two triangles make up the whole box)."""
+    west = {"type": "Feature", "properties": {},
+            "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [2, 0], [0, 1], [0, 0]]]}}
+    east = {"type": "Feature", "properties": {},
+            "geometry": {"type": "MultiPolygon", "coordinates": [[[[2, 0], [2, 1], [0, 1], [2, 0]]]]}}
+    area = {"type": "FeatureCollection", "features": [west, east]}
+    cov = stac.coverage(ROWS, area)
+    assert cov["2019-03-18"] == pytest.approx(1.0)
+    assert cov["2019-03-30"] == pytest.approx(0.5, abs=0.02)
+    # a GeometryCollection of the same two shapes is the same area
+    geoms = {"type": "GeometryCollection", "geometries": [west["geometry"], east["geometry"]]}
+    assert stac.coverage(ROWS, geoms)["2019-03-30"] == pytest.approx(0.5, abs=0.02)
+
+
+def test_an_area_with_no_polygon_is_refused():
+    with pytest.raises(ValueError, match="polygon"):
+        stac.coverage(ROWS, {"type": "FeatureCollection", "features": []})

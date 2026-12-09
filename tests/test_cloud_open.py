@@ -299,6 +299,28 @@ def test_a_scale_and_offset_in_item_assets_stac_1_1_bands(stored):
     assert src.describe().dtype == "float32"
 
 
+def test_earth_search_offset_already_applied_to_the_pixels_is_not_applied_again(stored):
+    """Earth Search's Sentinel-2 L2A items from processing baseline 04.00 on
+    (its "_1_" items, and older scenes ESA reprocessed) list offset -0.1 in
+    raster:bands but say earthsearch:boa_offset_applied: the file's numbers
+    already had the offset taken off, so reflectance is the number times the
+    scale. Applying -0.1 again made forest red read about -0.05."""
+    it = scene("a", "sentinel-2-l2a", {"red": stored})
+    it["properties"]["earthsearch:boa_offset_applied"] = True
+    it["assets"]["red"]["raster:bands"] = [{"nodata": 0, "scale": 0.0001, "offset": -0.1}]
+    t = web_for({}, [it])
+    t.table[ROOT + "/collections/sentinel-2-l2a"] = collection("sentinel-2-l2a")
+    with patched_stac(fetch_json=t):
+        src = cloud_open.open_asset(row("a", cid="sentinel-2-l2a"), "red")
+    lon, lat = lonlat_of(30, 30)
+    assert src.sample_points([lon], [lat]).iloc[0, 1] == pytest.approx(0.305)
+    # an item that has not had it applied keeps the offset
+    it["properties"]["earthsearch:boa_offset_applied"] = False
+    with patched_stac(fetch_json=t):
+        src = cloud_open.open_asset(row("a", cid="sentinel-2-l2a"), "red")
+    assert src.sample_points([lon], [lat]).iloc[0, 1] == pytest.approx(0.205)
+
+
 def test_a_scale_of_one_leaves_the_file_as_it_is(stored):
     it = scene("a", "plain", {"sst": stored})
     it["assets"]["sst"]["raster:bands"] = [{"scale": 1.0, "offset": 0.0}]

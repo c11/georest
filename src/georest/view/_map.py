@@ -271,6 +271,108 @@ def _ramp_legend(viz, gj, name):
                               "labels": [label(viz["min"]), label(viz["max"])]})
 
 
+#: what a ``styles`` value's look may set
+STYLE_KEYS = ("strokeColor", "strokeWeight", "strokeOpacity", "fillColor", "fillOpacity")
+
+
+def _style_key(v) -> str:
+    """A value as the viewer names it (JavaScript's String(v))."""
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, float) and v.is_integer():
+        return str(int(v))
+    return str(v)
+
+
+def _geom_kind(feats) -> str:
+    """The kind of geometry a legend symbol draws: polygon, line or point."""
+    kinds = {str(((f or {}).get("geometry") or {}).get("type") or "") for f in feats}
+    if any("Polygon" in k for k in kinds):
+        return "polygon"
+    if any("LineString" in k for k in kinds):
+        return "line"
+    return "point" if any("Point" in k for k in kinds) else "polygon"
+
+
+def _styles_legend(viz, gj, name, legend_given):
+    """A GeoJSON layer whose features take a look of their own by the value of
+    one field (``styleProperty``, else the ``classProperty``; ``styles``
+    {value: {strokeColor, strokeWeight, strokeOpacity, fillColor,
+    fillOpacity}}), drawn over the class or ramp color: one layer of
+    counties can outline the ones too uncertain to report, instead of a layer
+    for each. Checked, its keys put as the viewer reads them, and given a
+    legend that draws each class and styled value as the map does."""
+    styles = viz.get("styles")
+    prop = viz.get("styleProperty")
+    if prop is None:
+        prop = viz.get("classProperty")
+    if prop is None:
+        raise ValueError("styles needs styleProperty: the field whose values they style (or a classProperty)")
+    if not isinstance(styles, dict) or not styles:
+        raise ValueError("styles is {value: {strokeColor, strokeWeight, ...}}: a look for some values of styleProperty")
+    feats = gj.get("features") or [gj] if isinstance(gj, dict) else []
+    if feats and all(prop not in (f.get("properties") or {}) for f in feats):
+        have = sorted({k for f in feats for k in (f.get("properties") or {})})
+        raise ValueError(f"styleProperty {prop!r} is not a property of these features; they have {', '.join(have)}")
+    clean = {}
+    for value, look in styles.items():
+        bad = sorted(set(look or {}) - set(STYLE_KEYS))
+        if bad:
+            raise ValueError(f"styles[{value!r}] has {', '.join(bad)}; a style sets {', '.join(STYLE_KEYS)}")
+        clean[_style_key(value)] = {k: str(v).lstrip("#") if k.endswith("Color") else v for k, v in (look or {}).items()}
+    viz["styleProperty"] = prop
+    viz["styles"] = clean
+    if legend_given:
+        return
+    geom = _geom_kind(feats)
+    base = {"strokeColor": str(viz.get("strokeColor") or "000000").lstrip("#"),
+            "fillColor": str(viz["fillColor"]).lstrip("#") if viz.get("fillColor") else None,
+            "strokeWeight": viz.get("strokeWeight", 3), "strokeOpacity": viz.get("strokeOpacity", 1),
+            "fillOpacity": viz.get("fillOpacity", 0)}
+
+    def glyph(look):
+        s = {**base, **look}
+        so = float(s["strokeOpacity"])
+        if geom == "point":  # the map draws a dot in the stroke color, ringed in white
+            return {"geom": geom, "fill": "#" + s["strokeColor"], "fillOpacity": so, "stroke": "#ffffff",
+                    "strokeOpacity": so, "width": 1}
+        weight = float(s["strokeWeight"])
+        width = min(max(weight, 1), 2.5) if weight > 0 else 0
+        stroke = "#" + s["strokeColor"] if width > 0 and so > 0 else None
+        if geom == "line":
+            return {"geom": geom, "fill": None, "fillOpacity": 0, "stroke": stroke, "strokeOpacity": so,
+                    "width": max(width, 1.5)}
+        fo = float(s["fillOpacity"])
+        fill = "#" + s["fillColor"] if s["fillColor"] and fo > 0 else None
+        return {"geom": geom, "fill": fill, "fillOpacity": fo, "stroke": stroke, "strokeOpacity": so, "width": width}
+
+    items, ramps = [], []
+    styled_here = prop
+    if viz.get("classProperty") is not None:
+        values = list(viz.get("class_values") or [])
+        names = [str(n) for n in viz.get("class_names") or values]
+        for v, n, c in zip(values, names, viz["class_palette"]):
+            own = clean.get(_style_key(v), {}) if prop == viz["classProperty"] else {}
+            items.append({"label": n, "glyph": glyph({"strokeColor": c, "fillColor": c, **own})})
+        listed = {_style_key(v) for v in values}
+        if any(_style_key((f.get("properties") or {}).get(viz["classProperty"])) not in listed for f in feats):
+            items.append({"label": "Other", "glyph": glyph({})})
+        if prop == viz["classProperty"]:
+            styled_here = None
+    elif viz.get("colorProperty") is not None:
+        ramp = viz["legend"]
+        ramps.append({"label": viz["colorProperty"], "palette": list(ramp["palette"]), "labels": list(ramp["labels"])})
+    if styled_here is not None:
+        colored = viz.get("classProperty") is not None or viz.get("colorProperty") is not None
+        for value, look in clean.items():
+            # over a class or ramp color, the fill is that color unless the look gives one
+            shown = {"fillColor": None, **look} if colored else look
+            items.append({"label": f"{prop}: {value}", "glyph": glyph(shown)})
+        if not colored and any(_style_key((f.get("properties") or {}).get(prop)) not in clean for f in feats):
+            items.append({"label": "Other", "glyph": glyph({})})
+    viz["legend"] = {"type": "symbols", "title": name, "items": items, "ramps": ramps}
+
+
 def _missing(v) -> bool:
     """A table's missing value: None, NaN, or pandas' NA and NaT."""
     if v is None:
@@ -615,6 +717,19 @@ class mapper:
         - GeoJSON: text, a dict, a list of Features, anything with
           ``__geo_interface__``, or a table with a ``geometry`` column.
 
+        GeoJSON whose features fall into classes or ranges is one layer,
+        styled by the field it would be filtered on, never a layer per
+        class: ``classProperty`` with ``class_values`` and ``class_palette``
+        (``class_names`` to label them) colors by a class, ``colorProperty``
+        with ``min``, ``max`` and ``palette`` by a number. Hover names the
+        styled value and Chart area charts that field. ``styles``
+        ({value: {strokeColor, strokeWeight, strokeOpacity, fillColor,
+        fillOpacity}}) gives some values of ``styleProperty`` (default the
+        ``classProperty``) a look of their own over their color, so the same
+        layer can outline the counties too uncertain to report or draw the
+        ones with no estimate as an outline only; the legend draws each
+        class and styled value as the map does.
+
         ``viz`` styles it, and for ArcGIS also carries the service options:
         ``layers``, ``where``, ``maxFeatures``, ``time`` (one period),
         ``renderingRule``, ``mosaicRule``, ``bandIds``, and ``reducer`` (how
@@ -780,10 +895,13 @@ class mapper:
         gj = _features(obj)
         if gj is None:
             raise TypeError("addLayer takes " + ACCEPTED)
+        legend_given = "legend" in viz
         if viz.get("classProperty") is not None:
             _class_legend(viz, gj, name)
         elif viz.get("colorProperty") is not None:
             _ramp_legend(viz, gj, name)
+        if viz.get("styles") is not None or viz.get("styleProperty") is not None:
+            _styles_legend(viz, gj, name, legend_given)
         if viz.get("chartField") is not None:
             _chart_fields(viz, gj)
         add_layer(self._doc, "geojson", {"geojson": gj}, viz=viz, name=name, visible=visible, opacity=opacity)
@@ -1041,10 +1159,13 @@ class mapper:
         opacity = viz.pop("opacity", None)
         name = name or "Time Lapse"
         every = {"type": "FeatureCollection", "features": [f for _, gj in frames for f in gj.get("features") or []]}
+        legend_given = "legend" in viz
         if viz.get("classProperty") is not None:
             _class_legend(viz, every, name)
         elif viz.get("colorProperty") is not None:
             _ramp_legend(viz, every, name)
+        if viz.get("styles") is not None or viz.get("styleProperty") is not None:
+            _styles_legend(viz, every, name, legend_given)
         if viz.get("chartField") is not None:
             _chart_fields(viz, every)
         add_layer(self._doc, "geojson.timelapse", {"frames": [{"label": label, "geojson": gj} for label, gj in frames]},
@@ -1366,8 +1487,11 @@ class mapper:
 
     def export_html(self, filename=None, asset_base=None, title=None, inline=False, tile_budget=None):
         """A page that carries the map: the viewer's files from ``asset_base``
-        (default: jsDelivr at this georest release). Written to ``filename``
-        when given. Secured layers need the local server or the geeViz agent.
+        (default: jsDelivr at this georest release), or the viewer itself
+        inline with ``asset_base="inline"`` (about 1.3 MB more, and it draws
+        with this copy's viewer whatever is released). Written to
+        ``filename`` when given. Secured layers need the local server or the
+        geeViz agent.
 
         COG layers are baked: their tiles go in a ``<name>_tiles/`` folder
         beside ``filename``, or inline as data URIs with ``inline=True`` (and
@@ -1384,7 +1508,11 @@ class mapper:
             from ._bake import COG_TILE_BUDGET, bake
             doc = bake(doc, filename, inline=inline,
                        tile_budget=COG_TILE_BUDGET if tile_budget is None else int(tile_budget))
-        html = page_html(doc, asset_base or cdn_base(), self._key())
+        if asset_base == "inline":
+            from ._page import self_contained
+            html = self_contained(page_html(doc, cdn_base(), self._key()))
+        else:
+            html = page_html(doc, asset_base or cdn_base(), self._key())
         if filename:
             with open(filename, "w", encoding="utf-8") as f:
                 f.write(html)

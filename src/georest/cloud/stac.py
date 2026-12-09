@@ -1403,4 +1403,5 @@ def assets(catalog: str, collection: str, item: str | None = None, *, sign: bool
     # a file georest does not open says None (pandas would make it NaN in a text column)
     df["opens_as"] = df["opens_as"].astype(object).where(df["opens_as"].notna(), None)
     df.attrs["assets"] = found["assets"]  # each file's whole STAC metadata (classes, bands), for open_asset
+    df.attrs["properties"] = found.get("properties") or {}  # the item's, for open_asset (how its numbers read)
     return df
