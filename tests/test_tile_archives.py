@@ -452,6 +452,24 @@ def test_the_archive_bake_shares_the_budget_with_cogs(tmp_path, raster_pm):
     assert len(files) <= 30
 
 
+def test_an_archive_whose_shallowest_zoom_passes_the_budget_is_left_unbaked(tmp_path, capsys):
+    """An archive that starts deep (as imagery tiles do, from zoom 12) covers
+    many tiles at its shallowest zoom. Baking that zoom whatever the budget
+    put 200 tiles into a 20 tile page, and an inline page past its size limit
+    failed Map.view() outright; the archive is left as served instead."""
+    deep = write_raster_pmtiles(tmp_path / "deep.pmtiles", zooms=range(9, 11))
+    m = mapper()
+    m.addLayer(deep, {}, "Deep")
+    doc = doc_of(m.export_html(inline=True, tile_budget=4))
+    (layer,) = doc["layers"]
+    assert "baked" not in layer["source"]
+    assert "Deep is not baked" in capsys.readouterr().out
+    out = tmp_path / "site" / "map.html"
+    out.parent.mkdir()
+    m.export_html(str(out), tile_budget=4)
+    assert not os.path.exists(out.parent / "map_tiles")
+
+
 def test_a_served_vector_archive_bakes_as_geojson(tmp_path, vector_pm):
     m = mapper()
     m.addLayer(vector_pm, {"serve": True}, "Plots")

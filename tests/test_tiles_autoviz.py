@@ -71,6 +71,40 @@ def test_a_gibs_classification_becomes_the_whole_legend(services):
     assert "palette" not in viz
 
 
+LST_COLORMAP = """<?xml version="1.0" encoding="UTF-8"?>
+<ColorMaps>
+  <ColorMap title="No Data">
+    <Entries><ColorMapEntry rgb="64,64,64" transparent="true" sourceValue="[0,1)" nodata="true" ref="0"/></Entries>
+    <Legend type="classification"><LegendEntry rgb="64,64,64" tooltip="Fill" id="0"/></Legend>
+  </ColorMap>
+  <ColorMap title="Land Surface Temperature" units="K">
+    <Entries>
+      <ColorMapEntry rgb="201,0,255" transparent="false" sourceValue="[1,10000)" value="[0.02,200.00)" ref="1"/>
+      <ColorMapEntry rgb="197,0,255" transparent="false" sourceValue="[10000,10030)" value="[200.00,200.60)" ref="2"/>
+      <ColorMapEntry rgb="255,4,0" transparent="false" sourceValue="[17470,17500)" value="[349.40,350.00)" ref="3"/>
+      <ColorMapEntry rgb="255,1,0" transparent="false" sourceValue="[17500,32600)" value="[350.02,652.00)" ref="4"/>
+    </Entries>
+    <Legend type="continuous" minLabel="&lt; 200.0" maxLabel="&#8805; 350.0">
+      <LegendEntry rgb="201,0,255" tooltip="&lt; 200.0" id="1"/>
+      <LegendEntry rgb="255,1,0" tooltip="&#8805; 350.0" id="4"/>
+    </Legend>
+  </ColorMap>
+</ColorMaps>"""
+
+
+def test_a_ramp_with_open_ended_ends_takes_its_range_from_the_legend_labels(monkeypatch, tmp_path):
+    """GIBS land surface temperature colors everything below 200 K in its
+    first color and above 350 K in its last, and labels its legend "< 200.0"
+    and ">= 350.0". The labels are the ramp's range; the catch-all bins'
+    outer edges (0.02 and 652 K) made a legend from 0 to 652 K."""
+    monkeypatch.setattr(tiles, "_fetch", lambda url: LST_COLORMAP.encode())
+    monkeypatch.setenv("GEOREST_CACHE", str(tmp_path))
+    tiles.clear_cache()
+    viz = tiles._colormap("https://gibs.example/colormaps/v1.3/MODIS_Land_Surface_Temp.xml")
+    assert viz["min"] == 200 and viz["max"] == 350 and viz["units"] == "K"
+    assert ["c900ff", 0.02, 200] in viz["colorValues"]   # each color still answers Query with its own range
+
+
 def test_gibs_times_come_from_the_capabilities(services):
     times = tiles.describe(NDVI)["times"]
     assert times[0] == "2000-03-01" and times[-1] == "2026-10-01"
