@@ -328,7 +328,7 @@ def _is_static(entry: dict) -> bool:
 
 def _static_collections(entry: dict, report: dict | None = None) -> list:
     """(collection document, its URL) for every collection under a static catalog."""
-    return list(walk(entry["url"], lambda u: fetch_json(u), want="collections", report=report))
+    return list(walk(entry["url"], lambda u: fetch_json(u), want="collections", report=report, quiet=_quiet()))
 
 
 def _static_collection(entry: dict, collection: str) -> tuple:
@@ -372,7 +372,7 @@ def _static_search(entry, ids, bbox, when, filters, max_items, newest_first):
     report: dict = {}
     for cid in ids:
         _doc, curl = _static_collection(entry, cid)
-        for item, url in walk(curl, lambda u: fetch_json(u), want="items", report=report):
+        for item, url in walk(curl, lambda u: fetch_json(u), want="items", report=report, quiet=_quiet()):
             item.setdefault("collection", cid)
             ib = item.get("bbox")
             if bbox and ib and not (ib[0] <= bbox[2] and bbox[0] <= ib[2] and ib[1] <= bbox[3] and bbox[1] <= ib[3]):
@@ -900,6 +900,16 @@ def search(catalog: Any = None, collections: Any = None, *, bbox: Any = None, in
             raise first from None
 
 
+#: set in the threads of a search with no catalog: their walks do not warn
+#: (the threads can outlive the call, and a warning would land in whatever
+#: runs next); what failed is in the result's attrs["failed"]
+_THREAD = threading.local()
+
+
+def _quiet() -> bool:
+    return bool(getattr(_THREAD, "quiet", False))
+
+
 def _search_every_catalog(collections, words, *, bbox, intersects, datetime, max_cloud_cover, query,
                           max_items, newest_first, timeout):
     """``search`` with no catalog: the collections that match, in every
@@ -942,6 +952,7 @@ def _search_every_catalog(collections, words, *, bbox, intersects, datetime, max
 
     def one(pair):
         name, cid = pair
+        _THREAD.quiet = True
         try:
             return search(name, cid, bbox=bbox, intersects=intersects, datetime=datetime,
                           max_cloud_cover=max_cloud_cover, query=query, max_items=max_items,

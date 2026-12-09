@@ -93,7 +93,7 @@ def walk(url, fetch, *, want="collections", page_budget=None, report=None, quiet
     JSON. Each document is fetched once, so links that point back up are
     harmless; past ``page_budget`` documents (default PAGE_BUDGET) the walk
     stops with a warning, and ``report["stopped"]`` (when a dict is given)
-    says so. ``quiet`` leaves out the warnings (a stop and a skipped child),
+    says so. ``quiet`` leaves out the warnings (a stop, a skipped child, a link not followed),
     for a caller that walks in a thread: ``warnings.catch_warnings`` there
     is undone by any other thread's. Only public web links are followed: a catalog cannot send
     georest to local files or internal addresses.
@@ -170,7 +170,8 @@ def walk(url, fetch, *, want="collections", page_budget=None, report=None, quiet
                 seen.add(nxt)
                 why = not_public(nxt)
                 if why:
-                    warnings.warn(f"Not following {nxt} from {here}: {why}.", UserWarning, stacklevel=3)
+                    if not quiet:
+                        warnings.warn(f"Not following {nxt} from {here}: {why}.", UserWarning, stacklevel=3)
                     continue
                 follow.append((nxt, under))
         for place, (nxt, flag) in enumerate(follow):

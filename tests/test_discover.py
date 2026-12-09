@@ -626,3 +626,17 @@ def test_with_no_catalog_a_slow_collection_is_reported_after_timeout(monkeypatch
     assert list(scenes["id"]) == ["n1"]
     assert scenes.attrs["failed"][0]["collection"] == "ndvi-2021"
     assert "timed out" in scenes.attrs["failed"][0]["error"]
+
+
+def test_with_no_catalog_walk_warnings_stay_out_of_the_caller(monkeypatch):
+    """Collections are searched in threads that can outlive the call (a slow
+    catalog past timeout); a walk's warnings from them landed in whatever ran
+    next (a later notebook cell). Failures are in attrs["failed"] instead."""
+    import warnings
+    web = every_catalog(monkeypatch)
+    web.table["https://three.example/a/i.json"] = CloudError("down", status=503)
+    with patched_stac(fetch_json=web), warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        scenes = stac.search(query="ndvi")
+    assert list(scenes["id"]) == ["n1"]
+    assert not [w for w in seen if "while walking" in str(w.message)], [str(w.message) for w in seen]
