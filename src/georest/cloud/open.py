@@ -338,7 +338,8 @@ def to_collection(scenes: Any, asset: Any = None, by: str = "day", *, cover: Any
     groups in time order whatever order the scenes came in, and the scenes
     of one group mosaicked, least cloudy first.
 
-    With ``cover`` (a ``[west, south, east, north]`` box or a GeoJSON polygon),
+    With ``cover`` (a ``[west, south, east, north]`` box or a GeoJSON polygon,
+    Feature or FeatureCollection),
     only the groups whose scenes cover all of it are kept, judged from their
     footprints (see ``stac.coverage``); the others are dropped with a warning.
 
