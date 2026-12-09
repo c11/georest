@@ -68,27 +68,67 @@ function makeColors(viz) {
   return out;
 }
 
+// A look of its own for some values of one field: viz.styles ({value:
+// {strokeColor, strokeWeight, strokeOpacity, fillColor, fillOpacity}}) for
+// the values of viz.styleProperty (else the classProperty), drawn over the
+// class or ramp color. One layer of counties can then outline the ones too
+// uncertain to report, or draw the ones with no estimate as an outline only,
+// instead of a layer for each. Null when the viz has none.
+const STYLE_KEYS = ["strokeColor", "strokeWeight", "strokeOpacity", "fillColor", "fillOpacity"];
+function stylesOf(viz) {
+  const prop = given(viz.styleProperty) ? viz.styleProperty : viz.classProperty;
+  if (!viz.styles || typeof viz.styles !== "object" || !given(prop)) return null;
+  const byValue = new Map();
+  Object.keys(viz.styles).forEach((k) => {
+    const s = viz.styles[k] || {};
+    const out = {};
+    STYLE_KEYS.forEach((key) => {
+      if (!given(s[key])) return;
+      out[key] = key === "strokeColor" || key === "fillColor" ? hex(s[key]) : Number(s[key]);
+    });
+    byValue.set(String(k), out);
+  });
+  return { prop, byValue };
+}
+
 // A styleFor(part, zoom, style) for engine/vectortiles.js: a part's style
-// in its class's color (the layer's weights and opacities kept), or the
-// layer's style as is. The same object each time for a class and style, as
-// it is asked for every feature of every tile. Null when the viz colors by
-// nothing (no classProperty or colorProperty).
+// in its class's color (the layer's weights and opacities kept), with its
+// styles value's look over it, or the layer's style as is. The same object
+// each time for a class and style, as it is asked for every feature of
+// every tile. Null when the viz colors by nothing (no classProperty,
+// colorProperty or styles). A value's own opacities fade with the layer's
+// opacity slider, as the layer's stroke does.
 export function classStyler(viz) {
   const coloring = coloringOf(viz);
-  if (!coloring) return null;
-  const { prop, colorOf } = coloring;
+  const styles = viz ? stylesOf(viz) : null;
+  if (!coloring && !styles) return null;
+  const baseStroke = viz && given(viz.strokeOpacity) ? Number(viz.strokeOpacity) : 1;
   let base = null;
   let styled = new Map();
   return (part, zoom, style) => {
-    const v = part && part.props ? part.props[prop] : undefined;
-    const color = given(v) ? colorOf(v) : undefined;
-    if (!color) return style;
+    const props = part && part.props ? part.props : {};
+    const v = coloring ? props[coloring.prop] : undefined;
+    const color = coloring && given(v) ? coloring.colorOf(v) : undefined;
+    const sv = styles ? props[styles.prop] : undefined;
+    const own = styles && given(sv) ? styles.byValue.get(String(sv)) : undefined;
+    if (!color && !own) return style;
     if (style !== base) {
       base = style;
       styled = new Map();
     }
-    if (!styled.has(color)) styled.set(color, { ...style, strokeColor: color, fillColor: color });
-    return styled.get(color);
+    const key = (color || "") + "|" + (own ? String(sv) : "");
+    if (!styled.has(key)) {
+      const st = color ? { ...style, strokeColor: color, fillColor: color } : { ...style };
+      if (own) {
+        const now = given(style.strokeOpacity) ? Number(style.strokeOpacity) : 1;
+        const fade = baseStroke > 0 ? now / baseStroke : 1;
+        Object.keys(own).forEach((k) => {
+          st[k] = k === "strokeOpacity" || k === "fillOpacity" ? Math.min(1, own[k] * fade) : own[k];
+        });
+      }
+      styled.set(key, st);
+    }
+    return styled.get(key);
   };
 }
 

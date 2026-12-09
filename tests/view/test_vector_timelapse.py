@@ -43,6 +43,15 @@ def test_classes_and_charting_as_for_a_geojson_layer():
         _doc(frames, {"chartField": "kind"})
 
 
+def test_styles_over_every_frame_as_for_a_geojson_layer():
+    frames = {"2015": _frame(["pine", "fir"], "species"), "2020": _frame(["fir", "oak"], "species")}
+    viz = _doc(frames, {"classProperty": "species", "class_values": ["pine", "fir"],
+                        "class_palette": ["1b9e77", "d95f02"], "styles": {"fir": {"strokeWeight": 6}}})["viz"]
+    assert viz["styleProperty"] == "species" and viz["styles"] == {"fir": {"strokeWeight": 6}}
+    assert viz["legend"]["type"] == "symbols"
+    assert [i["label"] for i in viz["legend"]["items"]] == ["pine", "fir", "Other"]
+
+
 def test_geojson_frames_and_a_list_of_features_work_too():
     gj = {"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {"a": 1},
                                                      "geometry": {"type": "Point", "coordinates": [0, 0]}}]}
