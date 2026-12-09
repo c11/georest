@@ -172,7 +172,102 @@ SMALL_FEATURES = 20000
 _CSV_OPTIONS = {"X_POSSIBLE_NAMES": "lon,longitude,long,lng,x,easting", "Y_POSSIBLE_NAMES": "lat,latitude,y,northing",
                 "GEOM_POSSIBLE_NAMES": "geometry,geom,wkt,the_geom", "KEEP_GEOM_COLUMNS": "NO",
                 "AUTODETECT_TYPE": "YES"}  # numbers and dates as numbers and dates, not text
-_ENV_LOCK = threading.Lock()
+
+
+class _SettingsGate:
+    """GDAL's settings (credentials, endpoints) are the process's, so reads
+    that need different ones take turns; reads that need the same ones (all
+    public files and services need none) run side by side. A read waiting
+    for other settings is not passed by later reads of the running ones."""
+
+    def __init__(self):
+        self._cond = threading.Condition()
+        self._settings = None  # those in force while reads run
+        self._running = 0
+        self._waiting: list = []  # settings of the reads waiting, oldest first
+        self._kept: dict = {}  # what the settings in force replaced
+
+    def __call__(self, env: dict):
+        import contextlib
+
+        import pyogrio
+        key = tuple(sorted((str(k), str(v)) for k, v in env.items()))
+
+        @contextlib.contextmanager
+        def held():
+            with self._cond:
+                self._waiting.append(key)
+                while not (self._running == 0 or (self._settings == key and self._waiting[0] == key)):
+                    self._cond.wait()
+                self._waiting.remove(key)
+                if self._running == 0 and env:
+                    self._kept = {k: pyogrio.get_gdal_config_option(k) for k in env}
+                    pyogrio.set_gdal_config_options(dict(env))
+                self._settings = key
+                self._running += 1
+                self._cond.notify_all()
+            try:
+                yield
+            finally:
+                with self._cond:
+                    self._running -= 1
+                    if self._running == 0:
+                        if self._kept:
+                            pyogrio.set_gdal_config_options(self._kept)
+                        self._kept, self._settings = {}, None
+                    self._cond.notify_all()
+        return held()
+
+
+_SETTINGS = _SettingsGate()
+
+#: GDAL reads at once (each on a thread kept for the process's life)
+GDAL_THREADS = 8
+_GDAL_POOL: list = []
+_GDAL_POOL_LOCK = threading.Lock()
+
+
+def _on_gdal_thread(call):
+    """``call()`` on one of the threads kept for GDAL, and its result.
+
+    On Windows a thread that has used GDAL and ends while GDAL reads on
+    another can deadlock the whole process on the loader lock: the view
+    server, answering each tile on a thread of its own, stopped answering
+    anything, the next map's page included. GDAL is used only on these
+    threads, which never end (before the interpreter does)."""
+    import concurrent.futures
+    if threading.current_thread().name.startswith("georest-gdal"):
+        return call()  # already on one
+    with _GDAL_POOL_LOCK:
+        if not _GDAL_POOL:
+            _GDAL_POOL.append(concurrent.futures.ThreadPoolExecutor(GDAL_THREADS, thread_name_prefix="georest-gdal"))
+        pool = _GDAL_POOL[0]
+    return pool.submit(call).result()
+
+
+def _arrow_read_kw() -> dict:
+    """pyogrio reads through Arrow when pyarrow is there: its feature loop
+    then runs without the GIL, where the plain one holds it for the whole
+    read (a remote file's every range request), stopping every other thread
+    of the process (the view server's other tiles and pages)."""
+    try:
+        import pyarrow  # noqa: F401
+    except ImportError:  # pragma: no cover - pyarrow comes with georest's vector extra
+        return {}
+    return {"use_arrow": True}
+
+
+_ARROW_READ = _arrow_read_kw()
+
+
+def _as_plain_read(df):
+    """An Arrow read as the plain read gives it: a text column with no values
+    (or no rows) is object, holding None (Arrow's is a string column)."""
+    import pandas as pd
+    for c in df.columns:
+        if c != getattr(df, "_geometry_column_name", None) and pd.api.types.is_string_dtype(df[c].dtype)                 and df[c].dtype != object and df[c].isna().all():
+            df[c] = pd.Series([None] * len(df), index=df.index, dtype=object)
+    return df
 
 
 def _ext(path: str) -> str:
@@ -282,15 +377,12 @@ class VectorSource:
         return dict(_CSV_OPTIONS) if _ext(self.src) == ".csv" else {}
 
     def _run(self, fn, *a, **k):
-        import pyogrio
-        with _ENV_LOCK:
-            old = pyogrio.get_gdal_config_option
-            keep = {key: old(key) for key in self.gdal_env}
-            pyogrio.set_gdal_config_options(dict(self.gdal_env))
-            try:
+        env = self.gdal_env
+
+        def call():
+            with _SETTINGS(env):
                 return fn(*a, **k)
-            finally:
-                pyogrio.set_gdal_config_options(keep)
+        return _on_gdal_thread(call)
 
     @property
     def _arrow(self) -> bool:
@@ -492,7 +584,16 @@ class VectorSource:
                 return self.read(limit=0, columns=columns, geometry=geometry)
         if _ext(self.src) in _UTF8:
             kw["encoding"] = "UTF-8"  # the format's own encoding, not this machine's
-        df = self._run(pyogrio.read_dataframe, self.path, layer=self.layer, fid_as_index=True, **kw)
+        df = None
+        if _ARROW_READ and _ext(self.src) not in WHOLE_FILE:
+            # a file read in place, or a service: through Arrow, so the GIL is free while GDAL fetches
+            try:
+                df = _as_plain_read(self._run(pyogrio.read_dataframe, self.path, layer=self.layer,
+                                              fid_as_index=True, **kw, **_ARROW_READ))
+            except Exception:  # noqa: BLE001 - a driver's Arrow stream it cannot give: the plain read says why
+                df = None
+        if df is None:
+            df = self._run(pyogrio.read_dataframe, self.path, layer=self.layer, fid_as_index=True, **kw)
         if geometry and getattr(df, "crs", None) is None and _ext(self.src) in _UTF8:
             df = df.set_crs(4326)  # coordinates in a CSV (and GeoJSON, KML, GPX) are degrees
         if geometry and getattr(df, "crs", None) is not None and not _is_wgs84(df.crs):

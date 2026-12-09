@@ -444,3 +444,26 @@ def test_in_a_notebook_the_returned_url_is_not_shown_a_second_time(monkeypatch, 
     monkeypatch.setattr(hook, "write_format_data", lambda data, md=None: shown.append(data))
     hook(url)  # what Jupyter does with a cell's last value
     assert shown == []
+
+
+def test_clearing_a_map_drops_its_served_vector_layers(tmp_path):
+    # a cleared map's tiles are not read: its layers answer at once that the map was cleared, so an
+    # earlier map left open does not hold the browser's few connections to the server from the next one
+    import geopandas as gpd
+    from shapely.geometry import Point
+
+    from georest import vector
+    from georest.view import _vectorroutes
+    from georest.view._map import mapper
+    pts = gpd.GeoDataFrame({"n": range(30)}, geometry=[Point(i * 0.01, 0) for i in range(30)], crs=4326)
+    path = str(tmp_path / "pts.fgb")
+    vector.write_vector(pts, path)
+    m = mapper()
+    m.addLayer(path, {"serve": True}, "points")
+    sid = m.document()["layers"][0]["source"]["id"]
+    q = {"geometry": "-1,-1,1,1", "f": "geojson"}
+    assert len(_vectorroutes.query(sid, q)["features"]) == 30
+    m.clearMap()
+    status, body, _ctype, _h = _vectorroutes.handle("GET", f"/vector/{sid}/FeatureServer/0/query", "geometry=-1,-1,1,1&f=geojson")
+    assert "cleared" in json.loads(body)["error"]["message"]
+    assert sid not in _vectorroutes._REGISTRY

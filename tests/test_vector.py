@@ -392,3 +392,120 @@ def test_a_web_geoparquet_fetches_only_the_column_chunks_a_view_needs(tmp_path, 
     assert len(got) > 0 and set(got.columns) == {"i", "geometry"}
     # the footer, the bbox column of the row groups in view, and their i and geometry: not the notes, not 5 MB blocks
     assert web.fetched < len(data) / 5, (web.fetched, len(data))
+
+
+def test_a_read_leaves_python_free_while_gdal_reads(tmp_path):
+    # the view server answers every map from the kernel's own process: a read that holds the GIL
+    # (pyogrio's feature loop does) stops every other tile, page and cell until it is done
+    import threading
+    import time
+
+    import numpy as np
+    n = 80000
+    df = gpd.GeoDataFrame({"i": np.arange(n), "name": [f"b{k}" for k in range(n)]},
+                          geometry=gpd.points_from_xy(np.linspace(0, 1, n), np.linspace(0, 1, n)), crs=4326)
+    path = str(tmp_path / "many.fgb")
+    vector.write_vector(df, path)
+    src = vector.open_vector(path)
+    src.info()
+    gaps, done = [], threading.Event()
+
+    def tick():
+        while not done.is_set():
+            t = time.perf_counter()
+            time.sleep(0.002)
+            gaps.append(time.perf_counter() - t)
+    ticker = threading.Thread(target=tick)
+    ticker.start()
+    t = time.perf_counter()
+    got = src.read(bbox=(0, 0, 1, 1))
+    took = time.perf_counter() - t
+    done.set()
+    ticker.join()
+    assert len(got) == n
+    assert max(gaps) < max(0.15, took / 3), (max(gaps), took)
+
+
+def _overlap_probe(monkeypatch):
+    """Stand in for pyogrio.read_dataframe: a slow read that records how many
+    run at once and the GDAL setting each one saw."""
+    import threading
+    import time
+
+    import pyogrio
+    state = {"now": 0, "most": 0, "seen": []}
+    lock = threading.Lock()
+
+    def slow(path, **kw):
+        with lock:
+            state["now"] += 1
+            state["most"] = max(state["most"], state["now"])
+        state["seen"].append((path, pyogrio.get_gdal_config_option("GEOREST_TEST_SETTING")))
+        time.sleep(0.3)
+        with lock:
+            state["now"] -= 1
+        return gpd.GeoDataFrame({"a": [1]}, geometry=[Point(0, 0)], crs=4326)
+    monkeypatch.setattr(pyogrio, "read_dataframe", slow)
+    return state
+
+
+def _read_together(sources):
+    import threading
+    threads = [threading.Thread(target=s.read) for s in sources]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+
+def test_reads_with_the_same_gdal_settings_run_side_by_side(tmp_path, plots, monkeypatch):
+    paths = []
+    for k in range(3):
+        paths.append(str(tmp_path / f"p{k}.fgb"))
+        vector.write_vector(plots, paths[-1])
+    sources = [vector.open_vector(p) for p in paths]
+    for s in sources:
+        s.info()
+    state = _overlap_probe(monkeypatch)
+    _read_together(sources)
+    assert state["most"] == 3
+
+
+def test_reads_with_different_gdal_settings_take_turns_and_each_sees_its_own(tmp_path, plots, monkeypatch):
+    sources = []
+    for k in range(4):
+        p = str(tmp_path / f"s{k}.fgb")
+        vector.write_vector(plots, p)
+        s = vector.open_vector(p, gdal_env={"GEOREST_TEST_SETTING": f"v{k % 2}"})
+        s.info()
+        sources.append(s)
+    state = _overlap_probe(monkeypatch)
+    _read_together(sources)
+    assert state["most"] <= 2  # the two with one setting at most, never the two settings at once
+    assert sorted(v for _, v in state["seen"]) == ["v0", "v0", "v1", "v1"]
+    import pyogrio
+    assert pyogrio.get_gdal_config_option("GEOREST_TEST_SETTING") is None
+
+
+def test_gdal_reads_run_on_threads_that_are_kept(tmp_path, plots, monkeypatch):
+    # on Windows a thread that has used GDAL and ends while GDAL reads on another can deadlock the
+    # process (the loader lock), so reads asked for on short-lived threads are done on kept ones
+    import threading
+
+    import pyogrio
+    path = str(tmp_path / "kept.fgb")
+    vector.write_vector(plots, path)
+    src = vector.open_vector(path)
+    src.info()
+    ran = []
+    real = pyogrio.read_dataframe
+
+    def rec(*a, **k):
+        ran.append(threading.current_thread())
+        return real(*a, **k)
+    monkeypatch.setattr(pyogrio, "read_dataframe", rec)
+    for _ in range(3):
+        t = threading.Thread(target=src.read)
+        t.start()
+        t.join()
+    assert ran and all(t.is_alive() for t in ran)
