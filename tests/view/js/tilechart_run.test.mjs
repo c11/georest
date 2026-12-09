@@ -245,7 +245,7 @@ test("a document's xyz.timelapse is a tile time lapse in the Map API", () => {
   assert.equal(l.kind, "tile.timelapse");
   assert.equal(l.viz.maxZoom, 8);
   assert.equal(l.chartable, true);
-  assert.equal(l.visible, false, "time lapses start off");
+  assert.equal(l.visible, true, "a time lapse is on when the document says so");
   assert.deepEqual(l.item, FRAMES);
 });
 
