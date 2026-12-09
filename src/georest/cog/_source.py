@@ -24,7 +24,7 @@ import pandas as pd
 import rasterio
 from rasterio.crs import CRS
 from rasterio.features import geometry_mask, rasterize
-from rasterio.transform import from_bounds
+from rasterio.transform import from_bounds, from_origin
 from rasterio.warp import transform, transform_bounds, transform_geom
 from rio_tiler.errors import NoOverviewWarning, PointOutsideBounds, TileOutsideBounds, ZoomOutsideNativeRangeWarning
 from rio_tiler.io import Reader
@@ -55,6 +55,27 @@ TILE_SIZE = 256
 RENEW_BEFORE_S = 300
 #: the clock signatures are checked against (tests replace it)
 _now = time.time
+
+
+_TINY = []
+
+
+def warm_gdal_thread():
+    """Make this thread's first GDAL open, which costs 30 to 50 ms whatever
+    the file, on a 4 x 4 GeoTIFF in memory: the view server's frame threads
+    do it as they start, before the map's first Query or chart."""
+    from rasterio.io import MemoryFile
+    try:
+        if not _TINY:
+            with MemoryFile() as mf:
+                with mf.open(driver="GTiff", width=4, height=4, count=1, dtype="uint8", crs="EPSG:4326",
+                             transform=from_origin(0, 4, 1, 1)) as ds:
+                    ds.write(np.zeros((1, 4, 4), "uint8"))
+                _TINY.append(mf.read())
+        with MemoryFile(_TINY[0]) as mf, mf.open() as ds:
+            ds.read(1)
+    except Exception:  # noqa: BLE001 - a warm-up only: a real read reports any error
+        pass
 
 
 def _transparent_png(size=TILE_SIZE) -> bytes:
@@ -202,6 +223,14 @@ class COGSource(Source):
     (tiles, points, areas) then returns the values, as float32.
     """
 
+    #: a read on the file's own grid and one asked for on that grid are the
+    #: same rio-tiler read
+    grid_reads_match = True
+
+    @property
+    def reads_remote(self):
+        return is_remote(self.path)
+
     def __init__(self, src, gdal_env=None, signer=None, *, scale=None, offset=None):
         self.src = str(src)
         scale = None if scale is None else float(scale)
@@ -283,7 +312,13 @@ class COGSource(Source):
             # under a notebook cell (a saved map, a report) it reads as an error
             with self._env(), self._reader() as r, warnings.catch_warnings():
                 warnings.simplefilter("ignore", ZoomOutsideNativeRangeWarning)
-                img = r.tile(int(x), int(y), int(z), tilesize=TILE_SIZE, indexes=self._indexes(bands),
+                # what Reader.tile reads, without its second check that the
+                # tile reaches the file (made above from the described
+                # extent): that check reprojects the tile's bounds into the
+                # file's CRS on every tile, about 0.1 s for an Albers file
+                bbox = r.tms.xy_bounds(int(x), int(y), int(z))
+                img = r.part(tuple(bbox), dst_crs=r.tms.rasterio_crs, bounds_crs=r.tms.rasterio_crs,
+                             height=TILE_SIZE, width=TILE_SIZE, max_size=None, indexes=self._indexes(bands),
                              resampling_method=resampling, reproject_method=resampling)
         except TileOutsideBounds:
             return None

@@ -71,8 +71,21 @@ class MosaicSource(Source):
         if not self.sources:
             raise ValueError("A MosaicSource needs at least one source.")
 
+    @property
+    def grid_reads_match(self):
+        """Exact when each of its sources reads a grid exactly."""
+        return all(getattr(s, "grid_reads_match", False) for s in self._all())
+
+    @property
+    def reads_remote(self):
+        """Remote when any of its sources is."""
+        return any(getattr(s, "reads_remote", True) for s in self._all())
+
     def __repr__(self):
         return f"MosaicSource({len(self.sources)} sources)"
+
+    def _all(self):
+        return self.sources
 
     def describe(self):
         infos = [s.describe() for s in self.sources]

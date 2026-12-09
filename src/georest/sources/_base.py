@@ -94,6 +94,45 @@ def _number(v):
     return int(f) if f.is_integer() else f
 
 
+#: the most value combinations _unique_rows counts in a table rather than by sorting
+_MAX_CODES = 1 << 22
+
+
+def _unique_rows(cols):
+    """(unique rows, each pixel's row) of value columns, as np.unique gives
+    them (rows in lexicographic order). Class values (whole numbers over a
+    modest range) are counted in a table of every combination, which takes
+    a fraction of the time sorting millions of pixels does; anything else is
+    sorted."""
+    n = len(cols[0])
+    if n:
+        lows, spans = [], []
+        for c in cols:
+            lo, hi = float(c.min()), float(c.max())
+            lows.append(lo)
+            spans.append(hi - lo + 1)
+        size = float(np.prod(spans))
+        if size <= _MAX_CODES and all(lo.is_integer() for lo in lows) and all(
+                np.array_equal(c, np.floor(c)) for c in cols):
+            code = np.zeros(n, np.int64)
+            for c, lo, span in zip(cols, lows, spans):
+                code = code * int(span) + (c - lo).astype(np.int64)
+            present = np.bincount(code, minlength=int(size)) > 0
+            codes = np.flatnonzero(present)
+            inv = (np.cumsum(present) - 1)[code]
+            rows = np.empty((len(codes), len(cols)))
+            rest = codes
+            for k in range(len(cols) - 1, -1, -1):
+                rows[:, k] = rest % int(spans[k]) + lows[k]
+                rest = rest // int(spans[k])
+            return rows, inv
+    if len(cols) == 1:
+        uniq, inv = np.unique(cols[0], return_inverse=True)
+        return uniq[:, None], np.asarray(inv).ravel()
+    uniq, inv = np.unique(np.stack(cols, axis=1), axis=0, return_inverse=True)
+    return uniq, np.asarray(inv).ravel()
+
+
 def summarize(win: Window, stat: str, info: SourceInfo) -> pd.DataFrame:
     """One statistic per band of a window, as ``Source.reduce`` returns it.
     A window read with a note (read coarsely) gives every row a "note"
@@ -107,7 +146,8 @@ def summarize(win: Window, stat: str, info: SourceInfo) -> pd.DataFrame:
         vals = np.asarray(layer.data)[keep].astype(float)
         w = area[keep]
         if stat == "histogram":
-            uniq, inv = np.unique(vals, return_inverse=True)
+            uniq, inv = _unique_rows([vals])
+            uniq = uniq[:, 0]
             counts = np.bincount(inv, minlength=len(uniq))
             sums = np.bincount(inv, weights=w, minlength=len(uniq))
             total = float(sums.sum())
@@ -158,6 +198,64 @@ def _in_order(fn, items, max_workers):
         return list(pool.map(fn, items))
 
 
+def _hold(barrier):
+    import threading
+    try:
+        barrier.wait()
+    except threading.BrokenBarrierError:
+        pass
+
+
+def started_pool(workers, name, initializer=None, ready=None) -> ThreadPoolExecutor:
+    """A ThreadPoolExecutor of ``workers`` threads, every one started now
+    (each running ``initializer`` first) rather than one at a time as work
+    arrives; ``ready`` (a threading.Event) is set once all have started."""
+    import threading
+    pool = ThreadPoolExecutor(workers, thread_name_prefix=name, initializer=initializer)
+    # one task per thread, each held until all have started
+    barrier = threading.Barrier(workers, action=ready.set if ready is not None else None, timeout=60)
+    for _ in range(workers):
+        pool.submit(_hold, barrier)
+    return pool
+
+
+def batched(sources, one, many, max_workers, executor=None) -> list:
+    """``one(source)`` for each source, in threads, results in source order;
+    sources that read together (the same ``batch_key()``, such as the steps
+    of one Zarr store) go to ``many(sources)`` as one group instead, which
+    answers for each of them in order. The first unit (in order) that fails
+    raises. ``executor`` (a ThreadPoolExecutor kept by the caller) runs the
+    units instead of a new pool of max_workers threads."""
+    units, where = [], {}
+    for i, s in enumerate(sources):
+        key_of = getattr(s, "batch_key", None)
+        key = key_of() if key_of is not None else None
+        if key is None:
+            units.append([i])
+        elif key in where:
+            units[where[key]].append(i)
+        else:
+            where[key] = len(units)
+            units.append([i])
+
+    def run(unit):
+        if len(unit) == 1:
+            return [one(sources[unit[0]])]
+        return list(many([sources[i] for i in unit]))
+
+    out = [None] * len(sources)
+    if executor is not None and len(units) > 1:
+        results = list(executor.map(run, units))
+    elif max_workers <= 1:
+        results = [run(u) for u in units]
+    else:
+        results = _in_order(run, units, max_workers)
+    for unit, got in zip(units, results):
+        for i, r in zip(unit, got):
+            out[i] = r
+    return out
+
+
 class Source(abc.ABC):
     """One layer of data: a raster file, a service, a feature set.
 
@@ -169,6 +267,16 @@ class Source(abc.ABC):
     reduce_options = frozenset()
     #: threads for per-feature reductions
     max_workers = 8
+    #: True when a read on the source's own grid (no crs, bounds or shape)
+    #: gives exactly the pixels a read asked for on that same grid gives, so
+    #: ``Collection.transitions`` can read a period once and use it on both
+    #: sides; a source that resamples on the way (a strided array read)
+    #: leaves it False
+    grid_reads_match = False
+    #: True when reads go over the network (a remote file, a service), where
+    #: reading a time lapse's frames on several threads at once pays; a
+    #: local file is read faster on one
+    reads_remote = True
 
     @abc.abstractmethod
     def describe(self) -> SourceInfo:
@@ -276,15 +384,33 @@ class Collection:
         check_options(options, set(), "Collection.transitions")
         if pairs is None:
             pairs = list(zip(self.labels, self.labels[1:]))
-        resolved = [(a, b, self._source(a), self._source(b)) for a, b in pairs]
         geom = geometry_of(geometry)
         info = self.describe()
         bi = info.bands.index(band) if band is not None else 0
+        # each pair's first item on its own grid, each read once (a period in
+        # the middle of a series is the first of one pair and the second of
+        # the one before)
+        firsts = list(dict.fromkeys(a for a, _b in pairs))
+        own = dict(zip(firsts, _in_order(lambda lb: self._source(lb).read(geom, scale=scale), firsts,
+                                         self.max_workers)))
+
+        def grid(w):
+            return w.crs, tuple(w.bounds), tuple(w.data.shape[1:])
+
+        def second(pair):
+            """The pair's second item on the first's grid: its own read when
+            that is on the same grid and the source reads a grid exactly."""
+            la, lb = pair
+            w1, sb = own[la], self._source(lb)
+            w2 = own.get(lb)
+            if w2 is not None and sb.grid_reads_match and grid(w2) == grid(w1):
+                return w2
+            return sb.read(geom, crs=w1.crs, bounds=w1.bounds, shape=tuple(w1.data.shape[1:]))
+
+        resolved = [(a, b, own[a], w2) for (a, b), w2 in zip(pairs, _in_order(second, pairs, self.max_workers))]
 
         def one(item):
-            la, lb, sa, sb = item
-            w1 = sa.read(geom, scale=scale)
-            w2 = sb.read(geom, crs=w1.crs, bounds=w1.bounds, shape=tuple(w1.data.shape[1:]))
+            la, lb, w1, w2 = item
             d1, d2 = w1.data[bi], w2.data[bi]
             keep = ~np.ma.getmaskarray(d1) & ~np.ma.getmaskarray(d2)
             v1 = np.asarray(d1.data)[keep].astype(float)
@@ -292,9 +418,7 @@ class Collection:
             w = _areas(w1)[keep]
             if not len(v1):
                 return []
-            pairs_ = np.stack([v1, v2], axis=1)
-            uniq, inv = np.unique(pairs_, axis=0, return_inverse=True)
-            inv = np.asarray(inv).ravel()
+            uniq, inv = _unique_rows([v1, v2])
             counts = np.bincount(inv, minlength=len(uniq))
             sums = np.bincount(inv, weights=w, minlength=len(uniq))
             return [{"from_label": la, "to_label": lb, "from_value": _number(f), "to_value": _number(t),

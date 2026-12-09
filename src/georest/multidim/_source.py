@@ -58,6 +58,11 @@ _FALLBACK = ["#1b9e77", "#d95f02", "#7570b3", "#e7298a", "#66a61e", "#e6ab02", "
              "#1f78b4", "#b2df8a", "#fb9a99", "#cab2d6"]
 
 
+#: the most values (steps x variables x cells) one read of several steps
+#: takes; more steps are read in groups of that size
+STEPS_READ_CELLS = 16_000_000
+
+
 def _budget() -> int:
     return sys.modules["georest.multidim"].MAX_READ_CHUNKS
 
@@ -218,6 +223,35 @@ class _Grid:
             out[k] = np.asarray(a, dtype=float)[np.ix_(ry, rx)]
         return out
 
+    def cells_steps(self, rows, cols, variables, steps) -> np.ndarray:
+        """Values (steps, variables, rows, cols) at grid positions for several
+        steps, as ``cells`` gives each. Steps that differ along one dimension
+        (the times of a series) are read in one request per variable, so a
+        chunk holding several of them is read once, not once per step."""
+        same_dims = all(set(s) == set(steps[0]) for s in steps)
+        vary = [d for d in steps[0] if len({s[d] for s in steps}) > 1] if same_dims else []
+        if len(steps) == 1 or len(vary) != 1:
+            return np.stack([self.cells(rows, cols, variables, s) for s in steps])
+        d = vary[0]
+        fixed = {k: i for k, i in steps[0].items() if k != d}
+        pos = np.array([s[d] for s in steps])
+        ti, tu = _indexer(pos)
+        rt = np.searchsorted(tu, pos)
+        ysrc, xsrc = self.yorder[rows], self.xorder[cols]
+        yi, yu = _indexer(ysrc)
+        xi, xu = _indexer(xsrc)
+        ry, rx = np.searchsorted(yu, ysrc), np.searchsorted(xu, xsrc)
+        out = np.full((len(steps), len(variables), len(rows), len(cols)), np.nan)
+        for k, v in enumerate(variables):
+            da = self.ds[v]
+            if d not in da.dims:
+                out[:, k] = [self.cells(rows, cols, [v], s)[0] for s in steps]
+                continue
+            da = da.isel({dim: i for dim, i in fixed.items() if dim in da.dims})
+            a = da.isel({d: ti, self.ydim: yi, self.xdim: xi}).transpose(d, self.ydim, self.xdim).values
+            out[:, k] = np.asarray(a, dtype=float)[np.ix_(rt, ry, rx)]
+        return out
+
 
 def _indexer(positions):
     """A slice (or the sorted positions) covering positions, and the sorted
@@ -289,6 +323,9 @@ class ArraySource(Source):
             raise ValueError(f"{variables[0]} has {ds.sizes[d]} steps along {d}: pick one with select={{{d!r}: "
                              f"...}}, or open it with georest.multidim.open_multidim for a Collection of them.")
         self._setup([grid], step, "xarray data")
+
+    #: set for a store opened from a URL (open_multidim)
+    reads_remote = False
 
     @classmethod
     def _of(cls, grids, step, name):
@@ -467,26 +504,7 @@ class ArraySource(Source):
             b = (gb[0], gb[1], gb[0] + cols_n * res * k, gb[1] + rows_n * res * k)
             data, note = self._part(b, dst, cols_n, rows_n, None, "nearest")
         else:
-            sb = transform_bounds("EPSG:4326", g.crs, *_bbox(geom), densify_pts=21)
-            need = 1
-            if scale:
-                need = max(1, int(float(scale) // self._resolution_m(g)))
-            win = self._window(g, sb, need, max_pixels=_max_pixels())
-            if win is None:
-                rows_n = cols_n = 1
-                b = (sb[0], sb[1], sb[2], sb[3])
-                data = None
-            else:
-                g, (r0, rows), (c0, cols), s, _need = win
-                # pixels taken to stay under MAX_READ_PIXELS, as a COG read
-                # would, are not "coarse"; only the chunk budget's are
-                s_pixels = self._window_pixels_only(g, sb, need)
-                note = self._note(g, s, max(need, s_pixels))
-                values = g.cells(rows, cols, self._variables(None), self.step)
-                data = np.ma.masked_invalid(values)
-                rows_n, cols_n = len(rows), len(cols)
-                left, top = g.left + c0 * g.dx, g.top - r0 * g.dy
-                b = (left, top - rows_n * s * g.dy, left + cols_n * s * g.dx, top)
+            return self.read_many([self], geom, scale=scale)[0]
         if data is None:
             data = np.ma.masked_all((len(self.grid.variables), rows_n, cols_n))
         inside = ~_geometry_mask([transform_geom("EPSG:4326", dst, geom)], (rows_n, cols_n),
@@ -507,20 +525,103 @@ class ArraySource(Source):
         return s
 
     def sample_points(self, lon, lat) -> pd.DataFrame:
+        return self.sample_points_many([self], lon, lat)[0]
+
+    # ---- several steps of one dataset at once ----
+    def batch_key(self):
+        """Steps of one dataset (the same grids, picked by the same
+        dimensions) read together: see ``sample_points_many``."""
+        return ("multidim", tuple(id(g) for g in self.grids), tuple(sorted(self.step)))
+
+    @staticmethod
+    def _batch(sources):
+        """True when the sources are steps of one dataset (one batch_key)."""
+        return len({s.batch_key() for s in sources}) == 1
+
+    @classmethod
+    def sample_points_many(cls, sources, lon, lat) -> list:
+        """``sample_points`` of each source, in order; steps of one dataset
+        read each point's chunk once for all of them."""
+        if not cls._batch(sources):
+            return [s.sample_points(lon, lat) for s in sources]
         lons, lats = np.atleast_1d(lon).astype(float), np.atleast_1d(lat).astype(float)
-        g = self.grid
-        bands = self.describe().bands
+        first = sources[0]
+        g = first.grid
+        bands = first.describe().bands
+        steps = [s.step for s in sources]
         xs, ys = transform("EPSG:4326", g.crs, lons.tolist(), lats.tolist())
-        rows = []
+        rows = [[] for _ in sources]
         for i, (x, y) in enumerate(zip(xs, ys)):
-            row = {"point": i}
             c = math.floor((x - g.left) / g.dx) if math.isfinite(x) else -1
             r = math.floor((g.top - y) / g.dy) if math.isfinite(y) else -1
-            if 0 <= c < g.nx and 0 <= r < g.ny:
-                vals = g.cells(np.array([r]), np.array([c]), g.variables, self.step)[:, 0, 0]
-                for b, v in zip(bands, vals):
-                    row[b] = np.nan if not np.isfinite(v) else _plain(v)
-            else:
-                row.update(dict.fromkeys(bands, np.nan))
-            rows.append(row)
-        return pd.DataFrame(rows, columns=["point", *bands])
+            inside = 0 <= c < g.nx and 0 <= r < g.ny
+            vals = g.cells_steps(np.array([r]), np.array([c]), g.variables, steps)[:, :, 0, 0] if inside else None
+            for k in range(len(sources)):
+                row = {"point": i}
+                if inside:
+                    for b, v in zip(bands, vals[k]):
+                        row[b] = np.nan if not np.isfinite(v) else _plain(v)
+                else:
+                    row.update(dict.fromkeys(bands, np.nan))
+                rows[k].append(row)
+        return [pd.DataFrame(rs, columns=["point", *bands]) for rs in rows]
+
+    @classmethod
+    def read_many(cls, sources, geometry, *, scale=None) -> list:
+        """``read`` of each source on its own grid, in order; steps of one
+        dataset read the cells once for all of them (in groups that keep a
+        read under ``STEPS_READ_CELLS`` values)."""
+        if not cls._batch(sources):
+            return [s.read(geometry, scale=scale) for s in sources]
+        geom = geometry_of(geometry)
+        first = sources[0]
+        g = first.grid
+        dst = g.crs
+        note = None
+        sb = transform_bounds("EPSG:4326", g.crs, *_bbox(geom), densify_pts=21)
+        need = 1
+        if scale:
+            need = max(1, int(float(scale) // first._resolution_m(g)))
+        win = first._window(g, sb, need, max_pixels=_max_pixels())
+        nvar = len(first.grid.variables)
+        if win is None:
+            rows_n = cols_n = 1
+            b = (sb[0], sb[1], sb[2], sb[3])
+            values = [None] * len(sources)
+        else:
+            g, (r0, rows), (c0, cols), s, _need = win
+            # pixels taken to stay under MAX_READ_PIXELS, as a COG read
+            # would, are not "coarse"; only the chunk budget's are
+            s_pixels = first._window_pixels_only(g, sb, need)
+            note = first._note(g, s, max(need, s_pixels))
+            variables = first._variables(None)
+            per = max(1, STEPS_READ_CELLS // max(1, len(rows) * len(cols) * len(variables)))
+            values = []
+            for k in range(0, len(sources), per):
+                part = g.cells_steps(rows, cols, variables, [src.step for src in sources[k:k + per]])
+                values.extend(np.ma.masked_invalid(v) for v in part)
+            rows_n, cols_n = len(rows), len(cols)
+            left, top = g.left + c0 * g.dx, g.top - r0 * g.dy
+            b = (left, top - rows_n * s * g.dy, left + cols_n * s * g.dx, top)
+        inside = ~_geometry_mask([transform_geom("EPSG:4326", dst, geom)], (rows_n, cols_n),
+                                 from_bounds(*b, cols_n, rows_n))
+        areas = _pixel_areas(b, rows_n, cols_n, dst)
+        out = []
+        for data in values:
+            if data is None:
+                data = np.ma.masked_all((nvar, rows_n, cols_n))
+            data = np.ma.MaskedArray(np.asarray(data.data), mask=np.ma.getmaskarray(data) | ~inside[None])
+            out.append(Window(data=data, bounds=b, crs=dst.to_string(), pixel_area_m2=areas,
+                              scale_m=float(math.sqrt(areas.mean())), note=note))
+        return out
+
+    @classmethod
+    def reduce_many(cls, sources, geometry, stat="mean", *, scale=None) -> list:
+        """``reduce`` of each source over one area, in order, read as
+        ``read_many`` reads."""
+        from ..sources._base import _check_stat, summarize
+        _check_stat(stat)
+        if not cls._batch(sources):
+            return [s.reduce(geometry, stat, scale=scale) for s in sources]
+        wins = cls.read_many(sources, geometry, scale=scale)
+        return [summarize(w, stat, s.describe()) for s, w in zip(sources, wins)]

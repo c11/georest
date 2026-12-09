@@ -36,8 +36,21 @@ class StackSource(Source):
         self.sources = dict(sources)
         self.names = list(self.sources)
 
+    @property
+    def grid_reads_match(self):
+        """Exact when each of its sources reads a grid exactly."""
+        return all(getattr(s, "grid_reads_match", False) for s in self._all())
+
+    @property
+    def reads_remote(self):
+        """Remote when any of its sources is."""
+        return any(getattr(s, "reads_remote", True) for s in self._all())
+
     def __repr__(self):
         return f"StackSource({self.names})"
+
+    def _all(self):
+        return list(self.sources.values())
 
     def describe(self):
         infos = [s.describe() for s in self.sources.values()]

@@ -174,8 +174,9 @@ class TestNoThirdPartyImports(unittest.TestCase):
     HRRR_EXTRA = COG_EXTRA | {"google", "IPython", "glob", "shutil", "subprocess", "tempfile", "sklearn"}
     #: multidim (Zarr, NetCDF, HDF5, Kerchunk): rasterio as cog does; xarray,
     #: fsspec (Kerchunk references) and pyproj (CF grid mappings) inside
-    #: functions
-    MULTIDIM_EXTRA = COG_EXTRA | {"xarray", "fsspec", "pyproj", "io"}
+    #: functions; zarr and asyncio for a remote store's chunk cache (a store
+    #: wrapper), inside the function that opens the store
+    MULTIDIM_EXTRA = COG_EXTRA | {"xarray", "fsspec", "pyproj", "io", "zarr", "asyncio"}
 
     def _allowed_for(self, path):
         # the view server's vector routes answer from georest.vector's tables

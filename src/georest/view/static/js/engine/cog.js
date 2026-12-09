@@ -1,15 +1,18 @@
 // COG layers: Query and Chart area from the file's real values, asked of the
 // view server that draws the tiles (georest.view._cogroutes):
 //   GET  <base>/cog/point?ids=a,b&lon=&lat=
-//   POST <base>/cog/stats        {ids, geometry, stat}
-//   POST <base>/cog/transitions  {ids, geometry}
+//   POST <base>/cog/stats        {ids, geometry, stat, scale}
+//   POST <base>/cog/transitions  {ids, geometry, scale}
+// scale is one map pixel in ground meters at the chart's zoom, as ArcGIS
+// image charts ask for (esri/charts.js): a zoomed-out chart reads the file's
+// overviews, and the server never reads finer than the file's own pixels.
 // A COG layer is a tile layer (or tile time lapse) whose viz carries
 // cog: {base, ids, labels}. When base is null (an exported page) or the
 // server cannot be reached, plugins/tiles.js falls back to reading tile
 // colors, and says so on the card (COLOR_NOTE).
 import { imageResult, seriesResult } from "./query.js";
 import { lineResult, sankeyResult } from "./areachart.js";
-import { CLASS_BASE, MAX_CLASSES, yearOf } from "./tilechart.js";
+import { CLASS_BASE, MAX_CLASSES, bboxOf, ringsOf, yearOf } from "./tilechart.js";
 import { SPLIT_STR } from "./charts.js";
 import { formatPeriod, transitionBandNames } from "./sankey.js";
 
@@ -106,6 +109,19 @@ export async function cogQuery(target, layer, point, qctx = {}, deps = {}) {
   return [seriesResult(layer, qv, series, point, q.precision, q.dateFormat, units)];
 }
 
+// Web Mercator meters per pixel of a 256 px tile at zoom 0, at the equator
+const MPP0 = 156543.03392804097;
+
+// One map pixel in ground meters at the area's middle latitude, or null when
+// the zoom is not known (the server then reads the file's own pixels).
+export function mapPixelMeters(geometry, zoom) {
+  if (zoom === undefined || zoom === null || !Number.isFinite(Number(zoom))) return null;
+  const rings = ringsOf(geometry);
+  if (!rings.length) return null;
+  const [, s, , n] = bboxOf(rings);
+  return (MPP0 / Math.pow(2, Number(zoom))) * Math.cos((((s + n) / 2) * Math.PI) / 180);
+}
+
 const keyOf = (timed, label, band) => (timed ? `${label}${SPLIT_STR}${band}` : band);
 
 // Chart area: class areas (classes), the mean (continuous), or class
@@ -122,9 +138,11 @@ export async function cogChart(layer, area, cctx = {}, deps = {}) {
   const f = deps.fetch || cctx.fetch;
   const params = { ...(cctx.params || {}) };
   if (timed && !params.xAxisLabel && !labels.every((l) => /^\d{4}$/.test(String(l)))) params.xAxisLabel = "Date";
+  const scale = mapPixelMeters(geometry, cctx.zoom);
+  const sized = (body) => (scale ? { ...body, scale } : body);
   if (cctx.kind === "sankey") return sankey();
   if (cls && cls.names.length > MAX_CLASSES) throw new Error(`${name} has more than ${MAX_CLASSES} classes, too many to chart.`);
-  const out = await post(`${cog.base}/cog/stats`, { ids: cog.ids, geometry, stat: cls ? "histogram" : "mean" }, f);
+  const out = await post(`${cog.base}/cog/stats`, sized({ ids: cog.ids, geometry, stat: cls ? "histogram" : "mean" }), f);
   const rows = out.rows || [];
   if (!rows.length) throw new Error(`${name} has no pixels in this area.`);
   const nominal = Math.round(out.scale_m || 0);
@@ -173,7 +191,7 @@ export async function cogChart(layer, area, cctx = {}, deps = {}) {
       if (i < 0) throw new Error(`${name} has no frame for ${formatPeriod(p)}.`);
       return cog.ids[i];
     });
-    const out = await post(`${cog.base}/cog/transitions`, { ids, geometry }, f);
+    const out = await post(`${cog.base}/cog/transitions`, sized({ ids, geometry }), f);
     const names = transitionBandNames(periods);
     const raw = {};
     names.forEach((n) => (raw[n] = {}));
