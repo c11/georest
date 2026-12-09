@@ -84,3 +84,64 @@ export function smartToFixed(v, proportion = 0.25, precision = 3) {
   const toFixedL = Math.max(precision, Math.ceil(decimals * proportion));
   return Number.parseFloat(v.toFixed(Math.min(100, toFixedL)));
 }
+
+// ---- download file names ----
+// The longest file name a download gets, in UTF-8 bytes: within every common
+// file system's 255, with room for the browser's " (1)" on a repeat.
+const MAX_FILE_NAME_BYTES = 150;
+const utf8Bytes = (s) => new TextEncoder().encode(s).length;
+// names Windows keeps for devices, with or without an extension
+const RESERVED_NAME = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/i;
+
+// A file stem with nothing Windows, macOS or Linux refuses or mangles: a list
+// ("a, b") reads "a - b", the characters / \ : * ? " < > | become "-",
+// control characters become spaces, and no leading or trailing dots or spaces.
+function safeStem(stem) {
+  let s = String(stem)
+    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+    .replace(/\s*,\s*/g, " - ")
+    .replace(/[\/:*?"<>|]+/g, "-")
+    .replace(/\s+/g, " ");
+  s = s.replace(/^[\s.\-]+|[\s.]+$/g, "");
+  if (RESERVED_NAME.test(s)) s += "_";
+  return s;
+}
+
+// The start and end of a stem around "...", within maxBytes; never splits a
+// character.
+function shorten(stem, maxBytes) {
+  if (utf8Bytes(stem) <= maxBytes) return stem;
+  const chars = Array.from(stem);
+  const half = (maxBytes - 5) / 2; // around " ... "
+  let head = "";
+  let tail = "";
+  for (const c of chars) {
+    if (utf8Bytes(head + c) > half) break;
+    head += c;
+  }
+  for (let i = chars.length - 1; i >= 0; i--) {
+    if (utf8Bytes(chars[i] + tail) > half) break;
+    tail = chars[i] + tail;
+  }
+  // cut between words when a word boundary is near
+  const sp = head.lastIndexOf(" ");
+  if (sp > head.length * 0.6) head = head.slice(0, sp);
+  const st = tail.indexOf(" ");
+  if (st >= 0 && st < tail.length * 0.4) tail = tail.slice(st + 1);
+  return head.replace(/[\s.\-]+$/, "") + " ... " + tail.replace(/^[\s.\-]+/, "");
+}
+
+// safeFileName("NLCD Larimer, Jackson (30m).csv") -> "NLCD Larimer - Jackson (30m).csv":
+// a download's file name made safe on Windows, macOS and Linux and kept
+// readable; its extension (".csv", ".png", ...) is kept, a very long name
+// keeps its start and end, and an empty one is named fallback.
+export function safeFileName(name, fallback = "download") {
+  const m = /^(.*?)(\.[A-Za-z0-9]{1,8})$/.exec(String(name));
+  const ext = m ? m[2].toLowerCase() : "";
+  let stem = safeStem(m ? m[1] : name);
+  if (!stem) stem = fallback;
+  return shorten(stem, MAX_FILE_NAME_BYTES - utf8Bytes(ext)) + ext;
+}
+
+// safeFileStem(stem): safeFileName without an extension.
+export const safeFileStem = (stem, fallback = "download") => shorten(safeStem(stem) || fallback, MAX_FILE_NAME_BYTES - 8);

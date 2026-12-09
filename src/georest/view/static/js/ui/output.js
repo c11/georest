@@ -5,7 +5,7 @@
 // 5chart-manager.js makeQueryTable (Plotly, lines and markers, class names
 // as y tick labels). Names, labels and values are set as text.
 import { isChartOnly } from "../util.js";
-import { formatArea, smartToFixed } from "../util.js";
+import { formatArea, smartToFixed, safeFileName, safeFileStem } from "../util.js";
 import { breakLabels, resultCsv, resultText, isInfoWindowMode } from "../engine/query.js";
 import { chartTable, readableTables } from "../engine/areachart.js";
 import { TABLE_FORMATS, tableDownload } from "../engine/tables.js";
@@ -333,18 +333,19 @@ function download(name, data, type) {
   const url = URL.createObjectURL(new Blob([data], { type }));
   const a = el("a");
   a.href = url;
-  a.download = name;
+  a.download = safeFileName(name);
   document.body.appendChild(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-const safeName = (s) => String(s).replace(/[\\/:*?"<>|]+/g, "-").trim() || "query";
+// a download's name, without its extension (download() makes the whole name safe)
+const safeName = (s) => safeFileStem(s, "query");
 const isAreaChart = (r) => r.kind === "chart" || r.kind === "sankey";
 
 // port of area-charting.js makeChart outFilename: layer name, area name and scale
-function chartFileName(r) {
+export function chartFileName(r) {
   return safeName(`${r.data.layerName} ${r.data.areaLabel} (${r.data.nominalScale}m)`);
 }
 
