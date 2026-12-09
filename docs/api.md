@@ -404,11 +404,14 @@ kinds of radar data (Sentinel-1 imaging radar and MRMS weather radar) and narrow
 added: `heading(text)`, `text(markdown)` (paragraphs, headings, lists, bold, italic, code, links),
 `table(df, caption)` (every row; numbers with thousands separators, right-aligned), `chart(fig,
 caption)` (a Plotly figure; Plotly loads once from its CDN), `map(Map, caption, tile_budget=None)`
-(the viewer's page with its tiles inline, in a frame; lower `tile_budget` when a fine raster makes
-the page too large), `source(title, url, note)` (listed at the end), then `save(path)`. In a
-notebook the report shows inline. Worked examples close
+(the viewer's page in a frame, with its tiles and this georest's viewer inline, so it draws
+whichever release is on the CDN; lower `tile_budget` when a fine raster makes the page too
+large), `source(title, url, note)` (listed at the end), then `save(path)`. In a notebook, ending
+a cell with the report shows it in a frame, as saved. A map draws on Google Maps, which allows
+named sites only: open a saved report from a web server, not a file.
+[examples/guide_reports.ipynb](../examples/guide_reports.ipynb) walks through every method;
 [examples/guide_forest_structure.ipynb](../examples/guide_forest_structure.ipynb) and
-[examples/guide_radar.ipynb](../examples/guide_radar.ipynb).
+[examples/guide_radar.ipynb](../examples/guide_radar.ipynb) close with one.
 
 ## georest.directory
 
