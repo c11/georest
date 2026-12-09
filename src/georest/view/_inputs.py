@@ -38,9 +38,25 @@ _GEOJSON_TYPES = {"Feature", "FeatureCollection", "Point", "MultiPoint", "LineSt
                   "Polygon", "MultiPolygon", "GeometryCollection"}
 
 
+#: ArcGIS's tile tokens, as its portals list WMTS and web tiled layer items
+#: (".../tile/{level}/{row}/{col}"), and the XYZ ones they are
+_ARCGIS_TOKENS = {"{level}": "{z}", "{row}": "{y}", "{col}": "{x}"}
+
+
+def xyz_template(s):
+    """``s`` with ArcGIS's tile tokens ({level}, {row}, {col}) as {z}, {y}
+    and {x}, when it has all three; anything else as it is."""
+    if isinstance(s, str) and all(t in s for t in _ARCGIS_TOKENS):
+        for k, v in _ARCGIS_TOKENS.items():
+            s = s.replace(k, v)
+    return s
+
+
 def is_tile_template(s) -> bool:
-    """A tile URL template: {z}, {x} and {y}, or a tile's box
-    ({bbox-epsg-3857} or {bbox}, as a WMS GetMap per map tile takes)."""
+    """A tile URL template: {z}, {x} and {y} (or ArcGIS's {level}, {row}
+    and {col}), or a tile's box ({bbox-epsg-3857} or {bbox}, as a WMS GetMap
+    per map tile takes)."""
+    s = xyz_template(s)
     return isinstance(s, str) and (all(t in s for t in ("{z}", "{x}", "{y}")) or any(t in s for t in _BBOX_TOKENS))
 
 
@@ -154,7 +170,7 @@ def classify(obj, missing_tif_as_asset=False):
     u = urlparse(s)
     if u.scheme in ("http", "https") and u.netloc:
         if is_tile_template(s) and not all(t in s for t in _OGC_TOKENS):
-            return "xyz", s
+            return "xyz", xyz_template(s)
         service = _service_kind(s, u)
         if service:
             return service, s

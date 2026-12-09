@@ -101,6 +101,29 @@ def test_a_tile_time_lapse_from_labeled_templates_or_a_time_template():
     assert m.document()["layers"][2]["source"]["frames"][0]["label"] == "2003-01-01"
 
 
+WAYBACK = "https://wayback.example.com/arcgis/rest/services/World_Imagery/WMTS/1.0.0/default028mm/MapServer/tile/{n}/{level}/{row}/{col}"
+
+
+def test_arcgis_web_tiled_layers_level_row_col_are_tile_templates():
+    """ArcGIS portals list WMTS and web tiled layer items with templates in
+    ArcGIS's own tokens ({level}/{row}/{col}, as Esri's World Imagery Wayback
+    does); a portal search result for one goes on the map as any tile layer."""
+    m = mapper()
+    one = WAYBACK.replace("{n}", "1")
+    m.addLayer({"type": "WMTS", "title": "World Imagery (Wayback)", "url": one}, {"maxZoom": 17}, "Wayback")
+    m.addTileLayer(one, name="By template")
+    m.addTimeLapse({"2019": one, "2021": WAYBACK.replace("{n}", "2")}, {}, "Snapshots")
+    m.addTimeLapse({"2019": {"type": "WMTS", "url": one}}, {}, "From results")
+    L = validate(m.document())["layers"]
+    xyz = WAYBACK.replace("{n}", "1").replace("{level}/{row}/{col}", "{z}/{y}/{x}")
+    assert L[0]["type"] == "xyz" and L[0]["source"] == {"url": xyz, "maxZoom": 17}
+    assert L[1]["source"]["url"] == xyz
+    assert L[2]["type"] == "xyz.timelapse"
+    assert [f["url"] for f in L[2]["source"]["frames"]] == [
+        xyz, WAYBACK.replace("{n}", "2").replace("{level}/{row}/{col}", "{z}/{y}/{x}")]
+    assert L[3]["source"]["frames"] == [{"label": "2019", "url": xyz}]
+
+
 @pytest.mark.parametrize("args, match", [
     ((GIBS,), "times"),
     ((GIBS, {"times": []}), "times"),

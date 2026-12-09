@@ -28,7 +28,7 @@ import time as _time
 import webbrowser
 
 from ._document import add_layer, new_document, validate
-from ._inputs import ACCEPTED, classify, is_tile_template, mosaic_rule
+from ._inputs import ACCEPTED, classify, is_tile_template, mosaic_rule, xyz_template
 from ._page import page_html, with_maps_key
 
 EE_ONLY = "{} needs Earth Engine: use geeViz's Map (geeViz.geeView.Map)."
@@ -870,6 +870,7 @@ class mapper:
         if not _is_template(str(url_template)):
             raise ValueError(f"url_template must contain {{x}}, {{y}} and {{z}}, or a tile's box "
                              f"({{bbox-epsg-3857}}); got {url_template!r}")
+        url_template = xyz_template(str(url_template))
         viz = dict(viz or {})
         if viz.get("autoViz"):
             from ..tiles import autoviz
@@ -1022,8 +1023,8 @@ class mapper:
             return None
         frames = []
         for label, value in obj.items():
-            if isinstance(value, str):
-                return None
+            if isinstance(value, str) or (isinstance(value, dict) and isinstance(value.get("url"), str)):
+                return None   # a template or a search result: tile frames
             gj = _features(value)
             if gj is None:
                 return None
@@ -1053,8 +1054,12 @@ class mapper:
     def _tile_frames(obj, viz):
         """[{label, url}] when ``obj`` is tile templates, else None."""
         viz = viz or {}
-        if isinstance(obj, dict) and "url" not in obj and obj and all(_is_url(v) for v in obj.values()):
-            frames = [{"label": str(k), "url": v} for k, v in obj.items()]
+
+        def url_of(v):   # a template, or a portal search result for one
+            return v.get("url") if isinstance(v, dict) and isinstance(v.get("url"), str) else v
+
+        if isinstance(obj, dict) and "url" not in obj and obj and all(_is_url(url_of(v)) for v in obj.values()):
+            frames = [{"label": str(k), "url": xyz_template(url_of(v).strip())} for k, v in obj.items()]
         elif _is_url(obj) and any(t in obj for t in _XYZ_TOKENS + ("{time}",)):
             if "{time}" not in obj:
                 raise ValueError("addTimeLapse takes one tile template only with {time} in it (and viz['times']); "
@@ -1065,7 +1070,8 @@ class mapper:
             labels = viz.get("labels", times)
             if not isinstance(labels, (list, tuple)) or len(labels) != len(times):
                 raise ValueError("viz['labels'] names the frames: one per entry of viz['times'].")
-            frames = [{"label": str(lb), "url": obj.replace("{time}", str(t))} for lb, t in zip(labels, times)]
+            frames = [{"label": str(lb), "url": xyz_template(obj.replace("{time}", str(t)))}
+                      for lb, t in zip(labels, times)]
         else:
             return None
         for f in frames:
