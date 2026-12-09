@@ -160,8 +160,16 @@ def _plan_zooms(layers, tile_budget) -> dict:
         bounds = layer["source"]["bounds"]
         top = int(layer["source"].get("maxZoom", 18))
         z0 = min(max(extent_zoom(bounds), int(layer["source"].get("minZoom", 0))), top)
+        n0 = len(tiles_covering(bounds, z0)) * nframes
+        if archive and used + n0 > tile_budget:
+            # an archive that starts deep (imagery from zoom 12) can need
+            # hundreds of tiles at its first zoom: left served, not baked
+            plans[id(layer)] = []
+            print(f"{layer['name']} is not baked: its shallowest zoom ({z0}) needs {n0:,} tiles, more than the "
+                  f"budget of {tile_budget:,} leaves; the page draws it only while the view server runs.", flush=True)
+            continue
         plans[id(layer)] = [z0]
-        used += len(tiles_covering(bounds, z0)) * nframes
+        used += n0
         steps.append((layer, bounds, top, nframes))
     growing = list(reversed(steps))
     while growing:
@@ -205,6 +213,8 @@ def bake(doc, filename=None, inline=False, tile_budget=COG_TILE_BUDGET) -> dict:
         frames = [layer["source"]] if archive else _frames(layer)
         bounds = layer["source"]["bounds"]
         zooms = plans[id(layer)]
+        if not zooms:   # passed the budget at its first zoom (see _plan_zooms)
+            continue
         if archive:
             baked, grew = _bake_archive(layer, zooms, folder)
             size += grew
