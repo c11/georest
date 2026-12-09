@@ -157,3 +157,43 @@ def test_a_list_item_can_wrap_onto_more_lines():
     html = report.markdown("- first item,\n  wrapped onto a second line\n- second item")
     assert "<li>first item, wrapped onto a second line</li>" in html
     assert "<li>second item</li>" in html and "<p>" not in html
+
+
+def _viewer_modules(page):
+    """The viewer's modules a self-contained map page carries, by name."""
+    import json
+    m = re.search(r'<script type="application/json" id="geoview-modules">(.*?)</script>', page, re.S)
+    assert m, "the page does not carry the viewer's modules"
+    return json.loads(m.group(1))
+
+
+def test_a_report_map_carries_the_viewer_that_draws_it(monkeypatch):
+    """A report's map was the viewer's page with its files from jsDelivr at
+    this georest's release tag. A development copy's tag is not on the CDN
+    yet, and a released viewer older than the baking code cannot draw baked
+    tiles: either way the saved report showed an empty frame. The map page
+    carries this copy's own viewer, whatever GEOREST_VIEW_ASSETS says."""
+    from georest.view._map import mapper
+
+    monkeypatch.setenv("GEOREST_VIEW_ASSETS", "cdn")
+    m = mapper()
+    m.addLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", name="OSM")
+    r = report.Report("t")
+    r.map(m)
+    page = _map_pages(r.html())[0]
+    assert "redcastle-resources/georest@" not in page
+    assert "<base " not in page
+    assert not re.search(r'(?:src|href)="\./', page), "a file the page still loads from beside it"
+    modules = _viewer_modules(page)
+    assert "georest-view/js/main.js" in modules
+    assert 'import "georest-view/js/main.js"' in page
+
+
+def test_notebooks_show_the_report_in_a_frame():
+    """The report's own page in the notebook would put its styles (body,
+    table, h1) on the whole notebook: it is shown in a frame of its own."""
+    r = report.Report("t")
+    r.text("hello")
+    shown = r._repr_html_()
+    assert shown.startswith("<iframe") and "srcdoc=" in shown
+    assert "<style>" not in shown  # escaped inside srcdoc, not live markup
