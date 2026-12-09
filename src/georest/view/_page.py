@@ -13,8 +13,8 @@ from __future__ import annotations
 import base64
 import json
 import os
-import posixpath
 import re
+import urllib.parse
 
 from . import STATIC_DIR
 from ._document import to_json
@@ -100,10 +100,9 @@ def _viewer_modules() -> dict:
         name = MODULE_PREFIX + path
         if name in out:
             continue
-        here = posixpath.dirname(path)
 
-        def bare(m, here=here):
-            target = posixpath.normpath(posixpath.join(here, m.group(3)))
+        def bare(m, here=path):
+            target = urllib.parse.urljoin(here, m.group(3))  # relative to the importing module
             todo.append(target)
             return f"{m.group(1)}{m.group(2)}{MODULE_PREFIX}{target}{m.group(2)}"
 
