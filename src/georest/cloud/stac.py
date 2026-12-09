@@ -326,9 +326,32 @@ def _is_static(entry: dict) -> bool:
     return entry.get("kind") == "static"
 
 
+#: how long a static catalog's walk is kept in this process, in seconds: a
+#: catalog's collections and then their files (stac.collections, then
+#: stac.assets or a map's addLayer) are one walk, not one per call
+STATIC_WALK_SECONDS = 600
+_STATIC_WALKS: dict = {}
+_STATIC_LOCK = threading.Lock()
+_clock = time.monotonic
+
+
 def _static_collections(entry: dict, report: dict | None = None) -> list:
-    """(collection document, its URL) for every collection under a static catalog."""
-    return list(walk(entry["url"], lambda u: fetch_json(u), want="collections", report=report, quiet=_quiet()))
+    """(collection document, its URL) for every collection under a static
+    catalog, walked once per STATIC_WALK_SECONDS."""
+    url = entry["url"]
+    with _STATIC_LOCK:
+        kept = _STATIC_WALKS.get(url)
+    if kept is not None and _clock() - kept[0] < STATIC_WALK_SECONDS:
+        found, stopped = kept[1], kept[2]
+    else:
+        mine: dict = {}
+        found = list(walk(url, lambda u: fetch_json(u), want="collections", report=mine, quiet=_quiet()))
+        stopped = bool(mine.get("stopped"))
+        with _STATIC_LOCK:
+            _STATIC_WALKS[url] = (_clock(), found, stopped)
+    if report is not None and stopped:
+        report["stopped"] = True
+    return [(json.loads(json.dumps(doc)), u) for doc, u in found]
 
 
 def _static_collection(entry: dict, collection: str) -> tuple:

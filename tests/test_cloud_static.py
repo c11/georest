@@ -199,3 +199,26 @@ def test_a_catalog_whose_root_fails_raises():
 def test_catalogs_lists_every_catalog_stac_index_lists_by_default():
     with patched_stac(fetch_json=Web({"https://stacindex.org/api/catalogs": fixture("stacindex_catalogs")})):
         assert len(stac.catalogs()) == len(stac.catalogs(index=False)) + len(fixture("stacindex_catalogs"))
+
+
+def test_a_static_catalog_is_walked_once_for_its_collections_and_their_files():
+    # stac.collections, then a collection's files (stac.assets, open_asset): one walk, not one per call
+    web = portolan_web()
+    with patched_stac(fetch_json=web):
+        stac.collections("portolan-nl")
+        walked = len(web.urls)
+        stac.assets("portolan-nl", "bestuurlijke_gebieden")
+        stac.assets("portolan-nl", "bestuurlijke_gebieden")
+    assert len(web.urls) == walked
+
+
+def test_a_static_catalogs_walk_is_kept_for_a_while_then_walked_again(monkeypatch):
+    web = portolan_web()
+    now = [1000.0]
+    monkeypatch.setattr(stac, "_clock", lambda: now[0])
+    with patched_stac(fetch_json=web):
+        stac.collections("portolan-nl")
+        walked = len(web.urls)
+        now[0] += stac.STATIC_WALK_SECONDS + 1
+        stac.collections("portolan-nl")
+    assert len(web.urls) == 2 * walked
