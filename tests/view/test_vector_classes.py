@@ -91,3 +91,76 @@ def test_a_number_ramp_is_checked():
         _layer(_carbon([1.0]), {"colorProperty": "kind"})
     with pytest.raises(ValueError, match="numbers"):
         _layer(_plots(["a", "b"]), {"colorProperty": "species"})
+
+
+def _counties(classes, reportable=None):
+    feats = []
+    for i, c in enumerate(classes):
+        ring = [[-120 - i, 44], [-119 - i, 44], [-119 - i, 45], [-120 - i, 45], [-120 - i, 44]]
+        props = {"county": f"County {i}", "forest land class": c, "acres": 1000.0 * (i + 1)}
+        if reportable is not None:
+            props["reportable"] = reportable[i]
+        feats.append({"type": "Feature", "properties": props, "geometry": {"type": "Polygon", "coordinates": [ring]}})
+    return {"type": "FeatureCollection", "features": feats}
+
+
+CLASSES = {"classProperty": "forest land class",
+           "class_values": ["under 250,000 acres", "Too uncertain to report", "No forest land sampled"],
+           "class_palette": ["edf8e9", "#d9480f", "bdbdbd"], "strokeWeight": 1, "fillOpacity": 0.8}
+
+
+def test_styles_give_some_classes_a_look_of_their_own_and_the_legend_draws_it():
+    """One layer of counties instead of a layer per class: styles outline the
+    uncertain ones in orange and draw the ones with no estimate as an outline,
+    and the legend shows each class as the map draws it."""
+    viz = {**CLASSES, "styles": {"under 250,000 acres": {"strokeColor": "#555555"},
+                                 "Too uncertain to report": {"strokeWeight": 3, "fillOpacity": 0.25},
+                                 "No forest land sampled": {"strokeColor": "555555", "fillOpacity": 0}}}
+    layer = _layer(_counties(["under 250,000 acres", "Too uncertain to report", "No forest land sampled"]), viz)
+    v = layer["viz"]
+    assert v["styleProperty"] == "forest land class"  # the classes, when not named
+    assert v["styles"]["under 250,000 acres"] == {"strokeColor": "555555"}
+    legend = v["legend"]
+    assert legend["type"] == "symbols" and legend["title"] == "Plots by species"
+    assert [i["label"] for i in legend["items"]] == viz["class_values"]
+    low, shaky, none = (i["glyph"] for i in legend["items"])
+    assert low == {"geom": "polygon", "fill": "#edf8e9", "fillOpacity": 0.8, "stroke": "#555555",
+                   "strokeOpacity": 1, "width": 1}
+    assert (shaky["fill"], shaky["fillOpacity"], shaky["stroke"], shaky["width"]) == ("#d9480f", 0.25, "#d9480f", 2.5)
+    assert none["fill"] is None and none["stroke"] == "#555555"
+
+
+def test_styles_can_key_on_another_field_than_the_colors():
+    """A ramp of numbers with the counties that are not reportable outlined:
+    the legend is the ramp, and a symbol for each styled value."""
+    viz = {"colorProperty": "acres", "min": 0, "max": 3000, "palette": ["ffffcc", "253494"], "strokeColor": "555555",
+           "strokeWeight": 1, "fillOpacity": 0.8, "styleProperty": "reportable",
+           "styles": {"no": {"strokeColor": "d62728", "strokeWeight": 3}}}
+    v = _layer(_counties(["a", "b", "c"], reportable=["yes", "no", "yes"]), viz)["viz"]
+    legend = v["legend"]
+    assert legend["type"] == "symbols"
+    assert legend["ramps"] == [{"label": "acres", "palette": ["#ffffcc", "#253494"], "labels": ["0", "3000"]}]
+    assert [i["label"] for i in legend["items"]] == ["reportable: no"]
+    g = legend["items"][0]["glyph"]
+    assert g["stroke"] == "#d62728" and g["fill"] is None  # the fill is the ramp's
+
+
+def test_styles_alone_and_their_keys_as_the_viewer_reads_them():
+    pts = {"type": "FeatureCollection", "features": [
+        {"type": "Feature", "properties": {"site": n, "gage": g}, "geometry": {"type": "Point", "coordinates": [-111, 36]}}
+        for n, g in (("a", True), ("b", False))]}
+    v = _layer(pts, {"strokeColor": "1d5c8f", "strokeWeight": 4, "styleProperty": "gage",
+                     "styles": {True: {"strokeColor": "d9480f", "strokeWeight": 9}}})["viz"]
+    assert list(v["styles"]) == ["true"]  # as the viewer's String(true)
+    assert [i["label"] for i in v["legend"]["items"]] == ["gage: true", "Other"]  # the sites styled by none
+    assert v["legend"]["items"][0]["glyph"]["geom"] == "point"
+
+
+def test_styles_are_checked():
+    feats = _counties(["a"])
+    with pytest.raises(ValueError, match="styleProperty"):
+        _layer(feats, {"styles": {"a": {"strokeColor": "ff0000"}}})
+    with pytest.raises(ValueError, match="'kind' is not a property"):
+        _layer(feats, {"styleProperty": "kind", "styles": {"a": {"strokeColor": "ff0000"}}})
+    with pytest.raises(ValueError, match="strokeWidth"):
+        _layer(feats, {"styleProperty": "forest land class", "styles": {"a": {"strokeWidth": 3}}})

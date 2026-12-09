@@ -39,6 +39,17 @@ def test_a_table_formats_numbers_and_keeps_every_row():
     assert html.count("<tr>") == 3  # header and both rows
 
 
+def test_a_table_shows_infinite_bounds():
+    """An open-ended class range (dNBR above 660, up to infinity) is a table
+    value like any other, not an error."""
+    df = pd.DataFrame({"class": ["Unburned", "High"], "above": [float("-inf"), 660.0],
+                       "up to": [99.0, float("inf")]})
+    r = report.Report("t")
+    r.table(df)
+    html = r.html()
+    assert ">-inf</td>" in html and ">inf</td>" in html and ">660.00</td>" in html
+
+
 def test_a_long_table_is_not_cut():
     df = pd.DataFrame({"n": range(500)})
     r = report.Report("t")
