@@ -58,9 +58,11 @@ export function createMapApi(store, engine = {}) {
       kind,
       item,
       viz,
-      // port of 4map-manager.js addTimeLapseToMap: "Force time lapses to be
-      // turned off on load to speed up loading" (visible = false).
-      visible: isTimelapseKind(kind) ? false : visible === undefined || visible === null ? true : !!visible,
+      // A timelapse takes visible as any layer does (the original forced
+      // timelapses off on load). One on shows its first frame once every
+      // frame has its service (engine/timelapse.js), and only one shows at
+      // a time (push).
+      visible: visible === undefined || visible === null ? true : !!visible,
       opacity: typeof viz.opacity === "number" ? viz.opacity : 1,
       legendOpen: false,
       pinned: false,
@@ -79,11 +81,14 @@ export function createMapApi(store, engine = {}) {
     return layer;
   }
 
+  // A visible timelapse added turns the others off, as turning one on does
+  // (engine/timelapse.js turnOffOtherTimelapses): the last added shows.
   function push(layer) {
+    const only = isTimelapseKind(layer.kind) && layer.visible;
     store.update(
       (s) => ({
         ...s,
-        layers: [...s.layers, layer],
+        layers: [...(only ? s.layers.map((l) => (isTimelapseKind(l.kind) && l.visible ? { ...l, visible: false } : l)) : s.layers), layer],
         order: isChartOnly(layer) ? s.order : [layer.id, ...s.order],
       }),
       "addLayer"

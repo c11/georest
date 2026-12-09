@@ -229,15 +229,25 @@ test("compat defines a static for every original Map method", { skip: !fs.exists
   }
 });
 
-test("timelapses start off whatever visible says (4map-manager.js addTimeLapseToMap visible = false)", () => {
+test("timelapses take visible as other layers do: on by default, off when asked", () => {
+  const store = createStore();
+  const api = createMapApi(store, {});
+  api.addTimeLapse({}, {}, "T1", false);
+  api.addTileTimeLapse([{ label: "2020", url: "https://t/{z}/{x}/{y}.png" }], {}, "T2", true);
+  api.addLayer({}, {}, "L", true);
+  const vis = Object.fromEntries(store.get().layers.map((l) => [l.name, l.visible]));
+  assert.deepEqual(vis, { T1: false, T2: true, L: true });
+});
+
+test("one timelapse shows at a time: a visible timelapse added turns the others off", () => {
   const store = createStore();
   const api = createMapApi(store, {});
   api.addTimeLapse({}, {}, "T1", true);
-  api.addSerializedTimeLapse({}, {}, "T2", true);
-  api.addTimeLapse({}, {}, "T3");
+  api.addSerializedTimeLapse({}, {}, "T2");
+  api.addEsriLayer("https://x/ImageServer", { timelapse: true }, "T3", false);
   api.addLayer({}, {}, "L", true);
   const vis = Object.fromEntries(store.get().layers.map((l) => [l.name, l.visible]));
-  assert.deepEqual(vis, { T1: false, T2: false, T3: false, L: true });
+  assert.deepEqual(vis, { T1: false, T2: true, T3: false, L: true });
 });
 
 test("setDefaultWorkloadTag stores the tag for the Earth Engine plug-in", () => {
@@ -261,7 +271,7 @@ test("a geoView map script sets its workload tag through the page's Map", () => 
   assert.equal(store.get().eeWorkloadTag, "geeviz__t");
 });
 
-test("addEsriLayer: an ArcGIS service layer; a time-enabled one is a timelapse that starts off", () => {
+test("addEsriLayer: an ArcGIS service layer; a time-enabled one is a timelapse", () => {
   const store = createStore();
   const api = createMapApi(store);
   const LCMS = "https://imagery.geoplatform.gov/iipp/rest/services/Vegetation/USFS_EDW_LCMS_AnnualChange_CONUS/ImageServer";
@@ -275,7 +285,7 @@ test("addEsriLayer: an ArcGIS service layer; a time-enabled one is a timelapse t
   assert.equal(flood.queryable, true);
   assert.equal(flood.visible, true);
   assert.equal(change.kind, "esri.timelapse");
-  assert.equal(change.visible, false);
+  assert.equal(change.visible, true);
   assert.deepEqual(change.timelapse, {});
   assert.equal(change.chartable, true);
   assert.equal(y2021.kind, "esri.image");

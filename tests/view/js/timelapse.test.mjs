@@ -166,6 +166,19 @@ test("toggle during load: on before loaded shows after load", async () => {
   assert.equal(s.layer("a").visible, false);
 });
 
+test("a timelapse added visible draws nothing while loading, then its first frame", async () => {
+  const s = setup({ visible: true });
+  s.fl.resolveYears();
+  await flush();
+  assert.equal(s.calls.shown.length, 0);
+  s.fl.resolveAll();
+  await flush();
+  await flush();
+  assert.equal(s.layer().visible, true);
+  assert.deepEqual(lastShown(s.calls), [1, 0, 0, 0, 0, 0, 0, 0, 0]);
+  assert.equal(s.layer().timelapse.playing, false);
+});
+
 test("play advances one frame per tick at 1000/fps ms; pause stops; step wraps", async () => {
   const s = setup();
   await loaded(s);

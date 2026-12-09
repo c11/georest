@@ -108,7 +108,7 @@ test("chartJobs: visible chartable map layers and chosen chart-only layers, in l
   api.areaChart.addLayer({}, { sankey: true }, "Only off", false);
   let s = store.get();
   const ids = Object.fromEntries(s.layers.map((l) => [l.name, l.id]));
-  // timelapses start off; turn T on
+  // T is on (visible), as every visible layer
   store.update((st) => ({ ...st, layers: st.layers.map((l) => (l.name === "T" ? { ...l, visible: true } : l)) }));
   s = store.get();
   const jobs = chartJobs(s).map((j) => [j.layer.name, j.kind]);
