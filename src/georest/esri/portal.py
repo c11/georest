@@ -348,7 +348,8 @@ def searchPortal(
         portal (str, optional): Either a short name from :data:`PORTALS`
             (``"iipp"``, ``"agol"``, ``"usgs"``, ``"noaa"``, ``"usfs"``,
             ``"nasa"``) or a full portal base URL.  Defaults to ``"iipp"``.
-        limit (int, optional): Maximum results to return (1–100).
+        limit (int, optional): Maximum results to return; past 100 the
+            portal is read page by page.
             Defaults to 20.
         data_only (bool, optional): When ``True`` (default), appends a
             bundled exclusion list that filters out non-data items (styles,
@@ -503,28 +504,43 @@ def searchPortal(
 
     params: dict[str, Any] = dict(filters)
     params["q"] = q
-    params["num"] = min(max(1, limit), 100)
     params["f"] = "json"
     if token is not None:
         params["token"] = token
 
-    try:
-        data = fetch_json(search_url, params)
-    except RuntimeError as exc:
-        raise RuntimeError(
-            f"Could not reach portal at {search_url!r}: {exc}"
-        ) from exc
+    # A portal answers at most 100 items a request: read page after page
+    # (``start`` from the last page's ``nextStart``) until ``limit`` items or
+    # the portal has no more.
+    want = max(1, int(limit))
+    items: list[dict[str, Any]] = []
+    start = 1
+    while len(items) < want:
+        params["num"] = min(100, want - len(items))
+        if start > 1:
+            params["start"] = start
+        try:
+            data = fetch_json(search_url, params)
+        except RuntimeError as exc:
+            raise RuntimeError(
+                f"Could not reach portal at {search_url!r}: {exc}"
+            ) from exc
 
-    # A portal reports a rejected search with a 200 and an error object, not
-    # an HTTP status - an expired or invalid token comes back as code 498
-    # (verified against ArcGIS Online). Reading `results` straight off that
-    # body yields [], which is indistinguishable from a search that simply
-    # matched nothing, so a caller with a bad token is told "no data" rather
-    # than "your token is invalid". Surface it instead.
-    if "error" in data:
-        raise esri_error(f"Portal search at {search_url!r} returned an error", data["error"])
+        # A portal reports a rejected search with a 200 and an error object, not
+        # an HTTP status - an expired or invalid token comes back as code 498
+        # (verified against ArcGIS Online). Reading `results` straight off that
+        # body yields [], which is indistinguishable from a search that simply
+        # matched nothing, so a caller with a bad token is told "no data" rather
+        # than "your token is invalid". Surface it instead.
+        if "error" in data:
+            raise esri_error(f"Portal search at {search_url!r} returned an error", data["error"])
 
-    items = data.get("results", [])
+        page = data.get("results", [])
+        items.extend(page)
+        nxt = data.get("nextStart", -1)
+        if not page or not isinstance(nxt, int) or nxt <= start:
+            break
+        start = nxt
+    items = items[:want]
     parsed = []
     for item in items:
         thumb = item.get("thumbnail")
@@ -544,9 +560,47 @@ def searchPortal(
             # a file item (a shapefile, CSV, KML, GeoJSON, GeoPackage): where its data is
             "data_url": (f"{base_url}/sharing/rest/content/items/{item.get('id', '')}/data"
                          if item.get("type") in FILE_TYPES else None),
+            # the item itself, on its portal (its data, its description)
+            "item_url": f"{base_url}/sharing/rest/content/items/{item.get('id', '')}",
             "_raw": item,
         })
     return parsed
+
+
+#: item types whose data can name their tile template
+_TILED_ITEM_TYPES = ("WMTS", "Web Tiled Layer")
+_TILE_TOKENS = (("{z}", "{x}", "{y}"), ("{level}", "{row}", "{col}"))
+
+
+def getTileTemplate(result: dict[str, Any], token: str | None = None) -> str | None:
+    """The tile template of a portal search result: its ``url`` when that is
+    a template already (``.../tile/{level}/{row}/{col}``), else, for a WMTS or
+    web tiled layer item that lists only its service's address, the template
+    its item data names (``templateUrl``). None for any other item.
+
+    Some items of one series are listed each way; Esri's World Imagery
+    Wayback releases, for one, list their newest releases by service
+    address only::
+
+        from georest.esri import portal
+        releases = portal.searchPortal("", portal="agol", limit=500,
+                                       raw_q='owner:esri_imagery title:"World Imagery (Wayback"')
+        templates = {r["title"]: portal.getTileTemplate(r) for r in releases if r["type"] == "WMTS"}
+    """
+    url = result.get("url") or ""
+    if any(all(t in url for t in tokens) for tokens in _TILE_TOKENS):
+        return url
+    if result.get("type") not in _TILED_ITEM_TYPES or not result.get("item_url"):
+        return None
+    params: dict[str, Any] = {"f": "json"}
+    if token is not None:
+        params["token"] = token
+    try:
+        data = fetch_json(result["item_url"] + "/data", params)
+    except RuntimeError as exc:
+        raise RuntimeError(f"Could not read the item {result.get('title')!r} for its tile template: {exc}") from exc
+    template = data.get("templateUrl") if isinstance(data, dict) else None
+    return template if isinstance(template, str) and template else None
 
 
 # ---------------------------------------------------------------------------

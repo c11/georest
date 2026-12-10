@@ -47,6 +47,51 @@ def _is_url(s) -> bool:
     return isinstance(s, str) and bool(re.match(r"^https?://[^/]+", s.strip()))
 
 
+
+def _search_result(obj) -> bool:
+    """A portal search result: a dict with a service url and a title."""
+    return (isinstance(obj, dict) and isinstance(obj.get("url"), str) and bool(obj.get("url"))
+            and isinstance(obj.get("title"), str) and bool(obj.get("title")))
+
+
+_DATE_IN_TITLE = re.compile(r"\b(\d{4}-\d{2}-\d{2}|\d{4}-\d{2}|\d{4})\b")
+
+
+def _with_tile_template(result):
+    """A search result for a WMTS or web tiled layer item that lists only its
+    service's address, with the tile template its item names as ``url``;
+    any other result as it is."""
+    if (_search_result(result) and result.get("type") in ("WMTS", "Web Tiled Layer")
+            and not is_tile_template(result["url"])):
+        from ..esri.portal import getTileTemplate
+        template = getTileTemplate(result)
+        if template:
+            return {**result, "url": template}
+    return result
+
+
+def _tile_series(obj):
+    """``({label: template}, name)`` for a list of portal search results that
+    are tile services (others in the list, such as a series' metadata
+    services, are left out), else None. Each frame is labeled by the date in
+    its title, in date order, when every title has one, else by its title,
+    in the list's order; the name is the titles' shared text."""
+    if not isinstance(obj, (list, tuple)) or not obj or not all(_search_result(x) for x in obj):
+        return None
+    tiles = [x for x in (_with_tile_template(x) for x in obj) if is_tile_template(x["url"])]
+    if not tiles:
+        raise ValueError("None of these search results is a tile service, so they cannot play as a time lapse; "
+                         "give tile services, or a time-enabled ArcGIS service URL.")
+    dates = [_DATE_IN_TITLE.search(x["title"]) for x in tiles]
+    if all(dates) and len({d.group(1) for d in dates}) == len(tiles):
+        pairs = sorted(((d.group(1), x) for d, x in zip(dates, tiles)), key=lambda p: p[0])
+        name = re.sub(r"\s+([)\]])", r"\1", re.sub(r"\s{2,}", " ", _DATE_IN_TITLE.sub("", tiles[0]["title"]))).strip()
+    else:
+        pairs = [(x["title"], x) for x in tiles]
+        name = None
+    return {label: x["url"] for label, x in pairs}, name
+
+
 def tile_viz(viz=None, legend=None) -> dict:
     """A tile layer's viz for the document: ``classLegendDict`` and
     ``palette`` colors without "#", the palette as a list."""
@@ -833,6 +878,9 @@ class mapper:
             return self._lidar(obj, viz, name or "Lidar points", visible)
         if viz.get("layerType") == "cog":
             return cog_layer(self._doc, obj, viz, name=name, visible=visible)
+        if name is None and _search_result(obj):
+            name = obj["title"]   # a portal search result is named as its portal names it
+        obj = _with_tile_template(obj)
         kind, value = classify(obj)
         if kind == "lidar":
             from ..lidar import LidarPoints, _label_of
@@ -1121,6 +1169,10 @@ class mapper:
             add_layer(self._doc, "xyz.timelapse", {"frames": frames, "maxZoom": max_zoom}, viz=viz,
                       name=name or "Tile Time Lapse", visible=visible, opacity=opacity)
             return None
+        series = _tile_series(url_or_layers)
+        if series is not None:
+            frames, series_name = series
+            return self.addTimeLapse(frames, viz, name or series_name, visible)
         if not isinstance(url_or_layers, (str, dict)):
             raise NotImplementedError("A timelapse from a list of layers is not supported yet; give a time-enabled "
                                       "ArcGIS service URL, or tile templates ({label: template}, or one with "
