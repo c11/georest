@@ -446,9 +446,9 @@ def test_in_a_notebook_the_returned_url_is_not_shown_a_second_time(monkeypatch, 
     assert shown == []
 
 
-def test_clearing_a_map_drops_its_served_vector_layers(tmp_path):
-    # a cleared map's tiles are not read: its layers answer at once that the map was cleared, so an
-    # earlier map left open does not hold the browser's few connections to the server from the next one
+def test_a_map_shown_before_the_map_was_cleared_still_draws_its_vector_layers(tmp_path):
+    # a notebook's next cell clears the map, often before the browser has loaded the last one (Run All),
+    # and the maps above stay on the page: their layers keep answering
     import geopandas as gpd
     from shapely.geometry import Point
 
@@ -461,9 +461,8 @@ def test_clearing_a_map_drops_its_served_vector_layers(tmp_path):
     m = mapper()
     m.addLayer(path, {"serve": True}, "points")
     sid = m.document()["layers"][0]["source"]["id"]
-    q = {"geometry": "-1,-1,1,1", "f": "geojson"}
-    assert len(_vectorroutes.query(sid, q)["features"]) == 30
     m.clearMap()
+    m.addLayer(path, {"serve": True}, "points again")
     status, body, _ctype, _h = _vectorroutes.handle("GET", f"/vector/{sid}/FeatureServer/0/query", "geometry=-1,-1,1,1&f=geojson")
-    assert "cleared" in json.loads(body)["error"]["message"]
-    assert sid not in _vectorroutes._REGISTRY
+    assert status == 200
+    assert len(json.loads(body)["features"]) == 30

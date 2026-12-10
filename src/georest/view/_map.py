@@ -691,21 +691,10 @@ class mapper:
 
     def clearMap(self):
         """Remove every layer and command."""
-        self._retire_layers()
         self._doc = new_document()
 
     def clearMapLayers(self):
-        self._retire_layers()
         self._doc["layers"] = []
-
-    def _retire_layers(self):
-        """The served vector layers of the map being cleared are no longer
-        read (an earlier map left open on the page asks for its tiles still)."""
-        doc = getattr(self, "_doc", None) or {}
-        ids = [(l.get("source") or {}).get("id") for l in doc.get("layers") or [] if l.get("type") == "vector"]
-        if any(ids):
-            from ._vectorroutes import retire
-            retire([i for i in ids if i])
 
     def clearMapCommands(self):
         self._doc["commands"] = []
