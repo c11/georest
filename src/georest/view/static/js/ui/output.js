@@ -92,6 +92,7 @@ function chartFigure(r, settings, big) {
       yaxis = { ...yaxis, tickmode: "array", tickvals: vals, ticktext: breakLabels(labels, settings) };
     }
   }
+  yaxis = tickedAxis(yaxis, d.yTicks);
   const legend = seriesLegend(d.series.length, fontSize);
   const layout = {
     paper_bgcolor: "rgba(0,0,0,0)",
@@ -110,6 +111,13 @@ function chartFigure(r, settings, big) {
 // Several lines are named in a legend above the chart: below it the rotated
 // dates fill the card's fixed height, and at the right a Query card is too
 // narrow. `room` is the height the legend adds to the card.
+// A y axis labeled at the values a series names ({vals, text, range}: a
+// chart of colors names the spectrum's hues), else as it is.
+export function tickedAxis(yaxis, ticks) {
+  if (!ticks || !Array.isArray(ticks.vals) || !Array.isArray(ticks.text)) return yaxis;
+  return { ...yaxis, tickmode: "array", tickvals: ticks.vals, ticktext: ticks.text, ...(ticks.range ? { range: ticks.range } : {}) };
+}
+
 export function seriesLegend(count, fontSize) {
   if (count < 2) return { showlegend: false, room: 0 };
   return {

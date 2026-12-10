@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { framesOf, tileFrameLoader } from "../../../src/georest/view/static/js/engine/tileframes.js";
-import { queryTileFrames } from "../../../src/georest/view/static/js/engine/tilequery.js";
+import { queryTileFrames, colorHue, GRAY_ROW, SPECTRUM_TICKS } from "../../../src/georest/view/static/js/engine/tilequery.js";
+import { tickedAxis } from "../../../src/georest/view/static/js/ui/output.js";
 
 // A tile time lapse's Query: the color under the click in every frame, as a
 // series of red, green and blue over the frame labels, and the metadata of
@@ -34,8 +35,17 @@ function target(shown = 1) {
   return { type: "tileMapService", viz: layer.viz, frames, shown: () => shown, item: (c, z) => frames[shown].urlFor(c, z) };
 }
 
-test("Query charts red, green and blue in every frame, a missing tile a gap", async () => {
-  const colors = { 10: [10, 20, 30, 255], 20: [40, 50, 60, 255] };
+test("a color's place on the spectrum: its hue, pinks beside red, grays on their own row", () => {
+  assert.equal(colorHue([40, 120, 40]), 120);          // green
+  assert.equal(colorHue([200, 120, 20]), 33);          // orange
+  assert.equal(colorHue([30, 60, 200]), 229);          // blue
+  assert.equal(colorHue([200, 20, 60]), -13);          // a pinkish red, just below red
+  assert.equal(colorHue([100, 100, 104]), GRAY_ROW);   // too little color to have a hue
+  assert.ok(SPECTRUM_TICKS.text.join(" ").startsWith("Gray Red Orange Yellow Green Blue Indigo Violet"));
+});
+
+test("Query charts the color under the click in every frame along the spectrum, each point in its color", async () => {
+  const colors = { 10: [40, 120, 40, 255], 20: [200, 120, 20, 255] };
   const loadPixel = async (url) => {
     const release = url.split("/")[3];
     if (!colors[release]) throw Object.assign(new Error("tile 404"), { status: 404 });
@@ -44,11 +54,16 @@ test("Query charts red, green and blue in every frame, a missing tile a gap", as
   const cards = await queryTileFrames(target(), layer, point, { zoom: 14 }, { loadPixel, identify: async () => [] });
   const series = cards.find((c) => c.kind === "series");
   assert.ok(series, "a series card");
-  const byName = Object.fromEntries(series.data.series.map((s) => [s.band, s.y]));
-  assert.deepEqual(byName, { Red: [10, 40, null], Green: [20, 50, null], Blue: [30, 60, null] });
+  assert.equal(series.data.series.length, 1);
+  const s = series.data.series[0];
+  assert.deepEqual(s.y, [120, 33, null]);                       // a missing tile is a gap
+  assert.deepEqual(s.classColors, ["#287828", "#c87814", null]); // each point in its own color
+  assert.deepEqual(s.labels, ["#287828", "#c87814", null]);
+  assert.deepEqual(series.data.yTicks, SPECTRUM_TICKS);
   assert.deepEqual(series.data.x, FRAMES.map((f) => f.label));
+  assert.equal(series.data.latest.color, "#c87814");            // the newest color with data
   // the frame on the map keeps its color card
-  assert.ok(cards.some((c) => c.kind === "value" && c.data.bands[0].value === "#28323c"));
+  assert.ok(cards.some((c) => c.kind === "value" && c.data.bands[0].value === "#c87814"));
 });
 
 test("every frame is read, at most 8 at a time", async () => {
@@ -81,4 +96,14 @@ test("the shown frame's service answers with its metadata, named for the frame",
   // a frame with no service adds no metadata card
   const none = await queryTileFrames(target(2), layer, point, { zoom: 14 }, { loadPixel: async () => [1, 2, 3, 255], identify });
   assert.ok(!none.some((c) => c.kind === "table"));
+});
+
+test("a series that names its y ticks gets a y axis labeled with them", () => {
+  const axis = tickedAxis({ automargin: true }, SPECTRUM_TICKS);
+  assert.deepEqual(axis.tickvals, SPECTRUM_TICKS.vals);
+  assert.deepEqual(axis.ticktext, SPECTRUM_TICKS.text);
+  assert.equal(axis.tickmode, "array");
+  assert.deepEqual(axis.range, SPECTRUM_TICKS.range);
+  assert.equal(axis.automargin, true);
+  assert.deepEqual(tickedAxis({ a: 1 }, null), { a: 1 });
 });

@@ -82,8 +82,42 @@ export async function loadPixel(url, px, py) {
 // Tiles read at once for a time lapse's series: a long one (World Imagery
 // Wayback has about 200 frames) reads every frame, this many at a time.
 export const SERIES_CONCURRENCY = 8;
-const RGB = ["Red", "Green", "Blue"];
-const RGB_COLORS = ["d62728", "2ca02c", "1f77b4"];
+// A color's place on the spectrum, for a chart of colors through time: its
+// hue in degrees (red 0, orange 30, yellow 60, green 120, blue 220, indigo
+// 260, violet 290), pinks and magentas past 330 just below red, and colors
+// with too little color to have a hue (gray, black, white: shadow, cloud,
+// pavement) on a row of their own below the spectrum.
+export const GRAY_ROW = -60;
+// how far apart a color's brightest and dimmest channels are, at least, to have a hue
+const MIN_CHROMA = 16;
+export const SPECTRUM_TICKS = {
+  vals: [GRAY_ROW, 0, 30, 60, 120, 220, 260, 290],
+  text: ["Gray", "Red", "Orange", "Yellow", "Green", "Blue", "Indigo", "Violet"],
+  range: [GRAY_ROW - 15, 335],
+};
+
+export function colorHue(rgb) {
+  const [r, g, b] = rgb;
+  const max = Math.max(r, g, b);
+  const d = max - Math.min(r, g, b);
+  if (d < MIN_CHROMA) return GRAY_ROW;
+  let h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  h *= 60;
+  if (h < 0) h += 360;
+  if (h >= 330) h -= 360;
+  return Math.round(h);
+}
+
+// The spectrum's name for a color: the nearest of the named hues, or gray.
+export function colorName(rgb) {
+  const h = colorHue(rgb);
+  if (h === GRAY_ROW) return "Gray";
+  let best = 1;
+  SPECTRUM_TICKS.vals.forEach((v, k) => {
+    if (k > 0 && Math.abs(v - h) < Math.abs(SPECTRUM_TICKS.vals[best] - h)) best = k;
+  });
+  return SPECTRUM_TICKS.text[best];
+}
 
 // fn over items, at most `limit` at once; results in item order.
 async function eachLimited(items, limit, fn) {
@@ -139,18 +173,29 @@ export async function queryTileFrames(target, layer, point, qctx, deps = {}) {
       return pixels[i];
     },
   });
+  // every frame's color along the spectrum (its hue), each point in the color itself
   const ids = frames.map((f, k) => "f" + k);
+  const hexes = pixels.map((px) => (px ? toHex(px) : null));
   const values = {};
   pixels.forEach((px, k) => {
-    if (px) RGB.forEach((band, b) => (values[ids[k] + "_" + band] = px[b]));
+    if (px) values[ids[k] + "_Color"] = colorHue(px);
   });
   const { seriesResult } = await import("./query.js");
   const series = seriesResult(
     { id: layer.id, name: layer.name },
-    { ...viz, queryParams: { ...(viz.queryParams || {}), palette: RGB_COLORS, yLabel: "Color (0 to 255)" } },
-    { ids, labels: frames.map((f) => f.label), bands: RGB, values, hasTime: true },
+    { ...viz, queryParams: { ...(viz.queryParams || {}), yLabel: "Color" } },
+    { ids, labels: frames.map((f) => f.label), bands: ["Color"], values, hasTime: true },
     point,
   );
+  if (series.data.series.length) {
+    const s = series.data.series[0];
+    s.classColors = hexes;
+    s.labels = hexes;
+    series.data.yTicks = SPECTRUM_TICKS;
+    const k = hexes.map((h, n) => (h ? n : -1)).filter((n) => n >= 0).pop();
+    series.data.latest = k === undefined ? null
+      : { x: frames[k].label, band: "Color", value: hexes[k], how: "latest", label: colorName(pixels[k]), color: hexes[k] };
+  }
   const cards = [...shownCards, series];
   const shown = frames[i];
   if (shown && shown.service) {
