@@ -1,6 +1,6 @@
 ---
 name: weather
-description: Weather without Earth Engine (georest) - HRRR (3 km, hourly, lower 48, 2014 to 48 hours ahead) or GFS (global, 0.25 degree) for an area or points, as a table, map or time lapse, and wind, temperature or rain sharpened to the terrain. Load for wind, temperature, humidity, gusts, rain, smoke or forecast requests worked in Python.
+description: Weather without Earth Engine (georest) - HRRR (3 km, hourly, lower 48, 2014 to 48 hours ahead) or GFS (global, 0.25 degree) for an area or points, as a table, map or time lapse, and wind, temperature or rain sharpened to the terrain. Load for gridded weather over an area or past hours; the NWS forecast or alerts at a place are the hazards skill.
 ---
 # Weather: HRRR and GFS, an area or points
 
