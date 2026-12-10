@@ -133,7 +133,7 @@ export function createMapApi(store, engine = {}) {
   // Tile templates played frame by frame: frames is [{label, url}], each url
   // an XYZ template (Map.addTimeLapse with tile templates in georest).
   api.addTileTimeLapse = (frames, viz, name, visible) => {
-    push(makeLayer("tile.timelapse", (frames || []).map((f) => ({ label: String(f.label), url: f.url })), viz || {}, name, visible));
+    push(makeLayer("tile.timelapse", (frames || []).map((f) => ({ label: String(f.label), url: f.url, ...(f.service ? { service: String(f.service) } : {}) })), viz || {}, name, visible));
   };
   // Vectors played frame by frame: frames is [{label, geojson}]
   // (Map.addTimeLapse with {label: GeoJSON} in georest).

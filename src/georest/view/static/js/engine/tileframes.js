@@ -53,11 +53,14 @@ export function overzoom(urlFor, maxZoom) {
 // some other way).
 export function framesOf(layer) {
   const item = layer && layer.item;
-  const frame = (label, u) => {
+  const frame = (label, u, service) => {
     const urlFor = typeof u === "function" ? u : templateUrl(u);
-    return { label, urlFor, template: typeof urlFor.template === "string" ? urlFor.template : null };
+    const f = { label, urlFor, template: typeof urlFor.template === "string" ? urlFor.template : null };
+    // a service the frame names (its metadata): Query asks it about the frame on the map
+    if (typeof service === "string" && service) f.service = service;
+    return f;
   };
-  if (Array.isArray(item)) return item.map((f) => frame(String(f.label), f.url));
+  if (Array.isArray(item)) return item.map((f) => frame(String(f.label), f.url, f.service));
   if (typeof item === "function" || typeof item === "string") return [frame(null, item)];
   return [];
 }
@@ -87,10 +90,10 @@ export function tileFrameLoader(engine, layer) {
     async frame(i) {
       return overzoom(frames[i].urlFor, maxZoom);
     },
-    // the Query tool reads the frame on the map
+    // the Query tool reads the frame on the map, and every frame for a series
     async queryTarget() {
       if (!frames.length) return null;
-      return { type: "tileMapService", item: (c, z) => shown().urlFor(c, z), viz };
+      return { type: "tileMapService", item: (c, z) => shown().urlFor(c, z), viz, frames, shown: () => frames.indexOf(shown()) };
     },
   };
 }

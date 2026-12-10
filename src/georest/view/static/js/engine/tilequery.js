@@ -79,6 +79,93 @@ export async function loadPixel(url, px, py) {
   return Array.from(ctx.getImageData(Math.floor((px * w) / 256), Math.floor((py * h) / 256), 1, 1).data);
 }
 
+// Tiles read at once for a time lapse's series: a long one (World Imagery
+// Wayback has about 200 frames) reads every frame, this many at a time.
+export const SERIES_CONCURRENCY = 8;
+const RGB = ["Red", "Green", "Blue"];
+const RGB_COLORS = ["d62728", "2ca02c", "1f77b4"];
+
+// fn over items, at most `limit` at once; results in item order.
+async function eachLimited(items, limit, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i], i);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
+
+// A small view around a point, to identify in when the map gives none.
+const viewAround = (p) => ({ bounds: { west: p.lng - 0.01, south: p.lat - 0.01, east: p.lng + 0.01, north: p.lat + 0.01 }, width: 256, height: 256 });
+
+// A map service's answer at a point (ArcGIS identify), loaded on first use.
+async function identifyService(url, point, layer, qctx) {
+  const [{ identifyMap }, { serviceInfo }] = await Promise.all([import("../esri/identify.js"), import("../esri/rest.js")]);
+  const info = await serviceInfo(url, { fetch: qctx.fetch });
+  return identifyMap(url, point, qctx.view || viewAround(point), {}, {
+    fetch: qctx.fetch, info, layer, precision: qctx.query && qctx.query.precision, onVectors: qctx.onVectors,
+  });
+}
+
+// The Query tool's result for a tile time lapse: the color under the click
+// in the frame on the map, the color in every frame as a series of red,
+// green and blue over the frame labels (a frame with no tile there is a
+// gap), and, when the frame on the map names a service (its metadata, as
+// each World Imagery Wayback release has), that service's answer there.
+export async function queryTileFrames(target, layer, point, qctx, deps = {}) {
+  const load = deps.loadPixel || loadPixel;
+  const identify = deps.identify || ((url, pt, l) => identifyService(url, pt, l, qctx));
+  const viz = target.viz || {};
+  const frames = target.frames || [];
+  const i = Math.min(Math.max(Number(target.shown()) || 0, 0), frames.length - 1);
+  const t = tileAt(point.lng, point.lat, qctx.zoom, viz.maxZoom);
+  const read = async (f) => {
+    try {
+      const px = await load(f.urlFor({ x: t.x, y: t.y }, t.z), t.px, t.py);
+      return px && px[3] !== 0 ? px : null;
+    } catch (e) {
+      return null; // no tile there, or the server would not answer: a gap
+    }
+  };
+  const pixels = await eachLimited(frames, SERIES_CONCURRENCY, read);
+  // the frame on the map: its color card from the pixel already read
+  const shownCards = await queryTile(target, layer, point, qctx, {
+    loadPixel: async () => {
+      if (!pixels[i]) throw Object.assign(new Error("no tile"), { status: 404 });
+      return pixels[i];
+    },
+  });
+  const ids = frames.map((f, k) => "f" + k);
+  const values = {};
+  pixels.forEach((px, k) => {
+    if (px) RGB.forEach((band, b) => (values[ids[k] + "_" + band] = px[b]));
+  });
+  const { seriesResult } = await import("./query.js");
+  const series = seriesResult(
+    { id: layer.id, name: layer.name },
+    { ...viz, queryParams: { ...(viz.queryParams || {}), palette: RGB_COLORS, yLabel: "Color (0 to 255)" } },
+    { ids, labels: frames.map((f) => f.label), bands: RGB, values, hasTime: true },
+    point,
+  );
+  const cards = [...shownCards, series];
+  const shown = frames[i];
+  if (shown && shown.service) {
+    const named = { id: layer.id + "-m", layerId: layer.id, name: `${layer.name}, ${shown.label}` };
+    try {
+      cards.push(...(await identify(shown.service, point, named)));
+    } catch (e) {
+      cards.push({ id: named.id, layerId: layer.id, title: named.name, meta: "No metadata", kind: "value",
+                   data: { point, bands: [], error: "This frame's service could not be read (" + String((e && e.message) || e) + ")." },
+                   actions: [] });
+    }
+  }
+  return cards;
+}
+
 // The Query tool's result for a tile layer: one value card.
 export async function queryTile(target, layer, point, qctx, deps = {}) {
   const viz = target.viz || {};

@@ -105,3 +105,38 @@ def test_search_results_say_where_their_item_is(monkeypatch):
     monkeypatch.setattr(portal, "fetch_json", lambda url, params: {"results": [_item(1)], "nextStart": -1})
     assert portal.searchPortal("", portal="agol", raw_q="x")[0]["item_url"] == \
         "https://www.arcgis.com/sharing/rest/content/items/id1"
+
+
+META = [_item(20 + i, f"World Imagery (Wayback {d}) Metadata", "Map Service")
+        for i, d in enumerate(["2019-01-09", "2014-02-20", "2023-05-03"])]
+
+
+def test_each_frame_carries_the_service_found_with_the_same_date():
+    m = mapper()
+    m.addTimeLapse(WAYBACK + META)
+    frames = m.document()["layers"][0]["source"]["frames"]
+    assert [f["label"] for f in frames] == ["2014-02-20", "2019-01-09", "2023-05-03"]
+    assert [f["service"] for f in frames] == [META[1]["url"], META[0]["url"], META[2]["url"]]
+    # a frame with no service of its date has none
+    m2 = mapper()
+    m2.addTimeLapse(WAYBACK + META[:1])
+    assert [("service" in f) for f in m2.document()["layers"][0]["source"]["frames"]] == [False, True, False]
+
+
+def test_wayback_finds_the_releases_and_their_metadata_between_two_dates(monkeypatch):
+    import georest.esri as esri
+    asked = {}
+
+    def search(query, **kw):
+        asked.update(kw)
+        return WAYBACK + META + [_item(99, "Something else")]
+
+    monkeypatch.setattr(portal, "searchPortal", search)
+    got = esri.wayback(start="2015-01-01", end="2020-12-31")
+    assert [g["title"] for g in got] == ["World Imagery (Wayback 2019-01-09)", "World Imagery (Wayback 2019-01-09) Metadata"]
+    assert asked["portal"] == "agol" and "esri_imagery" in asked["raw_q"] and asked["limit"] >= 500
+    every = esri.wayback()
+    assert len(every) == 6
+    m = mapper()
+    m.addTimeLapse(every)
+    assert len(m.document()["layers"][0]["source"]["frames"]) == 3

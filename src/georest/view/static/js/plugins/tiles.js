@@ -3,7 +3,7 @@
 // lapses (one XYZ template per frame). A tile layer answers Query with the
 // color under the click (engine/tilequery.js) and Chart area from its own
 // tiles' pixels (engine/tilechart.js).
-import { queryTile } from "../engine/tilequery.js";
+import { queryTile, queryTileFrames } from "../engine/tilequery.js";
 import { tileChart, yearOf } from "../engine/tilechart.js";
 import { tileFrameLoader, framesOf, overzoom } from "../engine/tileframes.js";
 import { cogChart, cogOf, cogQuery, isCog, noted } from "../engine/cog.js";
@@ -27,7 +27,11 @@ export const tilesPlugin = {
   // falls back to the colors, saying so, when the server cannot answer.
   async query(target, layer, point, qctx) {
     if (target.type !== "tileMapService" || typeof target.item !== "function") return [];
-    if (!isCog(target.viz)) return queryTile(target, layer, point, qctx);
+    if (!isCog(target.viz)) {
+      // a tile time lapse: every frame's color as a series, and the shown frame's service
+      if (Array.isArray(target.frames) && target.frames.length > 1) return queryTileFrames(target, layer, point, qctx);
+      return queryTile(target, layer, point, qctx);
+    }
     if (cogOf(target.viz)) {
       try {
         return await cogQuery(target, layer, point, qctx);

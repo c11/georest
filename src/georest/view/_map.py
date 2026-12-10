@@ -71,25 +71,35 @@ def _with_tile_template(result):
 
 
 def _tile_series(obj):
-    """``({label: template}, name)`` for a list of portal search results that
-    are tile services (others in the list, such as a series' metadata
-    services, are left out), else None. Each frame is labeled by the date in
-    its title, in date order, when every title has one, else by its title,
-    in the list's order; the name is the titles' shared text."""
+    """``({label: template}, name, {label: service})`` for a list of portal
+    search results that are tile services, else None. Each frame is labeled
+    by the date in its title, in date order, when every title has one, else
+    by its title, in the list's order; the name is the titles' shared text.
+    The other results in the list (a series' metadata services) are not
+    frames: one whose title has a frame's date is that frame's service,
+    which Query asks about the frame on the map."""
     if not isinstance(obj, (list, tuple)) or not obj or not all(_search_result(x) for x in obj):
         return None
-    tiles = [x for x in (_with_tile_template(x) for x in obj) if is_tile_template(x["url"])]
+    resolved = [_with_tile_template(x) for x in obj]
+    tiles = [x for x in resolved if is_tile_template(x["url"])]
+    others = [x for x in resolved if not is_tile_template(x["url"])]
     if not tiles:
         raise ValueError("None of these search results is a tile service, so they cannot play as a time lapse; "
                          "give tile services, or a time-enabled ArcGIS service URL.")
     dates = [_DATE_IN_TITLE.search(x["title"]) for x in tiles]
+    services = {}
     if all(dates) and len({d.group(1) for d in dates}) == len(tiles):
         pairs = sorted(((d.group(1), x) for d, x in zip(dates, tiles)), key=lambda p: p[0])
         name = re.sub(r"\s+([)\]])", r"\1", re.sub(r"\s{2,}", " ", _DATE_IN_TITLE.sub("", tiles[0]["title"]))).strip()
+        labels = {label for label, _x in pairs}
+        for x in others:
+            d = _DATE_IN_TITLE.search(x["title"])
+            if d and d.group(1) in labels and d.group(1) not in services:
+                services[d.group(1)] = x["url"]
     else:
         pairs = [(x["title"], x) for x in tiles]
         name = None
-    return {label: x["url"] for label, x in pairs}, name
+    return {label: x["url"] for label, x in pairs}, name, services
 
 
 def tile_viz(viz=None, legend=None) -> dict:
@@ -1171,8 +1181,12 @@ class mapper:
             return None
         series = _tile_series(url_or_layers)
         if series is not None:
-            frames, series_name = series
-            return self.addTimeLapse(frames, viz, name or series_name, visible)
+            frames, series_name, services = series
+            self.addTimeLapse(frames, viz, name or series_name, visible)
+            for f in self._doc["layers"][-1]["source"]["frames"]:
+                if f["label"] in services:
+                    f["service"] = services[f["label"]]
+            return None
         if not isinstance(url_or_layers, (str, dict)):
             raise NotImplementedError("A timelapse from a list of layers is not supported yet; give a time-enabled "
                                       "ArcGIS service URL, or tile templates ({label: template}, or one with "

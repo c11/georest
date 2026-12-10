@@ -567,6 +567,38 @@ def searchPortal(
     return parsed
 
 
+#: Esri's World Imagery Wayback releases and their metadata services, by
+#: owner and title, as ArcGIS Online lists them
+_WAYBACK_Q = 'owner:esri_imagery title:"World Imagery (Wayback"'
+_WAYBACK_DATE = re.compile(r"Wayback (\d{4}-\d{2}-\d{2})")
+
+
+def wayback(start: str | None = None, end: str | None = None, token: str | None = None) -> list[dict[str, Any]]:
+    """Esri's World Imagery Wayback: every release of World Imagery since
+    2014 (a tile service each) and its metadata service (where each image in
+    it came from, when it was taken, its resolution and accuracy), as
+    :func:`searchPortal` results, in date order. ``start`` and ``end``
+    (``"YYYY-MM-DD"``, inclusive) keep the releases between them.
+
+    ``Map.addTimeLapse`` plays the releases, one frame each, and Query on it
+    charts the color under the click in every release and shows the
+    metadata of the release on the map::
+
+        import georest.esri as esri
+        from georest.view import Map
+
+        Map.addTimeLapse(esri.wayback(start="2018-01-01"), {"maxZoom": 18})
+    """
+    found = searchPortal("", portal="agol", limit=1000, raw_q=_WAYBACK_Q, token=token)
+    keep = []
+    for r in found:
+        m = _WAYBACK_DATE.search(r.get("title") or "")
+        if not m or (start and m.group(1) < str(start)) or (end and m.group(1) > str(end)):
+            continue
+        keep.append((m.group(1), r["title"], r))
+    return [r for _d, _t, r in sorted(keep, key=lambda k: (k[0], k[1]))]
+
+
 #: item types whose data can name their tile template
 _TILED_ITEM_TYPES = ("WMTS", "Web Tiled Layer")
 _TILE_TOKENS = (("{z}", "{x}", "{y}"), ("{level}", "{row}", "{col}"))
