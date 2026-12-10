@@ -317,3 +317,30 @@ def test_without_georest_view_bake_a_notebook_cog_map_still_uses_the_server(monk
     m = mapper()
     m.addLayer(lc)
     assert m.view().startswith("http://127.0.0.1:") and len(shown) == 1
+
+
+def test_with_georest_view_bake_a_map_too_big_to_save_is_framed_from_the_server(monkeypatch, tmp_path, capsys):
+    """A layer a saved page cannot hold (a served vector file of millions of
+    features) is not an error in a notebook run to be published: the map is
+    framed from the local server, as a lidar map is, and the run says why."""
+    import json as _json
+
+    from georest.view import _bake
+    pts = {"type": "FeatureCollection", "features": [
+        {"type": "Feature", "properties": {"n": i}, "geometry": {"type": "Point", "coordinates": [-105 + i / 10, 40]}}
+        for i in range(3)]}
+    path = tmp_path / "points.geojson"
+    path.write_text(_json.dumps(pts))
+    monkeypatch.setattr(_bake, "VECTOR_BAKE_MAX", 2)
+    monkeypatch.setenv("GEOREST_VIEW_ASSETS", "cdn")
+    monkeypatch.setenv("GEOREST_VIEW_BAKE", "40")
+    framed = []
+    monkeypatch.setattr(_map, "_in_notebook", lambda: True)
+    monkeypatch.setattr(_map, "_colab_base", lambda port: None)
+    monkeypatch.setattr(_map, "_display_html", lambda h: pytest.fail("baked inline"))
+    monkeypatch.setattr(_map, "_display_frame", lambda url, h: framed.append(url))
+    m = mapper()
+    m.addLayer(str(path), {"serve": True}, "Points")
+    url = m.view()
+    assert url.startswith("http://127.0.0.1:") and framed == [url]
+    assert "more than a saved page holds" in capsys.readouterr().out

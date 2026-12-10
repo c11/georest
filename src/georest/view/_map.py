@@ -1449,10 +1449,20 @@ class mapper:
         # lidar points are read from the server as the view moves; nothing to bake
         bakeable = bake is not None and not any(str(l.get("type", "")).startswith("lidar") for l in doc["layers"])
         inline = want_frame and in_notebook and not secured and (not has_cog or bakeable) and not local
+        page = None
+        if inline and has_cog:
+            try:
+                page = self.export_html(tile_budget=bake)
+            except ValueError as e:
+                # a layer a saved page cannot hold (millions of served features):
+                # framed from the local server instead, as a lidar map is
+                print("geoView: this map is framed from the local server, not saved in the page: {}".format(e),
+                      flush=True)
+                inline = False
         if inline:
             base = cdn_base()
             print("geoView files from {}".format(base), flush=True)
-            page = self.export_html(tile_budget=bake) if has_cog else page_html(doc, base, self._key())
+            page = page if page is not None else page_html(doc, base, self._key())
             _display_html('<iframe srcdoc="{}" style="width:100%;height:{}px;border:0" allowfullscreen>'
                           '</iframe>'.format(_html.escape(page, quote=True), int(iframe_height)))
             if not want_browser:
