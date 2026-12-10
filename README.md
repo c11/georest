@@ -178,7 +178,7 @@ zonal_stats(files["landcover"], area)              # class areas per year
 ```
 
 A local file that is not a COG is converted once into a cache; a remote one is served with a warning up
-to 50 MB and refused above that, naming `georest.cog.to_cog` as the fix. `examples/cloud_native_examples.ipynb`
+to 50 MB and refused above that, naming `georest.cog.to_cog` as the fix. `examples/03_formats.ipynb`
 shows all of it.
 
 ### Weather: HRRR and WindNinja
@@ -200,7 +200,7 @@ Map.addWindTimeLapse(ninja, {"units": "mph"}, "WindNinja 100 m")
 Map.view()
 ```
 
-`examples/weather_examples.ipynb` has a county afternoon with fire weather, Hurricane Helene's rain and gusts, the
+`examples/noaa_weather.ipynb` has a county afternoon with fire weather, Hurricane Helene's rain and gusts, the
 Marshall Fire downscaled every way georest knows (MicroMet, shelter, land cover roughness, WindNinja) with a table
 of when to use which, GFS beside HRRR, and a regression and a random forest that learn HRRR from GFS. geeViz's `getHRRR` and `getWindNinja` write the same files to a bucket and read them in Earth Engine.
 

@@ -29,7 +29,7 @@ url, viz = tiles.gibs(ndvi["id"], start="2024-01-01", end="2024-12-31")
 times = viz.pop("times")
 out["gibs_ndvi"] = {"name": ndvi["title"], "template": url, "times": times, "viz": viz}
 
-# NLCD 2021 land cover, a WMS found on ArcGIS Online (as examples/geoview_starter.ipynb)
+# NLCD 2021 land cover, a WMS found on ArcGIS Online (as examples/02_view.ipynb)
 hits = portal.searchPortal("", portal="agol", raw_q='NLCD 2021 land cover type:"WMS"', data_only=False)
 nlcd = next(h["url"] for h in hits if "2021" in h["title"] and "mrlc.gov" in (h["url"] or ""))
 url, viz = tiles.wms(nlcd, tiles.wms_layers(nlcd)[0])

@@ -1,4 +1,4 @@
-"""lidar_examples.ipynb is a test: it runs end to end and its check cells
+"""04_lidar.ipynb is a test: it runs end to end and its check cells
 assert what each step must give. Its cells read 3DEP lidar and NAIP over the
 network, so they run only with LIDAR_LIVE=1."""
 import os
@@ -9,7 +9,7 @@ import pytest
 nbformat = pytest.importorskip("nbformat")
 nbclient = pytest.importorskip("nbclient")
 
-NOTEBOOK = pathlib.Path(__file__).resolve().parents[1] / "examples" / "lidar_examples.ipynb"
+NOTEBOOK = pathlib.Path(__file__).resolve().parents[1] / "examples" / "04_lidar.ipynb"
 LIVE = os.environ.get("LIDAR_LIVE", "").lower() in ("1", "true", "yes", "on")
 
 

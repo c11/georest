@@ -45,7 +45,7 @@ TILE_THREADS = 6  # a browser's connections per host over HTTP/1.1
 PAGE_LOAD_S = 1.0  # between registering the layers and the first request, as a map loads
 
 #: the sample data's area (west of Fort Collins, in the files' extent) and the
-#: Planetary Computer search area, from examples/cloud_native_examples.ipynb
+#: Planetary Computer search area, from examples/03_formats.ipynb
 LOCAL_AREA = [-105.155, 40.585, -105.035, 40.705]
 LULC_AREA = [-105.20, 40.56, -105.06, 40.68]
 #: a box over Colorado for the GFS analysis (0.25 degree cells)

@@ -1,4 +1,4 @@
-"""cloud_storage_examples.ipynb takes local results (lidar rasters, tree
+"""05_cloud_storage.ipynb takes local results (lidar rasters, tree
 crowns, canopy change, HRRR wind) to cloud stores and reads them back in
 place. It reads 3DEP lidar and HRRR over the network, so it runs only with
 CLOUD_LIVE=1; its S3-compatible store is a local server, so it needs no
@@ -11,7 +11,7 @@ import pytest
 
 nbformat = pytest.importorskip("nbformat")
 
-NOTEBOOK = pathlib.Path(__file__).resolve().parents[1] / "examples" / "cloud_storage_examples.ipynb"
+NOTEBOOK = pathlib.Path(__file__).resolve().parents[1] / "examples" / "05_cloud_storage.ipynb"
 LIVE = os.environ.get("CLOUD_LIVE", "").lower() in ("1", "true", "yes", "on")
 
 

@@ -409,7 +409,7 @@ whichever release is on the CDN; lower `tile_budget` when a fine raster makes th
 large), `source(title, url, note)` (listed at the end), then `save(path)`. In a notebook, ending
 a cell with the report shows it in a frame, as saved. A map draws on Google Maps, which allows
 named sites only: open a saved report from a web server, not a file.
-[examples/guide_reports.ipynb](../examples/guide_reports.ipynb) walks through every method;
+[examples/06_reports.ipynb](../examples/06_reports.ipynb) walks through every method;
 [examples/guide_forest_structure.ipynb](../examples/guide_forest_structure.ipynb) and
 [examples/guide_radar.ipynb](../examples/guide_radar.ipynb) close with one.
 
