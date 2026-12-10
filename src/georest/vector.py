@@ -533,6 +533,37 @@ class VectorSource:
                           "count": int(i.get("features", -1))}
         return self._info
 
+    def _oapif_read(self, bbox, columns, limit, geometry):
+        """Features in ``bbox`` from an OGC API Features collection's items,
+        as GDAL's read gives them (ids a count from 1), fetched directly: GDAL
+        reopens the service for every read, four requests (one the whole API
+        description, over a megabyte) before the one that matters, so a map
+        of a service with a request quota spent five of it on every tile."""
+        import geopandas as gpd
+        import pandas as pd
+        import shapely.geometry
+        from georest.cloud import _http
+        u = urllib.parse.urlsplit(str(_service(self.src))[len("OAPIF:"):])
+        url = urllib.parse.urlunsplit(u._replace(path=u.path.rstrip("/") + "/items", query=""))
+        params = dict(urllib.parse.parse_qsl(u.query))
+        params.update({"f": "json", "limit": str(min(int(limit), 1000) if limit else 1000),
+                       "bbox": ",".join(f"{float(v):.10g}" for v in bbox)})
+        feats, page, args = [], url, params
+        while page and (limit is None or len(feats) < limit):
+            body = _http.fetch_json(page, args)
+            feats += body.get("features") or []
+            nxt = next((ln.get("href") for ln in body.get("links") or [] if ln.get("rel") == "next"), None)
+            page, args = (urllib.parse.urljoin(page, nxt), None) if nxt and body.get("features") else (None, None)
+        if limit is not None:
+            feats = feats[:limit]
+        names = list(columns) if columns is not None else list(self.info().get("fields") or {})
+        rows = [f.get("properties") or {} for f in feats]
+        shapes = [shapely.geometry.shape(f["geometry"]) if f.get("geometry") else None for f in feats]
+        df = gpd.GeoDataFrame({n: [r.get(n) for r in rows] for n in names},
+                              geometry=gpd.GeoSeries(shapes, dtype="geometry"), crs=4326)
+        df.index = range(1, len(df) + 1)
+        return df if geometry else pd.DataFrame(df.drop(columns="geometry"))
+
     def read(self, bbox: Any = None, where: str | None = None, columns: Any = None, limit: int | None = None,
              offset: int = 0, mask: Any = None, simplify: float | None = None, geometry: bool = True,
              ids: Any = None):
@@ -585,7 +616,13 @@ class VectorSource:
         if _ext(self.src) in _UTF8:
             kw["encoding"] = "UTF-8"  # the format's own encoding, not this machine's
         df = None
-        if _ARROW_READ and _ext(self.src) not in WHOLE_FILE:
+        if (bbox is not None and mask is None and not where and ids is None and not offset
+                and str(_service(self.src) or "").upper().startswith("OAPIF:")):
+            try:
+                df = self._oapif_read(bbox, columns, limit, geometry)
+            except Exception:  # noqa: BLE001 - a service the plain items request does not suit: GDAL's read
+                df = None
+        if df is None and _ARROW_READ and _ext(self.src) not in WHOLE_FILE:
             # a file read in place, or a service: through Arrow, so the GIL is free while GDAL fetches
             try:
                 df = _as_plain_read(self._run(pyogrio.read_dataframe, self.path, layer=self.layer,

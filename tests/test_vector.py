@@ -509,3 +509,48 @@ def test_gdal_reads_run_on_threads_that_are_kept(tmp_path, plots, monkeypatch):
         t.start()
         t.join()
     assert ran and all(t.is_alive() for t in ran)
+
+
+def _oapif_page(start, n, next_url=None):
+    feats = [{"type": "Feature", "id": f"S-{i}", "geometry": {"type": "Point", "coordinates": [-105 + i / 100, 40]},
+              "properties": {"name": f"site {i}", "kind": "ST"}} for i in range(start, start + n)]
+    links = [{"rel": "next", "href": next_url}] if next_url else []
+    return {"type": "FeatureCollection", "features": feats, "links": links}
+
+
+def test_an_ogc_api_area_read_is_one_items_request_not_a_reopened_service(monkeypatch):
+    from georest.cloud import _http
+    asked = []
+
+    def fake(url, params=None, timeout=None, **kw):
+        asked.append((url, dict(params or {})))
+        if "page=2" in url:
+            return _oapif_page(3, 2)
+        return _oapif_page(0, 3, next_url="https://h/ogc/collections/sites/items?page=2")
+    monkeypatch.setattr(_http, "fetch_json", fake)
+    src = vector.VectorSource("OAPIF:https://h/ogc/collections/sites")
+    src._info = {"name": "sites", "fields": {"name": "str", "kind": "str"}, "crs": "EPSG:4326",
+                 "geometry_type": "Point", "bounds": None, "count": None}
+    monkeypatch.setattr(vector.VectorSource, "_run", lambda *a, **k: pytest.fail("GDAL reopened the service"))
+
+    df = src.read(bbox=(-105.3, 39.9, -105.1, 40.1), columns=["name"], limit=4)
+
+    assert asked[0][0] == "https://h/ogc/collections/sites/items"
+    assert asked[0][1]["bbox"] == "-105.3,39.9,-105.1,40.1"
+    assert asked[0][1]["f"] == "json"
+    assert len(asked) == 2  # the first page, then its next link
+    assert list(df.index) == [1, 2, 3, 4]  # GDAL's feature ids: a count from 1
+    assert list(df.columns) == ["name", "geometry"]
+    assert df.crs.to_epsg() == 4326
+    assert df["name"].tolist() == ["site 0", "site 1", "site 2", "site 3"]
+
+
+def test_an_ogc_api_read_with_a_condition_still_goes_through_gdal(monkeypatch):
+    seen = []
+    monkeypatch.setattr(vector.VectorSource, "_run", lambda self, fn, *a, **k: seen.append(k) or
+                        __import__("geopandas").GeoDataFrame({"geometry": []}, crs=4326))
+    src = vector.VectorSource("OAPIF:https://h/ogc/collections/sites")
+    src._info = {"name": "sites", "fields": {}, "crs": "EPSG:4326", "geometry_type": "Point", "bounds": None,
+                 "count": None}
+    src.read(bbox=(-105.3, 39.9, -105.1, 40.1), where="kind = 'ST'")
+    assert seen and seen[0]["where"] == "kind = 'ST'"
