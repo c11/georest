@@ -1,6 +1,6 @@
-"""The guide notebooks are published with their output, so it must be clean.
+"""The example notebooks are published with their output, so it must be clean.
 
-``examples/guide_*.ipynb`` are run before they are committed, and georest.io
+``examples/*.ipynb`` are run before they are committed, and georest.io
 shows their saved charts, maps and tables as they are. A guide that was
 saved half-run, saved with a traceback, or saved with a warning printed
 under a cell would publish exactly that. They also teach the API, so they
@@ -13,7 +13,11 @@ import pathlib
 import unittest
 
 EXAMPLES = pathlib.Path(__file__).resolve().parents[1] / "examples"
-GUIDES = sorted(EXAMPLES.glob("guide_*.ipynb"))
+GUIDES = sorted(EXAMPLES.glob("*.ipynb"))
+#: addresses a notebook writes to rather than reads from: the buckets
+#: 05_cloud_storage makes (on a local stand-in for S3) are its own
+WRITES_TO = {"05_cloud_storage.ipynb": {"http://{host}:{port}", "s3://georest-examples",
+                                        "s3://georest-examples/paradise"}}
 
 
 def _code_cells(path):
@@ -47,7 +51,8 @@ class GuideNotebooksTest(unittest.TestCase):
             with self.subTest(guide=path.name):
                 self.assertRegex(code, r"from georest\.\w+ import ")
                 self.assertNotRegex(code, r"\bfs\.\w+")
-                self.assertNotRegex(code, r"import[^\n]*\b_\w+|\._\w+\b")
+                # a private name (one leading underscore); dunders such as __version__ are public
+                self.assertNotRegex(code, r"import[^\n]*\b_[A-Za-z]\w*|\._[A-Za-z]\w*\b")
 
     def test_they_find_their_data_rather_than_type_its_url(self):
         """As the README and the docstrings (tests/test_docs_find_data.py): a URL
@@ -58,7 +63,8 @@ class GuideNotebooksTest(unittest.TestCase):
             code = "\n".join("".join(c["source"]) for c in _code_cells(path))
             with self.subTest(guide=path.name):
                 # a bare scheme ("http://" to "https://") is not a URL
-                self.assertEqual([u for u in _typed(code) if not u.endswith("://")], [])
+                own = WRITES_TO.get(path.name, set())
+                self.assertEqual([u for u in _typed(code) if not u.endswith("://") and u not in own], [])
 
 
 if __name__ == "__main__":

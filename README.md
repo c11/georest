@@ -243,8 +243,9 @@ namespace collision, and each is self-contained - its private `_http` (and, for
 usgs, `_ogc`) module is its own.
 
 Full per-function reference: **[docs/api.md](docs/api.md)**.
-Runnable notebooks: **[examples/](examples/)**. The `guide_*` notebooks each answer one question
-with interactive charts and maps; the others walk through one module function by function.
+Runnable notebooks: **[examples/](examples/)**. Start with `01_discover`, `02_view` and `03_formats`;
+then the notebook for your source (`usfs_fia`, `usgs_water`, `noaa_weather`, ...) or a `guide_*` that
+answers one question start to finish. [examples/README.md](examples/README.md) lists them all.
 
 ## An MCP server for LLM agents
 
