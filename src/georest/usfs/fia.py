@@ -946,11 +946,12 @@ def plot_values(wc: Union[int, Sequence[int]], snum: int, *,
     any group of plots; a sampling error cannot be rebuilt from them (see
     :data:`PLOT_VALUES_NOTE`).
 
+    ``wc``, ``snum``, ``rselected``, ``cselected``, ``pselected``,
+    ``forest_definition``, ``str_filter``, ``circle``, ``rtime``, ``ctime``,
+    ``ptime`` and ``validate_first`` are as for :func:`estimate`.
+
     Args:
-        wc, snum, rselected, cselected, pselected, forest_definition,
-            str_filter, circle, rtime, ctime, ptime, validate_first: As for
-            :func:`estimate`.
-        per: ``"plot"`` (the default) adds up each plot's conditions within
+        per:``"plot"`` (the default) adds up each plot's conditions within
             each group, one row per plot and group; ``"condition"`` keeps
             each condition a row.
 
