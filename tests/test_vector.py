@@ -533,10 +533,12 @@ def test_an_ogc_api_area_read_is_one_items_request_not_a_reopened_service(monkey
                  "geometry_type": "Point", "bounds": None, "count": None}
     monkeypatch.setattr(vector.VectorSource, "_run", lambda *a, **k: pytest.fail("GDAL reopened the service"))
 
-    df = src.read(bbox=(-105.3, 39.9, -105.1, 40.1), columns=["name"], limit=4)
+    monkeypatch.setattr(vector, "_OAPIF_CACHE", {})
+    df = src.read(bbox=(-105.05, 39.9, -104.9, 40.1), columns=["name"], limit=4)
 
     assert asked[0][0] == "https://h/ogc/collections/sites/items"
-    assert asked[0][1]["bbox"] == "-105.3,39.9,-105.1,40.1"
+    w, s_, e, n = (float(v) for v in asked[0][1]["bbox"].split(","))
+    assert w <= -105.05 and s_ <= 39.9 and e >= -104.9 and n >= 40.1  # the area asked for, in one request
     assert asked[0][1]["f"] == "json"
     assert len(asked) == 2  # the first page, then its next link
     assert list(df.index) == [1, 2, 3, 4]  # GDAL's feature ids: a count from 1
@@ -545,12 +547,111 @@ def test_an_ogc_api_area_read_is_one_items_request_not_a_reopened_service(monkey
     assert df["name"].tolist() == ["site 0", "site 1", "site 2", "site 3"]
 
 
-def test_an_ogc_api_read_with_a_condition_still_goes_through_gdal(monkeypatch):
+def test_an_ogc_api_area_read_with_a_field_equal_to_a_value_asks_the_service_to_filter(monkeypatch):
+    from georest.cloud import _http
+    asked = []
+
+    def fake(url, params=None, timeout=None, **kw):
+        asked.append((url, dict(params or {})))
+        if url.endswith("/queryables"):
+            return {"properties": {"kind": {"type": "string"}, "name": {"type": "string"}}}
+        page = _oapif_page(0, 3)
+        page["features"][1]["properties"]["kind"] = "GW"  # a service that ignored the filter: still dropped
+        return page
+    monkeypatch.setattr(_http, "fetch_json", fake)
+    src = vector.VectorSource("OAPIF:https://h/ogc/collections/sites")
+    src._info = {"name": "sites", "fields": {"name": "str", "kind": "str"}, "crs": "EPSG:4326",
+                 "geometry_type": "Point", "bounds": None, "count": None}
+    monkeypatch.setattr(vector.VectorSource, "_run", lambda *a, **k: pytest.fail("GDAL reopened the service"))
+
+    monkeypatch.setattr(vector, "_OAPIF_CACHE", {})
+    df = src.read(bbox=(-105.05, 39.9, -104.9, 40.1), where="kind = 'ST'", columns=["name"])
+
+    items = [a for a in asked if a[0].endswith("/items")]
+    assert items[0][1]["kind"] == "ST"
+    assert df["name"].tolist() == ["site 0", "site 2"]
+
+
+def test_an_ogc_api_read_with_a_condition_it_cannot_send_still_goes_through_gdal(monkeypatch):
     seen = []
     monkeypatch.setattr(vector.VectorSource, "_run", lambda self, fn, *a, **k: seen.append(k) or
                         __import__("geopandas").GeoDataFrame({"geometry": []}, crs=4326))
     src = vector.VectorSource("OAPIF:https://h/ogc/collections/sites")
     src._info = {"name": "sites", "fields": {}, "crs": "EPSG:4326", "geometry_type": "Point", "bounds": None,
                  "count": None}
-    src.read(bbox=(-105.3, 39.9, -105.1, 40.1), where="kind = 'ST'")
-    assert seen and seen[0]["where"] == "kind = 'ST'"
+    src.read(bbox=(-105.3, 39.9, -105.1, 40.1), where="kind LIKE 'S%'")
+    assert seen and seen[0]["where"] == "kind LIKE 'S%'"
+
+
+def _oapif_source(monkeypatch, answer):
+    from georest.cloud import _http
+    asked = []
+
+    def fake(url, params=None, timeout=None, **kw):
+        asked.append((url, dict(params or {}), dict(kw.get("headers") or {})))
+        return answer(url, dict(params or {}))
+    monkeypatch.setattr(_http, "fetch_json", fake)
+    monkeypatch.setattr(vector, "_OAPIF_CACHE", {})
+    monkeypatch.setattr(vector.VectorSource, "_run", lambda *a, **k: pytest.fail("GDAL reopened the service"))
+    src = vector.VectorSource("OAPIF:https://h/ogc/collections/sites")
+    src._info = {"name": "sites", "fields": {"name": "str", "kind": "str"}, "crs": "EPSG:4326",
+                 "geometry_type": "Point", "bounds": None, "count": None}
+    return src, asked
+
+
+def test_neighboring_ogc_api_tiles_share_one_request_and_keep_each_features_id(monkeypatch):
+    def answer(url, params):
+        return _oapif_page(0, 40)  # points along 40 N from 105 W, 0.01 degrees apart
+    src, asked = _oapif_source(monkeypatch, answer)
+    z15 = 360 / 2 ** 15
+    west = -180 + 2 ** 15 * (180 - 105) / 360 // 1 * z15  # a z15 tile edge
+    tiles = [(west + i * z15, 39.995, west + (i + 1) * z15, 40.005) for i in range(4)]
+    reads = [src.read(bbox=t, columns=["name"]) for t in tiles]
+    items = [a for a in asked if a[0].endswith("/items")]
+    assert len(items) <= 2  # one cell (two where the tiles straddle a cell edge), not one per tile
+    seen = {}
+    for df in reads:
+        for oid, name in zip(df.index, df["name"]):
+            assert seen.setdefault(name, oid) == oid  # a feature's id is the same in every tile
+    for t, df in zip(tiles, reads):
+        assert all(t[0] <= p.x <= t[2] for p in df.geometry)  # each tile only its own features
+
+
+def test_a_rate_limited_ogc_api_service_says_so_and_is_not_asked_again_through_gdal(monkeypatch):
+    from georest.cloud._http import CloudError
+
+    def answer(url, params):
+        raise CloudError("HTTP 429 OVER_RATE_LIMIT: you have exceeded your rate limit", status=429)
+    src, asked = _oapif_source(monkeypatch, answer)
+    with pytest.raises(ValueError, match="rate limit"):
+        src.read(bbox=(-105.3, 39.9, -105.1, 40.1))
+    n = len(asked)
+    with pytest.raises(ValueError, match="rate limit"):
+        src.read(bbox=(-105.3, 39.9, -105.1, 40.1))  # the refusal is kept a while, not asked again at once
+    assert len(asked) == n
+
+
+def test_the_usgs_api_key_goes_with_usgs_ogc_api_requests(monkeypatch):
+    from georest.cloud import _http
+    monkeypatch.setenv("USGS_API_KEY", "test-key")
+    sent = []
+    monkeypatch.setattr(_http, "fetch_json", lambda url, params=None, timeout=None, **kw:
+                        sent.append(kw.get("headers") or {}) or _oapif_page(0, 1))
+    monkeypatch.setattr(vector, "_OAPIF_CACHE", {})
+    src = vector.VectorSource("OAPIF:https://api.waterdata.usgs.gov/ogcapi/v1/collections/monitoring-locations")
+    src._info = {"name": "x", "fields": {"name": "str"}, "crs": "EPSG:4326", "geometry_type": "Point",
+                 "bounds": None, "count": None}
+    src.read(bbox=(-105.3, 39.9, -105.1, 40.1))
+    assert sent and all(h.get("X-Api-Key") == "test-key" for h in sent)
+
+
+def test_a_clicked_ogc_api_feature_is_read_by_the_id_its_tile_gave_it(monkeypatch):
+    src, asked = _oapif_source(monkeypatch, lambda url, params: _oapif_page(0, 40))
+    tile = src.read(bbox=(-104.9, 39.99, -104.7, 40.01), columns=["name"])
+    oid = tile.index[3]
+    n = len(asked)
+    clicked = src.read(ids=[oid])  # the inspector asks for every field of the feature it hit
+    assert len(asked) == n  # from what was fetched, not GDAL's own numbering
+    assert list(clicked.index) == [oid]
+    assert clicked["name"].iloc[0] == tile["name"].iloc[3]
+    assert clicked["kind"].iloc[0] == "ST"

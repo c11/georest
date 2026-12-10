@@ -45,11 +45,13 @@ You may obtain a copy of the License at
 """
 from __future__ import annotations
 
+import json
 import os
 import pathlib
 import re
 import tempfile
 import threading
+import time
 import urllib.parse
 from typing import Any
 
@@ -331,6 +333,128 @@ def _gdal_path(src: str) -> str:
     return path  # a KMZ is read by GDAL's KML driver itself
 
 
+def _equalities(where: str) -> dict | None:
+    """``{field: value}`` for a condition that is only ``field = value``
+    tests joined by AND (as :func:`_where_equals` reads them), else None."""
+    out = _where_equals(where)
+    terms = re.split(r"\bAND\b", where, flags=re.IGNORECASE)
+    return out if len(out) == len(terms) and all(_EQUALS.match(t) for t in terms) else None
+
+
+def _same_number(value, number: float) -> bool:
+    try:
+        return float(value) == number
+    except (TypeError, ValueError):
+        return False
+
+
+#: seconds an OGC API cell's features are kept (and a refusal, a tenth of it)
+OAPIF_CELL_TTL = 600
+#: features a cell holds at most; an area with more is read for itself
+OAPIF_CELL_MAX = 5000
+_OAPIF_CACHE: dict = {}
+_OAPIF_WAIT: dict = {}
+_OAPIF_LOCK = threading.Lock()
+
+
+def _oapif_headers(collection: str) -> dict:
+    """The USGS key (``USGS_API_KEY``, as :mod:`georest.usgs.waterdata`
+    takes it) for the USGS service, which allows 1000 requests an hour
+    without one."""
+    if urllib.parse.urlsplit(collection).hostname != "api.waterdata.usgs.gov":
+        return {}
+    from georest.usgs import waterdata
+    key = waterdata._api_key(None)
+    return {"X-Api-Key": key} if key else {}
+
+
+def _oapif_fetch(collection: str, params: dict, bbox, most) -> tuple:
+    """([(key, shape, properties)], complete) for the items in ``bbox``: at
+    most ``most`` (None: all), following the service's next links."""
+    import shapely.geometry
+    from georest.cloud import _http
+    west, south, east, north = bbox
+    args = dict(params, limit=str(min(int(most), 1000) if most else 1000),
+                bbox=",".join(f"{v:.10g}" for v in (west, max(south, -90.0), east, min(north, 90.0))))
+    headers = _oapif_headers(collection)
+    out, page = [], collection + "/items"
+    while page:
+        try:
+            body = _http.fetch_json(page, args, headers=headers) if headers else _http.fetch_json(page, args)
+        except _http.CloudError as e:
+            hint = (" A free key (https://api.waterdata.usgs.gov/signup/) in USGS_API_KEY raises the limit."
+                    if getattr(e, "status", None) == 429 and "X-Api-Key" not in headers
+                    and urllib.parse.urlsplit(collection).hostname == "api.waterdata.usgs.gov" else "")
+            raise ValueError(f"{urllib.parse.urlsplit(collection).hostname} refused the request: {e}{hint}") from e
+        feats = body.get("features") or []
+        for f in feats:
+            g = f.get("geometry")
+            key = f.get("id")
+            if key is None:
+                key = json.dumps([g, f.get("properties")], sort_keys=True, default=str)
+            out.append((str(key), shapely.geometry.shape(g) if g else None, f.get("properties") or {}))
+        nxt = next((ln.get("href") for ln in body.get("links") or [] if ln.get("rel") == "next"), None)
+        page, args = (urllib.parse.urljoin(page, nxt), None) if nxt and feats else (None, None)
+        if most is not None and len(out) >= most:
+            return out[:most], page is None
+    return out, True
+
+
+def _oapif_cells(bbox) -> list:
+    """The cells of a grid about four times ``bbox``'s width that it touches,
+    as (west, south, east, north): web map tiles nest in them (their edges
+    are 360 / 2**k degrees from 180 W), so a map's neighboring tiles share
+    a cell."""
+    import math
+    west, south, east, north = bbox
+    span = max(east - west, north - south, 1e-9)
+    k = max(0, math.floor(math.log2(360.0 / (4 * span))))
+    size = 360.0 / 2 ** k
+    xs = range(math.floor((west + 180) / size), math.ceil((east + 180) / size))
+    ys = range(math.floor((south + 90) / size), math.ceil((north + 90) / size))
+    return [(-180 + x * size, -90 + y * size, -180 + (x + 1) * size, -90 + (y + 1) * size)
+            for x in xs or [math.floor((west + 180) / size)] for y in ys or [math.floor((south + 90) / size)]]
+
+
+def _oapif_cell(collection: str, params: dict, cell):
+    """A cell's features, fetched once however many tiles ask for it at once,
+    kept for :data:`OAPIF_CELL_TTL` seconds; None where it has more than
+    :data:`OAPIF_CELL_MAX`. A refusal (a rate limit) is kept a tenth as long
+    and raised again, not asked again."""
+    key = (collection, tuple(sorted(params.items())), cell)
+    while True:
+        with _OAPIF_LOCK:
+            hit = _OAPIF_CACHE.get(key)
+            if hit is not None and hit[0] > time.monotonic():
+                if isinstance(hit[1], Exception):
+                    raise hit[1]
+                return hit[1]
+            wait = _OAPIF_WAIT.get(key)
+            if wait is None:
+                wait = _OAPIF_WAIT[key] = threading.Event()
+                mine = True
+            else:
+                mine = False
+        if not mine:
+            wait.wait(120)
+            continue
+        try:
+            feats, complete = _oapif_fetch(collection, params, cell, OAPIF_CELL_MAX + 1)
+            value = feats if complete and len(feats) <= OAPIF_CELL_MAX else None
+            expires = time.monotonic() + OAPIF_CELL_TTL
+        except ValueError as e:
+            value, expires = e, time.monotonic() + OAPIF_CELL_TTL / 10
+        with _OAPIF_LOCK:
+            if len(_OAPIF_CACHE) >= 512:
+                _OAPIF_CACHE.pop(next(iter(_OAPIF_CACHE)))
+            _OAPIF_CACHE[key] = (expires, value)
+            _OAPIF_WAIT.pop(key, None)
+        wait.set()
+        if isinstance(value, Exception):
+            raise value
+        return value
+
+
 class VectorSource:
     """A vector file or service, read in place.
 
@@ -533,35 +657,95 @@ class VectorSource:
                           "count": int(i.get("features", -1))}
         return self._info
 
-    def _oapif_read(self, bbox, columns, limit, geometry):
+    def _queryables(self, collection) -> set:
+        """The fields an OGC API collection filters on by name (none when it
+        does not say)."""
+        if getattr(self, "_queryable", None) is None:
+            from georest.cloud import _http
+            try:
+                self._queryable = set((_http.fetch_json(collection + "/queryables", {"f": "json"})
+                                       .get("properties") or {}))
+            except Exception:  # noqa: BLE001 - a service with no queryables: filtered here only
+                self._queryable = set()
+        return self._queryable
+
+    def _oapif_read(self, bbox, columns, limit, geometry, equals=None):
         """Features in ``bbox`` from an OGC API Features collection's items,
-        as GDAL's read gives them (ids a count from 1), fetched directly: GDAL
-        reopens the service for every read, four requests (one the whole API
-        description, over a megabyte) before the one that matters, so a map
-        of a service with a request quota spent five of it on every tile."""
+        fetched directly (GDAL reopens the service for every read: four
+        requests, one the whole API description, before the one that
+        matters). A map's tiles read from a few larger cells, each fetched
+        once and kept for :data:`OAPIF_CELL_TTL` seconds, so neighboring
+        tiles share one request: a service with a quota (USGS: 1000 an hour
+        without a key) is not spent a request per tile. Each feature keeps one
+        id across tiles."""
         import geopandas as gpd
         import pandas as pd
-        import shapely.geometry
-        from georest.cloud import _http
         u = urllib.parse.urlsplit(str(_service(self.src))[len("OAPIF:"):])
-        url = urllib.parse.urlunsplit(u._replace(path=u.path.rstrip("/") + "/items", query=""))
+        collection = urllib.parse.urlunsplit(u._replace(path=u.path.rstrip("/"), query=""))
         params = dict(urllib.parse.parse_qsl(u.query))
-        params.update({"f": "json", "limit": str(min(int(limit), 1000) if limit else 1000),
-                       "bbox": ",".join(f"{float(v):.10g}" for v in bbox)})
-        feats, page, args = [], url, params
-        while page and (limit is None or len(feats) < limit):
-            body = _http.fetch_json(page, args)
-            feats += body.get("features") or []
-            nxt = next((ln.get("href") for ln in body.get("links") or [] if ln.get("rel") == "next"), None)
-            page, args = (urllib.parse.urljoin(page, nxt), None) if nxt and body.get("features") else (None, None)
-        if limit is not None:
-            feats = feats[:limit]
+        params["f"] = "json"
+        if equals:
+            # the service filters on the fields it names; every condition is checked here too
+            queryable = self._queryables(collection)
+            params.update({k: str(v) for k, v in equals.items() if k in queryable})
+        b = tuple(float(v) for v in bbox)
+        found = None
+        cells = _oapif_cells(b)
+        if len(cells) <= 4:
+            parts = [_oapif_cell(collection, params, c) for c in cells]
+            if all(p is not None for p in parts):
+                found = [f for p in parts for f in p]
+        if found is None:  # too many features for a cell: this area alone
+            found = _oapif_fetch(collection, params, b, limit)[0]
+        west, south, east, north = b
+        out, seen = [], set()
+        for key, shape, props in found:
+            if key in seen or shape is None:
+                continue
+            x0, y0, x1, y1 = shape.bounds
+            if x0 > east or x1 < west or y0 > north or y1 < south:
+                continue
+            if not all(k in props and props[k] is not None and
+                       (str(props[k]) == v if isinstance(v, str) else _same_number(props[k], v))
+                       for k, v in (equals or {}).items()):
+                continue
+            seen.add(key)
+            out.append((key, shape, props))
+            if limit is not None and len(out) >= limit:
+                break
+        ids = self._oapif_ids(out)
         names = list(columns) if columns is not None else list(self.info().get("fields") or {})
-        rows = [f.get("properties") or {} for f in feats]
-        shapes = [shapely.geometry.shape(f["geometry"]) if f.get("geometry") else None for f in feats]
-        df = gpd.GeoDataFrame({n: [r.get(n) for r in rows] for n in names},
-                              geometry=gpd.GeoSeries(shapes, dtype="geometry"), crs=4326)
-        df.index = range(1, len(df) + 1)
+        df = gpd.GeoDataFrame({n: [p.get(n) for _k, _s, p in out] for n in names},
+                              geometry=gpd.GeoSeries([s for _k, s, _p in out], dtype="geometry"), crs=4326)
+        df.index = ids
+        return df if geometry else pd.DataFrame(df.drop(columns="geometry"))
+
+    def _oapif_ids(self, found) -> list:
+        """A number for each feature (by its id in the service), the same in
+        every read of this source, counted from 1 as GDAL's are; the feature
+        is kept under it, for a click on it (a read by ``ids``)."""
+        with _OAPIF_LOCK:
+            known = self.__dict__.setdefault("_oapif_known", {})
+            kept = self.__dict__.setdefault("_oapif_kept", {})
+            out = []
+            for key, shape, props in found:
+                oid = known.setdefault(key, len(known) + 1)
+                kept[oid] = (shape, props)
+                out.append(oid)
+            return out
+
+    def _oapif_by_id(self, ids, columns, geometry):
+        """The features with these ids, as earlier reads gave them; None when
+        one was never read (GDAL's read then)."""
+        import geopandas as gpd
+        import pandas as pd
+        kept = self.__dict__.get("_oapif_kept") or {}
+        if not all(i in kept for i in ids):
+            return None
+        names = list(columns) if columns is not None else list(self.info().get("fields") or {})
+        df = gpd.GeoDataFrame({n: [kept[i][1].get(n) for i in ids] for n in names},
+                              geometry=gpd.GeoSeries([kept[i][0] for i in ids], dtype="geometry"), crs=4326)
+        df.index = list(ids)
         return df if geometry else pd.DataFrame(df.drop(columns="geometry"))
 
     def read(self, bbox: Any = None, where: str | None = None, columns: Any = None, limit: int | None = None,
@@ -616,10 +800,17 @@ class VectorSource:
         if _ext(self.src) in _UTF8:
             kw["encoding"] = "UTF-8"  # the format's own encoding, not this machine's
         df = None
-        if (bbox is not None and mask is None and not where and ids is None and not offset
+        if ids is not None and str(_service(self.src) or "").upper().startswith("OAPIF:"):
+            df = self._oapif_by_id([int(i) for i in ids], columns, geometry)
+            if df is not None:
+                return df
+        equals = _equalities(where) if where else {}
+        if (bbox is not None and mask is None and equals is not None and ids is None and not offset
                 and str(_service(self.src) or "").upper().startswith("OAPIF:")):
             try:
-                df = self._oapif_read(bbox, columns, limit, geometry)
+                df = self._oapif_read(bbox, columns, limit, geometry, equals)
+            except ValueError:
+                raise  # the service refused (a rate limit): GDAL would only ask again
             except Exception:  # noqa: BLE001 - a service the plain items request does not suit: GDAL's read
                 df = None
         if df is None and _ARROW_READ and _ext(self.src) not in WHOLE_FILE:
