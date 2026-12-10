@@ -24,6 +24,10 @@ OGC map services become tile templates the map draws:
 - :func:`ogc_tiles`: an OGC API Tiles tileset (or its list of tilesets, or a
   tile template) as its XYZ template.
 
+A tile layer's colors are the service's. To color gray tiles (night lights,
+a hillshade) with a ramp of your own, :func:`brightness` reads them as data,
+which the map colors like a COG.
+
 ``Map.addLayer(url, {"autoViz": True})`` (and ``addTileLayer`` and
 ``addTimeLapse``) uses :func:`autoviz`, so the legend, Query and Chart area
 work with nothing written by hand::
@@ -60,7 +64,7 @@ from typing import Any
 
 from .cloud._http import CloudError, _request
 
-__all__ = ["describe", "autoviz", "gibs", "gibs_layers", "wms", "wms_layers", "wmts", "wmts_layers", "ogc_tiles",
+__all__ = ["describe", "autoviz", "brightness", "gibs", "gibs_layers", "wms", "wms_layers", "wmts", "wmts_layers", "ogc_tiles",
            "clear_cache", "CloudError", "GIBS"]
 
 #: NASA GIBS's WMTS endpoints: {projection}/{set}/ (set "best", "std", "nrt" or "all")
@@ -857,3 +861,31 @@ def autoviz(url: str, viz: dict | None = None) -> dict:
         if k in found and k not in viz:
             viz[k] = found[k]
     return viz
+
+
+def brightness(template: str, max_zoom: int | None = None):
+    """A tile service's gray pictures as data: a georest source whose one
+    band, ``brightness``, is each pixel's gray level, 0 (black, transparent
+    or no tile) to 255, read from the tiles at ``max_zoom`` (the deepest
+    level; by default the one the service publishes, as for GIBS). The map
+    colors it as it colors a COG, so give it a ramp of your own, and Query
+    and Chart area answer with the brightness::
+
+        from georest import tiles
+        from georest.view import Map
+
+        template, viz = tiles.gibs("VIIRS_Night_Lights")
+        lights = tiles.brightness(template.replace("{time}", viz["times"][-1]), viz["maxZoom"])
+        Map.addLayer(lights, {"palette": ["000000", "3d5fc4", "f2c14e", "ffffff"], "min": 0, "max": 255})
+
+    ``template`` has ``{z}``, ``{x}`` and ``{y}`` and nothing else to fill.
+    A colored tile's first band is its red, not its brightness, so this is
+    for gray tiles. Tiles are kept on disk for a week (``clear_cache``
+    removes them)."""
+    from .cog._tileservice import TileServiceSource, check_template
+    template = check_template(str(template).strip())
+    if max_zoom is None:
+        max_zoom = describe(template).get("maxZoom")
+    if max_zoom is None:
+        raise ValueError(f"{template} does not say its deepest tile level: give max_zoom.")
+    return TileServiceSource(template, int(max_zoom), str(_cache_dir() / "brightness"))
