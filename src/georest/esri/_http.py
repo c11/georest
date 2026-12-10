@@ -14,6 +14,7 @@ You may obtain a copy of the License at
 
 from __future__ import annotations
 
+import http.client
 import json
 import urllib.error
 import urllib.parse
@@ -132,9 +133,18 @@ def _credentials(url: str, params: dict | None) -> tuple[dict, dict[str, str], b
     return params, headers, True
 
 
+#: errors a busy server gives for a moment: asked once more (every request
+#: here only reads, so asking again is safe)
+_GATEWAY = (502, 503, 504)
+_DROPPED = (ConnectionResetError, http.client.IncompleteRead, http.client.RemoteDisconnected)
+
+
 def _request(url: str, params: dict | None, timeout: int | None, *, post: bool, parse_json: bool):
-    """Send one request; retry once if the session token was rejected (498)."""
-    for attempt in (0, 1):
+    """Send one request; retry once if the session token was rejected (498),
+    and once if the server dropped the connection or answered 502, 503 or
+    504."""
+    token_retried = transient_retried = False
+    while True:
         sent, headers, from_session = _credentials(url, params)
         if post:
             headers["Content-Type"] = "application/x-www-form-urlencoded"
@@ -144,17 +154,27 @@ def _request(url: str, params: dict | None, timeout: int | None, *, post: bool, 
         else:
             shown = url + "?" + urllib.parse.urlencode(sent) if sent else url
             req = urllib.request.Request(shown, headers=headers)
-        retry = from_session and attempt == 0
+        retry = from_session and not token_retried
         try:
             with urllib.request.urlopen(req, timeout=timeout or _TIMEOUT) as resp:
                 body = resp.read()
                 content_type = resp.headers.get("Content-Type", "")
         except urllib.error.HTTPError as exc:
             if retry and exc.code == 498 and _refresh_rejected():
+                token_retried = True
+                continue
+            if exc.code in _GATEWAY and not transient_retried:
+                transient_retried = True
                 continue
             raise RuntimeError(f"Request failed ({exc.code}): {_redact(shown)}") from exc
         except urllib.error.URLError as exc:
             raise RuntimeError(f"Request error: {exc.reason}") from exc
+        except _DROPPED as exc:
+            if not transient_retried:
+                transient_retried = True
+                continue
+            raise RuntimeError(f"Request error: the connection was dropped twice ({exc!r}): "
+                               f"{_redact(shown)}") from exc
         if not parse_json:
             return body, content_type
         raw = body.decode("utf-8")
@@ -163,9 +183,9 @@ def _request(url: str, params: dict | None, timeout: int | None, *, post: bool, 
         except json.JSONDecodeError as exc:
             raise ValueError(f"Expected JSON from {_redact(shown)!r} but got:\n{raw[:400]}") from exc
         if retry and _esri_error_code(data) == 498 and _refresh_rejected():
+            token_retried = True
             continue
         return data
-    raise AssertionError("unreachable")
 
 
 def _refresh_rejected() -> bool:
