@@ -111,3 +111,51 @@ test("query radius: points and lines get a few screen pixels, polygons keep plot
   assert.equal(vectorQueryRadius(q, ["point"], 40, 21), 15);
   assert.equal(vectorQueryRadius(q, ["point"], 40, undefined), 15);
 });
+
+// A vector colored by one of its properties: classProperty names it, and
+// class_values, class_names and class_palette (as autoViz gives an image)
+// pair each value with a legend name and color. The legend comes from the
+// viz alone, with no request to Earth Engine.
+test("a classProperty vector gets a class legend from its viz", async () => {
+  const { prepareViz } = await import("../../../src/georest/view/static/js/engine/viz.js");
+  const { viz, legend } = await prepareViz(
+    null,
+    {
+      layerType: "geeVectorImage",
+      classProperty: "strata",
+      class_values: [1, 2],
+      class_names: ["Stable Forest", "Forest to Agriculture"],
+      class_palette: ["1b5e20", "#fbc02d"],
+      styleParams: { pointSize: 4 },
+    },
+    { name: "Samples" },
+  );
+  assert.deepEqual(legend, {
+    type: "classes",
+    title: "Samples",
+    items: [
+      { label: "Stable Forest", color: "#1b5e20" },
+      { label: "Forest to Agriculture", color: "#fbc02d" },
+    ],
+  });
+  assert.equal(viz.styleParams.pointSize, 4);
+});
+
+test("a classProperty vector with no styleParams is still drawn by style", async () => {
+  const { prepareViz } = await import("../../../src/georest/view/static/js/engine/viz.js");
+  const { viz } = await prepareViz(
+    null,
+    { layerType: "geeVectorImage", classProperty: "k", class_values: ["a"], class_palette: ["ff0000"] },
+    { name: "x" },
+  );
+  assert.ok(viz.styleParams);
+});
+
+test("vectorClasses: names default to the values; mismatched lists are refused", async () => {
+  const { vectorClasses } = await import("../../../src/georest/view/static/js/engine/viz.js");
+  assert.equal(vectorClasses({}), null);
+  assert.deepEqual(vectorClasses({ classProperty: "k", class_values: [3], class_palette: ["0f0"] }), [
+    { value: 3, label: "3", color: "#0f0" },
+  ]);
+  assert.throws(() => vectorClasses({ classProperty: "k", class_values: [1, 2], class_palette: ["0f0"] }), /class_palette/);
+});

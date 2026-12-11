@@ -339,3 +339,31 @@ test("queryPoint dispatches by kind: a tile layer is asked too, and adds nothing
   pending[0].cb({ v: 1 });
   assert.deepEqual((await p).map((r) => r.layerId), ["a"]);
 });
+
+import { seriesDateFormat } from "../../../src/georest/view/static/js/engine/query.js";
+
+test("seriesDateFormat: a time lapse's own date format labels its query, as the wind one does", () => {
+  assert.equal(seriesDateFormat({ isTimeLapse: true, dateFormat: "YY-MM-dd HH" }, undefined), "YY-MM-dd HH");
+  // an explicit query format wins, then the map-wide one, then the default
+  assert.equal(seriesDateFormat({ isTimeLapse: true, dateFormat: "YY-MM-dd HH", queryDateFormat: "YYYY" }, undefined), "YYYY");
+  assert.equal(seriesDateFormat({ dateFormat: "YY-MM-dd HH" }, "YYYY-MM"), "YYYY-MM");
+  assert.equal(seriesDateFormat({}, undefined), "YYYY-MM-dd");
+});
+
+test("seriesResult: labels that collide fall back to hours and minutes, so hourly data is not one day", () => {
+  const out = {
+    ids: ["a", "b", "c"],
+    labels: ["2026-08-07", "2026-08-07", "2026-08-07"],
+    fine: ["2026-08-07 18:00", "2026-08-07 19:00", "2026-08-07 20:00"],
+    bands: ["t"],
+    values: { a_t: 20, b_t: 21, c_t: 21.5 },
+    hasTime: true,
+  };
+  const r = seriesResult({ id: "l", name: "T" }, {}, out, PT, null, "YYYY-MM-dd");
+  assert.deepEqual(r.data.x, out.fine);
+  assert.equal(r.data.xTickDateFormat, "%Y-%m-%d\n%H:%M");
+  assert.equal(r.meta, "2026-08-07 18:00 to 2026-08-07 20:00");
+  // distinct labels are kept as given
+  const yearly = { ...out, labels: ["2019", "2020", "2021"] };
+  assert.deepEqual(seriesResult({ id: "l", name: "T" }, {}, yearly, PT, null, "YYYY").data.x, ["2019", "2020", "2021"]);
+});

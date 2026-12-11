@@ -141,6 +141,21 @@ export function addColorHash(color) {
   return /^[0-9a-fA-F]+$/.test(color) ? "#" + color : color;
 }
 
+// A vector colored by one of its properties: classProperty names it, and
+// class_values, class_names and class_palette (lists, as autoViz gives an
+// image) pair each value with a legend name and a color. Names default to the
+// values. Null when there is no classProperty.
+export function vectorClasses(viz) {
+  if (isNil(viz.classProperty)) return null;
+  const values = viz.class_values || [];
+  const palette = viz.class_palette || [];
+  const names = isNil(viz.class_names) ? values.map(String) : viz.class_names;
+  if (!values.length) throw new Error(`classProperty ${viz.classProperty} needs class_values`);
+  if (palette.length !== values.length) throw new Error(`class_palette has ${palette.length} colors for ${values.length} class_values`);
+  if (names.length !== values.length) throw new Error(`class_names has ${names.length} names for ${values.length} class_values`);
+  return values.map((value, i) => ({ value, label: String(names[i]), color: addColorHash(String(palette[i]).replace(/^#/, "")) }));
+}
+
 // port of 4map-manager.js qcHex
 function qcHex(hex) {
   if (hex.indexOf("#") === 0) hex = hex.slice(1);
@@ -217,6 +232,8 @@ export function legendFor(viz, name) {
   if (wind) return wind;
   const title = isNil(viz.legendTitle) ? name : viz.legendTitle;
   const isService = viz.layerType === "tileMapService" || viz.layerType === "dynamicMapService";
+  const classes = viz.layerType === "geeVectorImage" ? vectorClasses(viz) : null;
+  if (classes) return { type: "classes", title, items: classes.map(({ label, color }) => ({ label, color })) };
   if (
     (viz.bands == null || viz.bands.length == 1) &&
     viz.addToLegend != false &&
@@ -328,6 +345,8 @@ export async function prepareViz(item, vizIn, opts = {}) {
     if (viz.strokeColor.indexOf("#") == -1) viz.strokeColor = "#" + viz.strokeColor;
     if (isNil(viz.addToClassLegend)) viz.addToClassLegend = true;
   } else if (viz.layerType === "geeVectorImage") {
+    // classes are drawn by style, one style per class (layers.js)
+    if (!isNil(viz.classProperty) && isNil(viz.styleParams)) viz.styleParams = {};
     if (!isNil(viz.styleParams)) {
       const sp = viz.styleParams;
       sp.color = sp.color || "000";

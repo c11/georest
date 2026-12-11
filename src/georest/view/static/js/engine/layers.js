@@ -10,7 +10,7 @@
 // `error` and `legend` back. A timelapse is one record with a frame overlay
 // per year; its controller (engine/timelapse.js) drives it through the frame
 // hooks below, and sync() stacks the frames in the timelapse's list slot.
-import { prepareViz, createColorCycle, normVecStyle } from "./viz.js";
+import { prepareViz, createColorCycle, normVecStyle, vectorClasses } from "./viz.js";
 import { classStyler } from "./vectorclasses.js";
 import { createTimelapse } from "./timelapse.js";
 import { createTileOverlay, progressOf } from "./tiles.js";
@@ -274,7 +274,9 @@ export function createLayerEngine(gmap, store, deps = {}) {
       } catch (err) {
         /* the legend keeps its polygon swatch */
       }
-      item = viz.styleParams !== undefined ? item.style(viz.styleParams) : eeApi.Image().paint(item, null, viz.strokeWeight);
+      const classes = vectorClasses(viz);
+      if (classes) item = styleByClass(item, viz.classProperty, classes, viz.styleParams);
+      else item = viz.styleParams !== undefined ? item.style(viz.styleParams) : eeApi.Image().paint(item, null, viz.strokeWeight);
       viz.palette = viz.strokeColor;
     }
     requestMap(item, viz, (tilesUrl, failure) => {
@@ -287,6 +289,22 @@ export function createLayerEngine(gmap, store, deps = {}) {
       if (!r.visible || isWindViz(r.viz)) setLoading(r, false);
       sync();
     });
+  }
+
+  // Each class's features take that class's color for outline and fill (the
+  // fill keeps the styleParams fill's alpha). Filter.eq matches the value as
+  // Earth Engine compares it, so 1 finds a property stored as 1.0. Features
+  // in no class are not drawn, as they are in no legend entry.
+  function styleByClass(item, prop, classes, sp) {
+    const fc = eeApi.FeatureCollection(item);
+    const alpha = String(sp.fillColor || "000000AA").slice(6, 8) || "AA";
+    const parts = classes.map((c) => {
+      const hex = c.color.replace(/^#/, "");
+      const style = { color: hex, fillColor: hex + alpha };
+      return fc.filter(eeApi.Filter.eq(prop, c.value)).map((f) => f.set("dz_style", style));
+    });
+    const styled = parts.reduce((a, b) => a.merge(b));
+    return styled.style({ ...sp, styleProperty: "dz_style" });
   }
 
   // port of 2templates.js addLayer getGEEMapService: one retry when Earth
