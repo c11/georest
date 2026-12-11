@@ -230,3 +230,16 @@ def test_a_ramp_with_flag_classes_is_a_ramp_and_its_flags_are_no_data(monkeypatc
     assert viz["min"] == 1 and viz["max"] == 100 and viz["palette"] == ["f0f080", "ffffff"]
     assert "classLegendDict" not in viz
     assert ["00bfff", None] in viz["colorValues"] and ["bd00bd", None] in viz["colorValues"]
+
+
+def test_a_colormap_value_given_as_one_number_in_brackets_is_read(monkeypatch, tmp_path):
+    """GIBS snow cover writes each percent as value="[1]": one number in
+    brackets, neither a range nor a bare number. Each color keeps its value,
+    for Query, Chart area and a ramp of your own."""
+    cmap = SNOW_COLORMAP.replace('sourceValue="[1,2)" value="[1,2)"', 'sourceValue="[1]" value="[1]"') \
+                        .replace('sourceValue="[100,101)" value="[100,101)"', 'sourceValue="[100]" value="[100]"')
+    monkeypatch.setattr(tiles, "_fetch", lambda url: cmap.encode())
+    monkeypatch.setenv("GEOREST_CACHE", str(tmp_path))
+    tiles.clear_cache()
+    viz = tiles._colormap("https://gibs.example/colormaps/v1.3/MODIS_Snow_Cover.xml")
+    assert ["f0f080", 1] in viz["colorValues"] and ["ffffff", 100] in viz["colorValues"]

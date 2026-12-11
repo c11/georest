@@ -140,8 +140,14 @@ def _hex(rgb: str) -> str:
 
 
 def _number(text: str | None) -> float | None:
+    """A number, bare ("1") or alone in brackets ("[1]", as GIBS writes some
+    colormaps' values)."""
     try:
         return float(text)
+    except (TypeError, ValueError):
+        pass
+    try:
+        return float(str(text).strip().strip("[]()"))
     except (TypeError, ValueError):
         return None
 
