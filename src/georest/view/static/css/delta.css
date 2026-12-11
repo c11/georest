@@ -339,6 +339,8 @@ div.legend { margin: 8px calc(var(--leg-w) + var(--lrow-gap)) 0 calc(var(--op-in
 .legend .lgsec { grid-column: 1 / -1; font-weight: 600; color: var(--dz-ink); margin-top: 4px; }
 .legend .lgsec:first-child { margin-top: 0; }
 .legend:has(.lgimg) { grid-template-columns: 16px 1fr; }
+/* a legend the service draws as one picture: whole, at its own size, across the legend */
+.legend .lgpic { grid-column: 1 / -1; display: block; max-width: 100%; height: auto; margin: 2px 0; }
 /* a renderer's legend: glyphs drawn as the map draws them, ramps, a note */
 .legend .sw.sym { box-shadow: none; border-radius: 0; width: 14px; height: 14px; margin-top: 1px; }
 .legend .sw.sym svg { width: 14px; height: 14px; display: block; overflow: visible; }

@@ -24,6 +24,10 @@ export function legendMarkup(legend) {
   }
   // a service's own swatches (ArcGIS /legend): images the server drew
   if (legend.type === "images") return imageItems(legend.items);
+  // a legend the service draws as one picture (a WMS or WMTS legend graphic): whole
+  if (legend.type === "picture") {
+    return isDataImage(legend.src) ? `<img class="lgpic" src="${escapeText(legend.src)}" alt="${escapeText(`${legend.title || ""} legend`.trim())}">` : "";
+  }
   // a renderer's legend (ArcGIS drawingInfo): a glyph per class, ramps for
   // visual variables, and a note when it is drawn otherwise than it says
   if (legend.type === "symbols") {
@@ -70,6 +74,7 @@ export function swatchColors(legend) {
     const ramp = (legend.ramps || [])[0];
     return ramp && ramp.palette.length ? { kind: "ramp", colors: ramp.palette.slice() } : null;
   }
+  if (legend.type === "picture") return isDataImage(legend.src) ? { kind: "images", srcs: [legend.src], colors: [legend.src] } : null;
   if (legend.type === "images" || legend.type === "sections") {
     const srcs = legendImages(legend).slice(0, 4).map((it) => it.src);
     return srcs.length ? { kind: "images", srcs, colors: srcs } : null;

@@ -240,7 +240,8 @@ export async function queryTile(target, layer, point, qctx, deps = {}) {
   if (published) {
     const units = viz.units ? " " + viz.units : "";
     const display = published.low !== undefined ? `${published.low} to ${published.high}${units}` : `${published.value}${units}`;
-    const r = card([{ band: "Value", value: published.value, display, label: null, color: hex }]);
+    // a class color with a value (NLCD's code): named by its class too
+    const r = card([{ band: "Value", value: published.value, display, label: nearestClass(px, viz.classLegendDict), color: hex }]);
     r.meta = "Value";
     return [r];
   }

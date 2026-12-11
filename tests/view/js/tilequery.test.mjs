@@ -105,3 +105,13 @@ test("a missing tile (404) is no data, not a server that refuses", async () => {
   assert.equal(r.data.error, undefined);
   assert.equal(r.meta, "No data");
 });
+
+test("a class color with a published value reads as the class, with its value", async () => {
+  // MRLC's NLCD (georest.tiles, from GeoServer's JSON legend): each class's color and its code
+  const nlcd = { classLegendDict: { "Evergreen Forest (42)": "1c6330", "Open Water (11)": "476ba0" },
+                 colorValues: [["1c6330", 42], ["476ba0", 11]] };
+  const [r] = await queryTile(target(nlcd), layer, point, { zoom: 12 }, { loadPixel: async () => [28, 99, 48, 255] });
+  const b = r.data.bands[0];
+  assert.equal(b.value, 42);
+  assert.equal(b.label, "Evergreen Forest (42)");
+});
