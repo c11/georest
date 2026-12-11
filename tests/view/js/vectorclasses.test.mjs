@@ -3,7 +3,7 @@
 // own style, on the 2D map's tiles and in 3D.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { classStyler, classColor } from "../../../src/georest/view/static/js/engine/vectorclasses.js";
+import { classStyler, classColor, rampColors } from "../../../src/georest/view/static/js/engine/vectorclasses.js";
 
 const VIZ = { classProperty: "species", class_values: ["Douglas-fir", "ponderosa pine"], class_palette: ["1b9e77", "#d95f02"] };
 
@@ -104,4 +104,15 @@ test("styles on another field than the colors: a ramp of numbers, with unreporta
   const only = classStyler({ styleProperty: "kind", styles: { gage: { strokeColor: "d9480f", strokeWeight: 9 } } });
   assert.equal(only({ props: { kind: "gage" } }, 8, base).strokeWeight, 9);
   assert.equal(only({ props: { kind: "site" } }, 8, base), base);
+});
+
+test("short hex colors (F00, #0f0) ramp and class-color features like their six-digit forms", () => {
+  const short = rampColors({ palette: ["F00", "#0f0"], min: 0, max: 10 });
+  const long = rampColors({ palette: ["FF0000", "00FF00"], min: 0, max: 10 });
+  [0, 5, 10].forEach((v) => assert.equal(short(v), long(v)));
+  assert.equal(short(0), "#ff0000");
+  const viz = { classProperty: "k", class_values: ["a"], class_palette: ["F00"] };
+  assert.deepEqual(classColor(viz, { properties: { k: "a" } }), [255, 0, 0]);
+  const styled = classStyler(viz)({ props: { k: "a" } }, 5, { strokeColor: "#000" });
+  assert.equal(styled.fillColor, "#ff0000");
 });

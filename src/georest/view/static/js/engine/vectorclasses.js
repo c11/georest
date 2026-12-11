@@ -7,7 +7,11 @@
 // and min, max and palette stretch it over a color ramp, as for a raster.
 // Features with no number keep the layer's style.
 
-const hex = (c) => "#" + String(c).replace(/^#/, "");
+// "#rrggbb" from a color given as rrggbb, rgb (F00), with or without "#"
+const hex = (c) => {
+  const s = String(c).trim().replace(/^#/, "");
+  return "#" + (/^[0-9a-f]{3}$/i.test(s) ? s.replace(/./g, (x) => x + x) : s).toLowerCase();
+};
 
 const given = (v) => v !== undefined && v !== null;
 
@@ -36,7 +40,7 @@ function coloringOf(viz) {
 const STEPS = 256;
 export function rampColors(viz) {
   const pal = (Array.isArray(viz.palette) ? viz.palette : String(viz.palette || "").split(","))
-    .map((c) => String(c).trim().replace(/^#/, "")).filter(Boolean);
+    .map((c) => String(c).trim()).filter(Boolean).map((c) => hex(c).slice(1));
   const rgb = (pal.length ? pal : ["000000", "ffffff"]).map((h) => [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16)));
   const lo = Number(viz.min);
   const hi = Number(viz.max);
