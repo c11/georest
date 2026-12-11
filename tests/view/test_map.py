@@ -29,6 +29,20 @@ def test_the_module_has_a_map_like_geeviz():
     assert georest.view is view
 
 
+def test_addlayer_takes_every_feature_service_option_as_a_viz_key():
+    """addLayer needs no addEsriFeatureService for its options: bbox,
+    simplify and maxLayerMB are viz keys, as where and maxFeatures are."""
+    a, b = mapper(), mapper()
+    a.addLayer(FS, {"strokeColor": "d62728", "where": "year >= 2000", "bbox": [-109, 37, -102, 41],
+                    "maxFeatures": 2000, "simplify": False, "maxLayerMB": 32}, "Fires")
+    b.addEsriFeatureService(FS, {"strokeColor": "d62728"}, "Fires", where="year >= 2000", bbox=[-109, 37, -102, 41],
+                            max_features=2000, simplify=False, max_layer_mb=32)
+    la, lb = a.document()["layers"][0], b.document()["layers"][0]
+    assert la["source"] == lb["source"]
+    assert la["source"]["options"]["simplify"] is False and la["source"]["options"]["maxLayerMB"] == 32
+    assert not {"bbox", "simplify", "maxLayerMB"} & set(la["viz"])
+
+
 def test_each_add_method_makes_its_layer():
     m = mapper()
     m.addLayer(SQUARE, {"strokeColor": "ff0000"}, "Square")

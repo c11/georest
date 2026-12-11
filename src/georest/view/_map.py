@@ -786,7 +786,11 @@ class mapper:
         class and styled value as the map does.
 
         ``viz`` styles it, and for ArcGIS also carries the service options:
-        ``layers``, ``where``, ``maxFeatures``, ``time`` (one period),
+        ``layers``, ``where``, ``maxFeatures``, ``time`` (one period); for a
+        feature layer ``bbox`` ([west, south, east, north]: only features
+        inside it, whatever the view), ``simplify`` (by default to the zoom's
+        detail; a tolerance in meters, or False for every vertex) and
+        ``maxLayerMB`` (what the layer may hold in the browser, 64 by default);
         ``renderingRule``, ``mosaicRule``, ``bandIds``, and ``reducer`` (how
         an image service combines overlapping rasters: "first", "last",
         "min", "max", "mean", "sum" or "blend"). ``classLegendDict``
@@ -930,7 +934,9 @@ class mapper:
             viz["visible"] = visible
             if esri_kind(value) == "esri.feature":
                 return self.addEsriFeatureService(value, viz_params=viz, name=name, max_features=max_features,
-                                                  where=where, token=token, time=time)
+                                                  where=where, token=token, time=time, bbox=viz.pop("bbox", None),
+                                                  simplify=viz.pop("simplify", "auto"),
+                                                  max_layer_mb=viz.pop("maxLayerMB", None))
             return self._esri(value, esri_kind(value), name, visible, viz, time, token)
         if kind == "xyz":
             if viz.get("autoViz"):
