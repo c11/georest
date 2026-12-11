@@ -31,6 +31,8 @@ LATER = {
 PALETTES = {
     "io-lulc-annual-v02": {1: "#419bdf", 2: "#397d49", 4: "#7a87c6", 5: "#e49635", 7: "#c4281b",
                            8: "#a59b8f", 9: "#a8ebff", 10: "#616161", 11: "#e3e2c3"},
+    # MTBS's standard burn severity colors (as Earth Engine's MTBS images carry them)
+    "mtbs": {1: "#006400", 2: "#7fffd4", 3: "#ffff00", 4: "#ff0000", 5: "#7fff00", 6: "#ffffff"},
 }
 #: for classes with no color anywhere: distinct, readable on imagery
 FALLBACK = ["#1b9e77", "#d95f02", "#7570b3", "#e7298a", "#66a61e", "#e6ab02", "#a6761d", "#666666",

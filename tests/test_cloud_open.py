@@ -331,3 +331,14 @@ def test_a_scale_of_one_leaves_the_file_as_it_is(stored):
     lon, lat = lonlat_of(30, 30)
     assert src.sample_points([lon], [lat]).iloc[0, 1] == 3050
     assert src.describe().dtype == "int16"
+
+
+def test_mtbs_classes_draw_in_the_standard_mtbs_severity_colors():
+    # Planetary Computer names MTBS's classes but gives no colors; MTBS's own
+    # (as Earth Engine's MTBS images carry them) are used, not a generic palette.
+    names = ["Unburned to low", "Low", "Moderate", "High", "Increased Greenness", "Non-Mapping Area"]
+    doc = {"item_assets": {"burn-severity": {"classification:classes": [
+        {"value": v, "description": n} for v, n in enumerate(names, start=1)]}}}
+    classes = cloud_open._classes("mtbs", "burn-severity", None, doc)
+    assert {v: c for v, (_, c) in classes.items()} == {
+        1: "#006400", 2: "#7fffd4", 3: "#ffff00", 4: "#ff0000", 5: "#7fff00", 6: "#ffffff"}
