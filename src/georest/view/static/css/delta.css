@@ -452,6 +452,9 @@ body.left-hidden .status, body.left-hidden .loadbar { left: 0; }
 .sv-ghost { position: fixed; z-index: 50; width: 34px; height: 34px; margin: -30px 0 0 -17px; display: grid; place-items: center; border-radius: 50%; background: #f5b400; color: #1b1716; font-size: 22px; box-shadow: var(--dz-shadow); pointer-events: none; }
 #svBtn { touch-action: none; }
 .mapctl { position: absolute; z-index: 3; right: var(--rw, var(--dz-right-default)); bottom: calc(var(--dz-status-h) + var(--dz-gstrip)); display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
+/* the box spans the widest control: the map shows, and is clicked, through the rest of it */
+.mapctl { pointer-events: none; }
+.mapctl > * { pointer-events: auto; }
 /* desktop defaults for content-height panes: span the window and hug the right edge;
    the body.right-over-ctl rules above make room for a pane that reaches down */
 @media (min-width: 761px) {
