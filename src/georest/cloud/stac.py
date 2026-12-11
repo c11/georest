@@ -97,11 +97,12 @@ _SIGNED_HOST_SUFFIX = ".blob.core.windows.net"
 def catalogs(query: str = "", *, index: bool = True) -> Any:
     """Every STAC catalog georest can search, and how each one's files are read.
 
-    georest's own catalogs come first, then every catalog STAC Index
+    The catalogs built into georest come first (a few well-known ones,
+    with notes on reading their files), then every catalog STAC Index
     (https://stacindex.org) lists, named by its STAC Index slug; every
     function here takes either name as ``catalog``. STAC Index's list is
     fetched once and kept on disk for a day. ``index=False`` lists only
-    georest's own, without fetching anything. ``query`` keeps the catalogs whose
+    the built-in ones, without fetching anything. ``query`` keeps the catalogs whose
     name, title or notes hold every word. ``kind`` is "api" (searched on the
     server) or "static" (catalog files georest walks, as Portolan's).
 
@@ -770,7 +771,7 @@ def search(catalog: Any = None, collections: Any = None, *, bbox: Any = None, in
     scene is, not the scene's files. Use :func:`assets` for those links.
 
     The simplest call leaves the catalog out and says what to look for; every
-    catalog (georest's own and every public one STAC Index lists) is
+    catalog (the built-in ones and every public one STAC Index lists) is
     searched::
 
         stac.search(query="sentinel-2", bbox=area, datetime="2024-07")
@@ -961,7 +962,7 @@ def _search_every_catalog(collections, words, *, bbox, intersects, datetime, max
                   if r["collection"] and (not ids or r["collection"] in ids)}
     else:
         wanted = None
-    # in catalog order (georest's own first); a collection that several
+    # in catalog order (the built-in ones first); a collection that several
     # catalogs link to (GeoPlatform's links Earth Search's) is searched once
     pairs, seen = [], set()
     for e in entries:

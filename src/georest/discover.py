@@ -266,7 +266,7 @@ _REQUEST_SECONDS = 20
 
 
 def _stac_catalogs() -> list[dict]:
-    """The catalogs searched: georest's own, then the public ones STAC Index lists."""
+    """The catalogs searched: the ones built into georest, then the public ones STAC Index lists."""
     from .cloud import catalogs as registry
     from .cloud import stac
     entries = [stac._resolve(n) for n in registry.names()]
