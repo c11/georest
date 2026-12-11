@@ -193,3 +193,40 @@ def test_add_tile_layer_takes_autoviz_too(services):
 
 def _last_layer(m):
     return m._doc["layers"][-1]
+
+
+SNOW_COLORMAP = """<?xml version="1.0" encoding="UTF-8"?>
+<ColorMaps>
+  <ColorMap title="Snow Cover" units="%">
+    <Entries>
+      <ColorMapEntry rgb="240,240,128" transparent="false" sourceValue="[1,2)" value="[1,2)" ref="1"/>
+      <ColorMapEntry rgb="255,255,255" transparent="false" sourceValue="[100,101)" value="[100,101)" ref="2"/>
+    </Entries>
+    <Legend type="continuous" minLabel="1" maxLabel="100">
+      <LegendEntry rgb="240,240,128" tooltip="1" id="1"/><LegendEntry rgb="255,255,255" tooltip="100" id="2"/>
+    </Legend>
+  </ColorMap>
+  <ColorMap title="Classifications">
+    <Entries>
+      <ColorMapEntry rgb="0,191,255" transparent="false" sourceValue="250" ref="3"/>
+      <ColorMapEntry rgb="189,0,189" transparent="false" sourceValue="211" ref="4"/>
+    </Entries>
+    <Legend type="classification">
+      <LegendEntry rgb="0,191,255" tooltip="Cloud" id="3"/><LegendEntry rgb="189,0,189" tooltip="Night" id="4"/>
+    </Legend>
+  </ColorMap>
+</ColorMaps>"""
+
+
+def test_a_ramp_with_flag_classes_is_a_ramp_and_its_flags_are_no_data(monkeypatch, tmp_path):
+    """GIBS monthly snow cover is a percent ramp plus flag classes (cloud,
+    night). The ramp is the layer: its legend, and the mean Chart area
+    charts. A classLegendDict of the flags made the legend list them and
+    Chart area chart flag areas, not snow cover."""
+    monkeypatch.setattr(tiles, "_fetch", lambda url: SNOW_COLORMAP.encode())
+    monkeypatch.setenv("GEOREST_CACHE", str(tmp_path))
+    tiles.clear_cache()
+    viz = tiles._colormap("https://gibs.example/colormaps/v1.3/MODIS_Snow_Cover.xml")
+    assert viz["min"] == 1 and viz["max"] == 100 and viz["palette"] == ["f0f080", "ffffff"]
+    assert "classLegendDict" not in viz
+    assert ["00bfff", None] in viz["colorValues"] and ["bd00bd", None] in viz["colorValues"]

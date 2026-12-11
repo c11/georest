@@ -181,6 +181,11 @@ def _colormap(url: str) -> dict:
     root = _xml(url)
     out: dict[str, Any] = {}
     values: list[list] = []
+    # classes, and the colors of their entries: the legend when the colormap
+    # has no ramp; with a ramp (snow cover in percent, with cloud and night as
+    # flags) they are no data, so the ramp is the legend and Chart area's mean
+    classes: dict[str, str] = {}
+    class_colors: list[str] = []
     for cmap in root.iter("ColorMap"):
         entries = list(cmap.iter("ColorMapEntry"))
         legend = cmap.find("Legend")
@@ -191,11 +196,10 @@ def _colormap(url: str) -> dict:
             out["units"] = cmap.get("units")
         kind = legend.get("type") if legend is not None else "continuous"
         if kind == "classification":
-            classes = {}
             for le in legend.iter("LegendEntry"):
                 name = le.get("tooltip") or le.get("label") or le.get("id")
                 classes[str(name)] = _hex(le.get("rgb"))
-            out.setdefault("classLegendDict", {}).update(classes)
+            class_colors += [_hex(e.get("rgb")) for e in entries if e.get("nodata") != "true"]
             values += [[_hex(e.get("rgb")), None] for e in entries if e.get("nodata") == "true"]
             continue
         shown = [e for e in entries if e.get("transparent") != "true" and e.get("nodata") != "true"]
@@ -224,6 +228,10 @@ def _colormap(url: str) -> dict:
         high = high if high is not None else (max(highs) if highs else None)
         if low is not None and high is not None:
             out["min"], out["max"] = _plain(low), _plain(high)
+    if classes and "palette" in out:
+        values += [[c, None] for c in dict.fromkeys(class_colors)]
+    elif classes:
+        out["classLegendDict"] = classes
     if values:
         out["colorValues"] = values
     return out
