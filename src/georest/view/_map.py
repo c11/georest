@@ -115,6 +115,13 @@ def tile_viz(viz=None, legend=None) -> dict:
         pal = [p for p in pal.split(",") if p.strip()]
     if pal is not None:
         viz["palette"] = [str(p).strip().lstrip("#") for p in pal]
+    # a ramp of your own over a service that publishes each color's value
+    # (GIBS): the viewer reads each pixel's value and draws it on your ramp
+    published = {str(c[0]).lstrip("#").lower() for c in viz.get("colorValues") or []
+                 if isinstance(c, (list, tuple)) and len(c) > 1 and c[1] is not None}
+    if (published and viz.get("palette") and viz.get("min") is not None and viz.get("max") is not None
+            and {p.lower() for p in viz["palette"]} != published):
+        viz["recolor"] = True
     return viz
 
 

@@ -7,6 +7,7 @@ import { queryTile, queryTileFrames } from "../engine/tilequery.js";
 import { tileChart, yearOf } from "../engine/tilechart.js";
 import { tileFrameLoader, framesOf, overzoom } from "../engine/tileframes.js";
 import { cogChart, cogOf, cogQuery, isCog, noted } from "../engine/cog.js";
+import { recolorer, withRecolor } from "../engine/recolor.js";
 
 // A COG layer's answer when its server cannot give one: a wind layer's
 // colors are encoded u and v, never values, so it says why instead.
@@ -70,7 +71,8 @@ export const tilesPlugin = {
     if (r.layerType === "tileMapService") {
       const maxZoom = Number.isFinite(Number(r.viz.maxZoom)) ? Number(r.viz.maxZoom) : 15;
       // past maxZoom the server has no tiles: its maxZoom tiles, scaled up
-      r.overlay = ctx.tileOverlay(r, overzoom((coord, zoom) => item(coord, zoom), maxZoom));
+      // on the viz's own ramp when it asks for one (engine/recolor.js)
+      r.overlay = ctx.tileOverlay(r, withRecolor(overzoom((coord, zoom) => item(coord, zoom), maxZoom), recolorer(r.viz)));
       // a COG wind layer: wind-particles.js fetches and decodes the tiles itself
       if (r.viz && r.viz.windParticles) r.tileUrl = (coord, zoom) => item(coord, zoom);
       // LOCAL PATCH tile legend v3 is carried by the row: the legend is the row's own, shown whenever the layer is on.

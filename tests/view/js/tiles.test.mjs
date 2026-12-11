@@ -301,3 +301,58 @@ test("a showing layer's tile that fails lets the hidden tiles go; its retry is a
   await tick(5);
   assert.equal(docB.imgs.length, 1, "waits for the retry");
 });
+
+// A document whose canvases record what is drawn on them.
+function canvasDoc() {
+  const doc = fakeDoc();
+  const make = doc.createElement;
+  doc.canvases = [];
+  doc.createElement = (t) => {
+    const e = make(t);
+    if (t === "canvas") {
+      e.draws = [];
+      e.getContext = () => ({
+        drawImage: (...a) => e.draws.push(a),
+        getImageData: () => ({ data: new Uint8ClampedArray([1, 2, 3, 255]) }),
+        putImageData: (d) => (e.put = d.data),
+        set imageSmoothingEnabled(v) { e.smooth = v; },
+      });
+      doc.canvases.push(e);
+    }
+    return e;
+  };
+  return doc;
+}
+
+test("a recolored tile is read with CORS, its pixels rewritten, and shown as a canvas", () => {
+  const seen = [];
+  const recolor = (data) => { seen.push([...data]); data[0] = 9; };
+  const o = createTileOverlay({ google, urlFor: (c, z) => ({ url: `t/${z}/${c.x}/${c.y}`, recolor }) });
+  const doc = canvasDoc();
+  const div = o.getTile({ x: 0, y: 0 }, 1, doc);
+  assert.equal(doc.imgs[0].crossOrigin, "anonymous");
+  doc.imgs[0].onload();
+  assert.deepEqual(seen, [[1, 2, 3, 255]]);
+  assert.equal(div.children[0].tag, "canvas");
+  assert.equal(div.children[0].put[0], 9);
+  assert.deepEqual(o.stats(), { total: 1, loaded: 1, failed: 0 });
+});
+
+test("a recolored block (an enlarged tile past maxZoom) is recolored once and each tile shows its piece", () => {
+  let calls = 0;
+  const recolor = () => calls++;
+  const block = (c) => ({ size: 512, x: (c.x % 2) * 256, y: (c.y % 2) * 256 });
+  const o = createTileOverlay({ google, urlFor: (c) => ({ url: "t/parent", block: block(c), recolor }) });
+  const doc = canvasDoc();
+  const a = o.getTile({ x: 0, y: 0 }, 2, doc);
+  const b = o.getTile({ x: 1, y: 0 }, 2, doc);
+  assert.equal(doc.imgs.length, 1, "the block is asked for once");
+  doc.imgs[0].onload();
+  assert.equal(calls, 1, "and recolored once");
+  assert.equal(a.children[0].tag, "canvas");
+  assert.equal(b.children[0].tag, "canvas");
+  // tile (1, 0) shows the right half of the block: source x 128 of the 256 px image, scaled 2x
+  const [, sx, sy, sw, sh] = b.children[0].draws[0];
+  assert.deepEqual([sx, sy, sw, sh], [128, 0, 128, 128]);
+  assert.equal(b.children[0].smooth, false);
+});

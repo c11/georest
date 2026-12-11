@@ -3,6 +3,7 @@
 // contract {prepare(), years(), frame(i), queryTarget()}. Chart area reads
 // the same templates (engine/tilechart.js).
 import { legendFor } from "./viz.js";
+import { recolorer, withRecolor } from "./recolor.js";
 
 // Web Mercator's half width, in meters.
 const HALF = 20037508.342789244;
@@ -69,6 +70,7 @@ export function tileFrameLoader(engine, layer) {
   const frames = framesOf(layer);
   const viz = { ...(layer.viz || {}), layerType: "tileMapService" };
   const maxZoom = Number.isFinite(Number(viz.maxZoom)) ? Number(viz.maxZoom) : 15;
+  const recolor = recolorer(viz);
   // the frame shown now, for the Query tool
   const shown = () => {
     const l = engine.store && engine.store.get().layers.find((x) => x.id === layer.id);
@@ -86,9 +88,10 @@ export function tileFrameLoader(engine, layer) {
       if (!frames.length) throw new Error(`${layer.name} has no frames to play.`);
       return frames.map((f) => f.label);
     },
-    // drawn past maxZoom from the maxZoom tiles, as a tile layer
+    // drawn past maxZoom from the maxZoom tiles, as a tile layer, and on the
+    // viz's own ramp when it asks for one (engine/recolor.js)
     async frame(i) {
-      return overzoom(frames[i].urlFor, maxZoom);
+      return withRecolor(overzoom(frames[i].urlFor, maxZoom), recolor);
     },
     // the Query tool reads the frame on the map, and every frame for a series
     async queryTarget() {

@@ -91,7 +91,8 @@ async function fetchStatus(url) {
   return res.status;
 }
 
-// opts: google, urlFor(coord, zoom) -> url or null, maxZoom, minZoom,
+// opts: google, urlFor(coord, zoom) -> url, {url, block?, recolor?} or null
+// (recolor: engine/recolor.js), maxZoom, minZoom,
 // opacity, onRequest(), onProgress({total, loaded, failed}), delays, autoRetry
 // (ms before the one late retry), random(), statusOf(url) -> HTTP status,
 // queue (createTileQueue: the map's by default)
@@ -155,8 +156,22 @@ export function createTileOverlay(opts) {
       request(t, done);
     });
   }
+  // A tile drawn on a ramp of its viz's own (engine/recolor.js): the image,
+  // read with CORS, drawn to a canvas whose pixels recolor rewrites.
+  function recolored(img, recolor, doc) {
+    const canvas = doc.createElement("canvas");
+    canvas.width = img.naturalWidth || size;
+    canvas.height = img.naturalHeight || size;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(img, 0, 0);
+    const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    recolor(pixels.data);
+    ctx.putImageData(pixels, 0, 0);
+    return canvas;
+  }
   function request(t, done) {
     const img = t.div.ownerDocument.createElement("img");
+    if (t.recolor) img.crossOrigin = "anonymous";
     img.alt = "";
     img.draggable = false;
     img.width = size;
@@ -165,8 +180,13 @@ export function createTileOverlay(opts) {
     img.onload = () => {
       done();
       if (t.released) return;
+      let shown = img;
+      if (t.recolor) {
+        shown = recolored(img, t.recolor, t.div.ownerDocument);
+        shown.style.cssText = "display:block;width:256px;height:256px;pointer-events:none";
+      }
       t.state = "loaded";
-      t.div.replaceChildren(img);
+      t.div.replaceChildren(shown);
       report();
     };
     img.onerror = () => {
@@ -220,6 +240,23 @@ export function createTileOverlay(opts) {
   const blocks = new Map(); // url -> {state, waiters}
   function showPiece(t) {
     if (t.released) return;
+    const b = blocks.get(t.url);
+    if (b && b.canvas) {
+      // a recolored block: this tile's piece of it, enlarged without smoothing
+      const src = b.canvas;
+      const piece = t.div.ownerDocument.createElement("canvas");
+      piece.width = size;
+      piece.height = size;
+      piece.style.cssText = "display:block;width:256px;height:256px;pointer-events:none";
+      const ctx = piece.getContext("2d");
+      ctx.imageSmoothingEnabled = false;
+      const k = src.width / t.block.size;
+      ctx.drawImage(src, t.block.x * k, t.block.y * k, size * k, size * k, 0, 0, size, size);
+      t.state = "loaded";
+      t.div.replaceChildren(piece);
+      report();
+      return;
+    }
     const img = t.div.ownerDocument.createElement("img");
     img.alt = "";
     img.draggable = false;
@@ -243,11 +280,15 @@ export function createTileOverlay(opts) {
     let b = blocks.get(t.url);
     if (!b || b.state === "failed") {
       const img = t.div.ownerDocument.createElement("img");
+      if (t.recolor) img.crossOrigin = "anonymous";
       b = { state: "loading", waiters: new Set() };
       blocks.set(t.url, b);
       while (blocks.size > 256) blocks.delete(blocks.keys().next().value);
       const block = b;
+      const recolor = t.recolor;
+      const doc = t.div.ownerDocument;
       img.onload = () => {
+        if (recolor) block.canvas = recolored(img, recolor, doc);
         block.state = "loaded";
         const ws = [...block.waiters];
         block.waiters.clear();
@@ -278,7 +319,8 @@ export function createTileOverlay(opts) {
       const u = c ? opts.urlFor(c, zoom) : null;
       const url = u && typeof u === "object" ? u.url : u;
       if (!url) return div; // nothing to load: not counted
-      const t = { div, url, coord: c, zoom, block: u && typeof u === "object" ? u.block || null : null, state: "loading", tries: 0, late: false, timer: 0, released: false };
+      const t = { div, url, coord: c, zoom, block: u && typeof u === "object" ? u.block || null : null,
+        recolor: u && typeof u === "object" ? u.recolor || null : null, state: "loading", tries: 0, late: false, timer: 0, released: false };
       tiles.set(div, t);
       load(t);
       report();

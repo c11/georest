@@ -480,3 +480,24 @@ def test_a_map_shown_before_the_map_was_cleared_still_draws_its_vector_layers(tm
     status, body, _ctype, _h = _vectorroutes.handle("GET", f"/vector/{sid}/FeatureServer/0/query", "geometry=-1,-1,1,1&f=geojson")
     assert status == 200
     assert len(json.loads(body)["features"]) == 30
+
+
+SNOW = "https://gibs.example/wmts/epsg3857/best/Snow/default/{time}/GoogleMapsCompatible_Level6/{z}/{y}/{x}.png"
+SNOW_VALUES = [["f0f080", 1, 2], ["f08181", 50, 51], ["ff0000", 100, 101], ["00bfff", None]]
+
+
+def test_a_tile_layer_given_its_own_ramp_is_recolored_from_the_values_behind_its_colors():
+    """GIBS publishes each color's value (colorValues). Given palette, min and
+    max of your own, the viewer draws each pixel's value on your ramp: the
+    layer is marked recolor and keeps the values. Given the service's own
+    ramp (its published colors), nothing is recolored."""
+    mine = {"times": ["2021-01-01"], "colorValues": SNOW_VALUES, "palette": ["#08306b", "ffffff"], "min": 0, "max": 100}
+    m = mapper()
+    m.addTimeLapse(SNOW, dict(mine), "Snow, my ramp")
+    m.addLayer(SNOW.replace("{time}", "2021-01-01"), {k: v for k, v in mine.items() if k != "times"}, "One month")
+    m.addTimeLapse(SNOW, {**mine, "palette": ["f0f080", "f08181", "ff0000"]}, "Snow, NASA's ramp")
+    L = m.document()["layers"]
+    assert L[0]["viz"]["recolor"] is True and L[0]["viz"]["colorValues"] == SNOW_VALUES
+    assert L[0]["viz"]["palette"] == ["08306b", "ffffff"]
+    assert L[1]["viz"]["recolor"] is True
+    assert "recolor" not in L[2]["viz"]
