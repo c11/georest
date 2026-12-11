@@ -3,6 +3,7 @@
 // maxZoom), and the classLegendDict class whose color is nearest, when one is
 // close enough. Reading a tile's pixels needs the tile server to allow it
 // (CORS); most public tile servers do.
+import { MISSING, MISSING_LEVELS } from "./tiles.js";
 
 // Euclidean RGB distance under which a pixel is a legend class: absorbs
 // resampling and JPEG noise, well under the gap between distinct classes.
@@ -226,12 +227,21 @@ export async function queryTile(target, layer, point, qctx, deps = {}) {
     actions: ["copy"],
   });
   let px;
-  try {
-    px = await (deps.loadPixel || loadPixel)(url, t.px, t.py);
-  } catch (e) {
-    // no tile there: the service has nothing at this point
-    if (e && e.status === 404) return [card([])];
-    return [card([], { error: "This layer's colors could not be read: its tile server does not allow it (" + String((e && e.message) || e) + ")." })];
+  // a tile the server says is not there is drawn from its parent, up to
+  // MISSING_LEVELS levels (engine/tiles.js): read the pixel the map shows
+  for (let up = 0; ; up++) {
+    const at = up ? tileAt(point.lng, point.lat, t.z - up) : t;
+    try {
+      px = await (deps.loadPixel || loadPixel)(up ? target.item({ x: at.x, y: at.y }, at.z) : url, at.px, at.py);
+      break;
+    } catch (e) {
+      // no tile there, nor in the levels above: the service has nothing at this point
+      if (e && MISSING.includes(e.status)) {
+        if (up < MISSING_LEVELS && at.z > 0) continue;
+        return [card([])];
+      }
+      return [card([], { error: "This layer's colors could not be read: its tile server does not allow it (" + String((e && e.message) || e) + ")." })];
+    }
   }
   if (!px || px[3] === 0) return [card([])];
   const hex = toHex(px);

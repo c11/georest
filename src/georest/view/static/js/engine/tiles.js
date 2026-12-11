@@ -82,7 +82,7 @@ export function progressOf(stats) {
 // parent one level up, enlarged (up to MISSING_LEVELS levels): a cache can
 // skip a whole zoom level (The National Map's shaded relief has no zoom 9).
 export const MISSING_LEVELS = 3;
-const MISSING = [400, 404, 410];
+export const MISSING = [400, 404, 410];
 
 // The HTTP status of a tile URL (rejects when the browser cannot ask: a
 // server that does not allow it, or the network).

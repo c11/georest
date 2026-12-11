@@ -106,6 +106,33 @@ test("a missing tile (404) is no data, not a server that refuses", async () => {
   assert.equal(r.meta, "No data");
 });
 
+test("a tile missing at the map's zoom is read from its parent, as the map draws it", async () => {
+  // The National Map's shaded relief stops at zoom 16: at 18 the map shows
+  // zoom 16's tile enlarged, and Query reads that tile's pixel
+  const asked = [];
+  const loadPixel = async (url, px, py) => {
+    asked.push([url, px, py]);
+    if (!url.startsWith("https://t/16/")) throw Object.assign(new Error("tile 404"), { status: 404 });
+    return [200, 200, 200, 255];
+  };
+  const [r] = await queryTile(target({ maxZoom: undefined }), layer, point, { zoom: 18 }, { loadPixel });
+  assert.equal(r.data.bands[0].value, "#c8c8c8");
+  assert.deepEqual(asked.map((a) => a[0]), [18, 17, 16].map((z) => {
+    const t = tileAt(point.lng, point.lat, z);
+    return `https://t/${z}/${t.x}/${t.y}.png`;
+  }));
+  const t16 = tileAt(point.lng, point.lat, 16);
+  assert.deepEqual(asked[2].slice(1), [t16.px, t16.py]);
+});
+
+test("a tile missing at every level Query steps up is no data", async () => {
+  let n = 0;
+  const loadPixel = async () => { n++; throw Object.assign(new Error("tile 404"), { status: 404 }); };
+  const [r] = await queryTile(target({ maxZoom: undefined }), layer, point, { zoom: 18 }, { loadPixel });
+  assert.equal(r.meta, "No data");
+  assert.equal(n, 4); // zoom 18 and the three levels the map steps up
+});
+
 test("a class color with a published value reads as the class, with its value", async () => {
   // MRLC's NLCD (georest.tiles, from GeoServer's JSON legend): each class's color and its code
   const nlcd = { classLegendDict: { "Evergreen Forest (42)": "1c6330", "Open Water (11)": "476ba0" },
