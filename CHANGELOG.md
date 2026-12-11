@@ -36,6 +36,115 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Sentinel-2 scenes over the 2020 Cameron Peak fire with `stac`, charts when they were taken,
   maps their footprints, and hands one image file to `rasterio` to read. `rasterio` joins the
   `examples` extra.
+- COG layers: any Cloud Optimized GeoTIFF, local or remote (`https://`,
+  `s3://`, `gs://`, `/vsi`), is a map layer with `Map.addLayer`,
+  `addTimeLapse`, `addWindLayer` and `addWindTimeLapse`. The local view
+  server draws the tiles (rio-tiler) and answers Query and Chart area from the
+  file's values: a value series over a time lapse, class areas or the mean, and
+  class transitions for a Sankey. Classes and colors stored in a file draw with
+  their legend. Needs the new `cog` extra (`pip install "georest[cog]"`).
+- COG checks: a local file that is not a COG is converted once into a cache;
+  a remote one is served with a warning up to 50 MB and refused above, naming
+  `georest.cog.to_cog` as the fix.
+- `georest.sources`: one interface for every kind of geo data (describe,
+  render, read, values at points, statistics, class transitions), which the
+  map and the analysis helpers are written against; ArcGIS and other sources
+  join it next.
+- `georest.cog`: `COGSource`, `open_cog`, `point_values`, `zonal_stats`,
+  `write_cog` (with class metadata as Earth Engine images carry it), `to_cog`,
+  and `make_test_cogs`, seeded example COGs that need no download.
+- The view server's `/cog` routes (tiles, points, statistics, transitions)
+  serve sources registered under unguessable ids, to any origin, so maps work
+  in Colab (through its port proxy) and remote Jupyter.
+- `export_html` bakes COG layers' tiles beside the page, or inline with
+  `inline=True`; such a page's Query and Chart area read tile colors and say so.
+- `georest.cloud` grows past finding links: static and Portolan catalogs are walked behind
+  `stac.collections`, `stac.search` and `stac.assets` (a broken child link is skipped with a
+  warning); `stac.assets(catalog, collection)` lists a collection's own files; every file row says
+  what georest opens it as (`opens_as`); `stac.catalogs(index=True)` adds STAC Index's public
+  catalogs; `stac.find_collections` searches several catalogs at once, listing any that fail.
+- `georest.cloud.open_asset` opens a found file as a georest source (with the `cog` extra): one
+  file, or several stacked as bands (`StackSource`); Planetary Computer links are signed and
+  renewed before they expire, NASA's read with `EARTHDATA_TOKEN`, public S3 files read unsigned;
+  STAC class metadata becomes the legend. `georest.cloud.to_collection` makes scenes a time series,
+  one mosaic per date, least cloudy first (`MosaicSource`). `Map.addLayer` and `Map.addTimeLapse`
+  take search rows and DataFrames directly; three stacked assets draw as red, green and blue.
+  A catalog's links are followed and opened only when they are public web or bucket links (never
+  local files or internal addresses; `georest.cloud.open.ALLOW_LOCAL_FILES` opts in).
+- Radar: the viz key `db` draws backscatter stored as linear power in decibels (`min` and `max` in dB);
+  Query answers in dB, and Chart area averages power before converting.
+- A multi-band file found with `georest.cloud` takes its band names from STAC (`eo:bands`, or STAC
+  1.1 `bands`): NAIP opens as `red`, `green`, `blue` and `nir`. `to_collection` opens its files
+  side by side and fetches the collection once (NAIP's 84 files over a town: 195 s to 26 s).
+- `georest.weather.hrrr` and `georest.weather.windninja`, moved from geeViz without Earth Engine (`georest[hrrr]`):
+  `getHRRR` writes NOAA's HRRR as one COG per hour for a region and window (byte-range downloads,
+  winds rotated to true north, resampled onto WGS84, cached by name, to a folder or `gs://`) and
+  returns `{valid time: file}` with a table of each hour's run and source; `getWindNinja` runs
+  WindNinja per hour from HRRR's wind over USGS 3DEP elevation. File names match geeViz's, whose
+  `getHRRR` / `getWindNinja` now wrap these. `examples/hrrr_examples.ipynb`.
+- `georest.weather.downscale`: geeViz.weather's MicroMet terrain downscaling, run locally on HRRR
+  and 3DEP with numpy and rasterio: `downscaleWind` (or `method="windninja"`), `downscaleTemperature`,
+  `downscaleDewpoint` and `downscalePrecipitation`, one COG per hour, plus array forms.
+  Terrain-only options: Winstral's shelter index, roughness from Esri's 10 m land cover (log wind profile),
+  and sun on slopes for temperature.
+- `georest.weather.gfs.getGFS`: NOAA's GFS as one COG per hour, by byte range like HRRR.
+- `georest.weather.learn.trainDownscaler`: a regression or random forest that learns HRRR from GFS
+  (analysis pairs), scored on held-out dates; `predict` makes HRRR-like files from GFS.
+- `examples/weather_examples.ipynb` (was `hrrr_examples.ipynb`): resampling compared, every downscaling
+  method with a strengths and weaknesses table, GFS beside HRRR, the learned models, other models.
+- The viz key `resample` (`"nearest"` or `"near"`, the default; `"bilinear"`, wind's default; `"bicubic"` or `"cubic"`) draws a
+  layer smoothly between cells, for tiles, renders and exported pages; class layers refuse it, and
+  Query and Chart area still read the cells' own values. The HRRR examples use bilinear.
+- `georest.palettes`: Gena's ee-palettes and the weather ramps, moved from geeViz (which
+  re-exports them). The viz key `maskBelow` leaves small values undrawn (display only).
+- Query charts of several bands name their lines (geoView's stylesheet hid Plotly's legend) and
+  lead with the band the layer draws.
+- Wind particles that reach the edge of the data end there, instead of piling up at the
+  edge.
+- `getWindNinja` shows the same progress bar and status as `getHRRR`; both say how to raise
+  `max_hours`.
+- In a notebook, `Map.view()` prints the map's URL once: its return value (still the URL) no
+  longer shows it again as the cell's output.
+- `services.exportImage(..., interpolation=None)` leaves the parameter to the server (3DEP's
+  ImageServer answers 502 to some requests that name it).
+- `stac.coverage(scenes, area, by="day")`: the share of an area each date's scenes cover, from their
+  footprints; `to_collection(..., cover=area)` keeps only the dates that cover all of it and warns
+  about the rest.
+- COG tiles a file cannot reach are answered without opening it, so a mosaic of many files draws
+  quickly.
+- `write_cog` writes every band as data: a 4th byte band (near infrared) was tagged as alpha.
+- `georest.sample_data.paths()`: small real clips west of Fort Collins (Impact Observatory land
+  cover 2017 to 2023, monthly 2024 Sentinel-2 NDVI and July natural color, the Copernicus DEM,
+  HRRR wind for the Marshall Fire), found with `georest.cloud` (sources and licenses in
+  `examples/data/SOURCES.md`).
+- `examples/cloud_native_examples.ipynb`: finding data in STAC and Portolan catalogs, then COG
+  layers, time lapses, charts and analysis on the real clips; the test suite runs it.
+
+- An Earth Engine vector layer can be colored by one of its properties:
+  `classProperty` with `class_values`, `class_names` and `class_palette`
+  lists in its viz. Each class is drawn in its color (by `style`, with
+  `styleParams` for point size and width) and the layer gets a class legend
+  built from the lists, with no extra Earth Engine request. Lists that do not
+  line up are refused with a message naming the mismatch.
+
+### Changed
+
+- `pip install georest` now includes numpy, rasterio, rio-tiler, rio-cogeo, google-cloud-storage and
+  scikit-learn; the `cog` and `hrrr` extras remain, empty. `georest.hrrr` and `georest.windninja` are
+  `georest.weather.hrrr` and `georest.weather.windninja`.
+
+- The wind layers' viz builders moved here from geeViz (`georest.view._wind`),
+  shared by geeViz's Earth Engine wind and georest's COG wind. A unit alias
+  (`units="mph"`) no longer breaks the wind legend label.
+
+### Fixed
+
+- Clicking an hourly image collection or time lapse charted every hour on
+  one date: images were labeled with the day-only default query format, so
+  all six hours of an afternoon read "2026-08-07" and stacked into a
+  vertical line. A time lapse's query now uses its own `dateFormat` (as
+  wind time lapses already did) unless a `queryDateFormat` is set, and any
+  collection whose labels collide is labeled to the minute instead.
 
 ## [0.6.3] - 2026-11-28
 
