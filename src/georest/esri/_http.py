@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -136,13 +137,23 @@ def _credentials(url: str, params: dict | None) -> tuple[dict, dict[str, str], b
 #: errors a busy server gives for a moment: asked once more (every request
 #: here only reads, so asking again is safe)
 _GATEWAY = (502, 503, 504)
-_DROPPED = (ConnectionResetError, http.client.IncompleteRead, http.client.RemoteDisconnected)
+_DROPPED = (ConnectionResetError, http.client.IncompleteRead, http.client.RemoteDisconnected, TimeoutError)
+#: seconds to wait before asking once more: a busy server that did not answer
+#: (the Forest Service's EDW, WinError 10060) usually does a moment later
+_RETRY_WAIT = 2.0
+_sleep = time.sleep
+
+
+def _transient(reason) -> bool:
+    """A connection error worth asking once more: it timed out, or was refused
+    or reset. A name that does not resolve (no such host) is not."""
+    return isinstance(reason, (TimeoutError, ConnectionError))
 
 
 def _request(url: str, params: dict | None, timeout: int | None, *, post: bool, parse_json: bool):
     """Send one request; retry once if the session token was rejected (498),
-    and once if the server dropped the connection or answered 502, 503 or
-    504."""
+    and once, after a short wait, if the server dropped the connection, did
+    not answer in time, refused it, or answered 502, 503 or 504."""
     token_retried = transient_retried = False
     while True:
         sent, headers, from_session = _credentials(url, params)
@@ -165,13 +176,19 @@ def _request(url: str, params: dict | None, timeout: int | None, *, post: bool, 
                 continue
             if exc.code in _GATEWAY and not transient_retried:
                 transient_retried = True
+                _sleep(_RETRY_WAIT)
                 continue
             raise RuntimeError(f"Request failed ({exc.code}): {_redact(shown)}") from exc
         except urllib.error.URLError as exc:
+            if _transient(exc.reason) and not transient_retried:
+                transient_retried = True
+                _sleep(_RETRY_WAIT)
+                continue
             raise RuntimeError(f"Request error: {exc.reason}") from exc
         except _DROPPED as exc:
             if not transient_retried:
                 transient_retried = True
+                _sleep(_RETRY_WAIT)
                 continue
             raise RuntimeError(f"Request error: the connection was dropped twice ({exc!r}): "
                                f"{_redact(shown)}") from exc
