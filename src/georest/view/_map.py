@@ -1009,7 +1009,8 @@ class mapper:
             template, found = read(url, layers, **opts)
         viz.pop("autoViz", None)
         if "classLegendDict" in viz or "palette" in viz:
-            for k in ("classLegendDict", "palette", "colorValues"):
+            # your legend or ramp replaces everything the service says of its colors
+            for k in ("classLegendDict", "palette", "colorValues", "legend"):
                 found.pop(k, None)
         for k, v in found.items():
             viz.setdefault(k, v)

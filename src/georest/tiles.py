@@ -396,6 +396,13 @@ def _wmts_viz(layer: ET.Element) -> dict:
     for dim in layer.findall(_WMTS + "Dimension"):
         if (dim.findtext(_OWS + "Identifier") or "").strip().lower() == "time":
             out["times"] = _times([v.text or "" for v in dim.findall(_WMTS + "Value")])
+    if not (out.get("classLegendDict") or out.get("palette")):
+        # no colors to read: the legend picture of its default style, when it links one
+        styles = layer.findall(_WMTS + "Style")
+        style = next((st for st in styles if st.get("isDefault") == "true"), styles[0] if styles else None)
+        legend = style.find(_WMTS + "LegendURL") if style is not None else None
+        if legend is not None:
+            out.update(_picture(legend.get(_XLINK + "href"), out.get("name") or _layer_id(layer)))
     return out
 
 
@@ -579,8 +586,98 @@ def _join(href: str, params: list[tuple[str, str]]) -> str:
     """``href`` with parameters added; braces stay as they are (the viewer
     fills them)."""
     base = href.rstrip("?&")
+    # a parameter the address already gives (SERVICE=WMS) is not given twice
+    have = {k.upper() for k, _ in urllib.parse.parse_qsl(urllib.parse.urlsplit(base).query, keep_blank_values=True)}
+    params = [(k, v) for k, v in params if k.upper() not in have]
     sep = "&" if "?" in base else "?"
     return base + sep + "&".join(f"{k}={v}" for k, v in params)
+
+
+def _picture(url: str | None, title: str) -> dict:
+    """A legend picture the service draws, as the viewer shows one: inline
+    (a data: URL), or {} when there is none to read."""
+    if not url:
+        return {}
+    try:
+        data = _read(url)
+    except (CloudError, OSError, ValueError):
+        return {}
+    kinds = {b"\x89PNG\r\n\x1a\n": "png", b"GIF8": "gif", b"\xff\xd8\xff": "jpeg"}
+    kind = next((k for magic, k in kinds.items() if data.startswith(magic)), None)
+    if kind is None:
+        return {}
+    import base64
+    return {"legend": {"type": "picture", "title": title,
+                       "src": f"data:image/{kind};base64," + base64.b64encode(data).decode()}}
+
+
+def _hexcolor(c) -> str | None:
+    h = str(c or "").strip().lstrip("#").lower()
+    return h if re.fullmatch(r"[0-9a-f]{6}", h) else None
+
+
+def _geoserver_legend(doc: dict) -> dict:
+    """The viz keys GeoServer's JSON legend (GetLegendGraphic,
+    FORMAT=application/json) gives: a raster colormap's classes and each
+    class color's value (type "values" or "intervals"), or its ramp; a
+    vector style's rules as classes."""
+    out: dict[str, Any] = {}
+    classes: dict[str, str] = {}
+    values: list[list] = []
+    for lyr in doc.get("Legend") or []:
+        for rule in lyr.get("rules") or []:
+            for sym in rule.get("symbolizers") or []:
+                raster = sym.get("Raster")
+                if raster:
+                    cmap = raster.get("colormap") or {}
+                    entries = [e for e in cmap.get("entries") or [] if _hexcolor(e.get("color"))
+                               and float(e.get("opacity", 1) or 0) > 0]
+                    kind = str(cmap.get("type") or "ramp").lower()
+                    if kind == "ramp":
+                        nums = [_number(e.get("quantity")) for e in entries]
+                        if entries and None not in nums:
+                            out["palette"] = [_hexcolor(e["color"]) for e in entries]
+                            out["min"], out["max"] = _plain(min(nums)), _plain(max(nums))
+                        continue
+                    low = None
+                    for e in entries:
+                        color, q = _hexcolor(e["color"]), _number(e.get("quantity"))
+                        classes[str(e.get("label") or e.get("quantity"))] = color
+                        if q is not None:
+                            values.append([color, _plain(q)] if kind == "values" or low is None
+                                          else [color, _plain(low), _plain(q)])
+                        low = q
+                    continue
+                for key in ("Polygon", "Line", "Point"):
+                    part = sym.get(key)
+                    if not part:
+                        continue
+                    color = _hexcolor(part.get("fill") or part.get("stroke")
+                                      or ((part.get("graphics") or [{}])[0] or {}).get("fill"))
+                    label = rule.get("title") or rule.get("name")
+                    if color and label:
+                        classes.setdefault(str(label), color)
+                    break
+    if classes:
+        out["classLegendDict"] = classes
+    if values:
+        out["colorValues"] = values
+    return out
+
+
+def _wms_legend(href: str, name: str, title: str, legend_url: str | None) -> dict:
+    """What a WMS tells about one layer's colors: classes or a ramp from
+    GeoServer's JSON legend, else the legend picture it draws (its
+    capabilities' LegendURL, or GetLegendGraphic)."""
+    ask = [("SERVICE", "WMS"), ("VERSION", "1.1.1"), ("REQUEST", "GetLegendGraphic"), ("LAYER", _quote(name))]
+    try:
+        found = _geoserver_legend(json.loads(_read(_join(href, ask + [("FORMAT", "application/json")]))))
+        if found:
+            return found
+    except (CloudError, OSError, ValueError, AttributeError, TypeError):
+        pass
+    return (_picture(legend_url, title)
+            or _picture(_join(href, ask + [("FORMAT", "image/png")]), title))
 
 
 def _quote(v: str) -> str:
@@ -593,13 +690,17 @@ def wms(url: str, layers: Any, *, styles: Any = "", format: str | None = None, t
     Mercator, with ``{bbox-epsg-3857}`` where each tile's box goes (the
     viewer fills it). ``url`` is the service's address or GetCapabilities
     URL; ``layers`` one name, a comma-separated string or a list (drawn in
-    one image). Returns ``(template, {"name": the layers' titles})``.
+    one image). Returns ``(template, viz)``, the viz with the layers' titles
+    (``name``).
 
     The capabilities give the version, the GetMap address, the image
     format (PNG unless ``format`` is given) and the Web Mercator code the
-    service knows. A WMS legend graphic is a picture, so it gives no
-    classes: give ``classLegendDict`` in the viz for Query and Chart area by
-    class. Raises ``ValueError`` naming the service's layers when one is
+    service knows. For one layer, the viz also has its legend: from
+    GeoServer's JSON legend, its classes (``classLegendDict``) and each
+    class color's value (``colorValues``, for Query and Chart area), or its
+    color ramp; else the legend picture the service draws (``legend``,
+    shown as it is; give ``classLegendDict`` for Query and Chart area by
+    class). Raises ``ValueError`` naming the service's layers when one is
     not there, and when the service does not draw in Web Mercator."""
     caps = _service_url(url, "WMS")
     root = _xml(caps)
@@ -635,7 +736,15 @@ def wms(url: str, layers: Any, *, styles: Any = "", format: str | None = None, t
     if transparent:
         params.append(("TRANSPARENT", "TRUE"))
     titles = [_text(found[n][0], "Title") or n for n in names]
-    return _join(href, params), {"name": ", ".join(titles)}
+    viz: dict[str, Any] = {"name": ", ".join(titles)}
+    if len(names) == 1:
+        legend_url = None
+        for el in found[names[0]][0].iter():
+            if _local(el.tag) == "LegendURL":
+                legend_url = _href(_child(el, "OnlineResource"))
+                break
+        viz.update(_wms_legend(href, names[0], titles[0], legend_url))
+    return _join(href, params), viz
 
 
 # --------------------------------------------------------------------------

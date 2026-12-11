@@ -290,3 +290,76 @@ def test_map_add_layer_takes_an_ogc_tileset(services):
     layer = m.document()["layers"][0]
     assert layer["type"] == "xyz" and layer["source"] == {"url": OGC_SET + "/{z}/{y}/{x}.png", "maxZoom": 7}
     assert layer["name"] == "Blue Marble"
+
+
+# ---- legends of WMS and WMTS layers
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"legend"
+NLCD_LEGEND = (FIX / "mrlc_nlcd2021_legend.json").read_bytes()
+
+
+def _legend_server(monkeypatch, tmp_path, recorded):
+    def fetch(url):
+        for key, body in recorded.items():
+            if (callable(key) and key(url)) or key == url:
+                return body
+        raise tiles.CloudError(f"Request failed (404): {url}", status=404)
+    monkeypatch.setattr(tiles, "_fetch", fetch)
+    monkeypatch.setenv("GEOREST_CACHE", str(tmp_path))
+    tiles.clear_cache()
+
+
+def _json_legend(url):
+    q = _query(url)[1]
+    return q.get("REQUEST") == "GetLegendGraphic" and q.get("FORMAT") == "application/json" and q.get("LAYER") == "fires"
+
+
+def test_a_geoserver_wms_layer_gets_its_classes_from_its_json_legend(monkeypatch, tmp_path):
+    """GeoServer (MRLC's NLCD among them) gives a layer's colormap as JSON:
+    each class's label, value and color. The viz gets the legend, and each
+    color's value for Query; transparent entries are left out."""
+    _legend_server(monkeypatch, tmp_path, {WMS_CAPS: WMS_130, _json_legend: NLCD_LEGEND})
+    template, viz = tiles.wms(WMS_CAPS, "fires")
+    legend = viz["classLegendDict"]
+    assert legend["Open Water (11)"] == "476ba0" and legend["Emergent Herbaceous Wetlands (95)"] == "70a3ba"
+    assert "0" not in legend and len(legend) == 21  # 17 conterminous classes and 4 Alaska only
+    assert ["476ba0", 11] in viz["colorValues"]
+    assert "legend" not in viz
+
+
+def test_a_wms_layer_with_no_json_legend_shows_its_legend_picture(monkeypatch, tmp_path):
+    _legend_server(monkeypatch, tmp_path, {WMS_CAPS: WMS_130, "https://maps.example.com/legend.png": PNG})
+    _, viz = tiles.wms(WMS_CAPS, "fires")
+    assert viz["legend"]["type"] == "picture" and viz["legend"]["title"] == "Active fires"
+    assert viz["legend"]["src"] == "data:image/png;base64," + __import__("base64").b64encode(PNG).decode()
+    assert "classLegendDict" not in viz
+
+
+def test_a_getmap_address_that_names_the_service_is_not_given_it_twice(monkeypatch, tmp_path):
+    caps = WMS_130.replace(b"geoserver/ows?map=fires&amp;", b"geoserver/ows?SERVICE=WMS&amp;")
+    _legend_server(monkeypatch, tmp_path, {WMS_CAPS: caps})
+    template, _ = tiles.wms(WMS_CAPS, "perimeters")
+    assert template.upper().count("SERVICE=") == 1
+
+
+def test_a_wmts_layer_with_a_legend_url_shows_its_legend_picture(monkeypatch, tmp_path):
+    caps = _wmts_caps().replace(
+        b'<Style isDefault="true"><ows:Identifier>default</ows:Identifier></Style>',
+        b'<Style isDefault="true"><ows:Identifier>default</ows:Identifier>'
+        b'<LegendURL format="image/png" xlink:href="https://maps.example.com/wmts-legend.png"/></Style>'
+    )
+    caps = caps[:caps.index(b"<ows:Metadata")] + caps[caps.index(b"/>", caps.index(b"<ows:Metadata")) + 2:]
+    _legend_server(monkeypatch, tmp_path, {WMTS_CAPS: caps, "https://maps.example.com/wmts-legend.png": PNG})
+    _, viz = tiles.wmts(WMTS_CAPS, "landcover")
+    assert viz["legend"]["type"] == "picture" and viz["legend"]["src"].startswith("data:image/png;base64,")
+
+
+def test_a_legend_of_your_own_replaces_the_services_picture(monkeypatch, tmp_path):
+    from georest.view import mapper
+    _legend_server(monkeypatch, tmp_path, {WMS_CAPS: WMS_130, "https://maps.example.com/legend.png": PNG})
+    m = mapper()
+    m.addLayer(WMS_CAPS, {"layers": "fires"}, "Theirs")
+    m.addLayer(WMS_CAPS, {"layers": "fires", "classLegendDict": {"Fire": "ff0000"}}, "Mine")
+    theirs, mine = (l["viz"] for l in m.document()["layers"])
+    assert theirs["legend"]["type"] == "picture"
+    assert "legend" not in mine and mine["classLegendDict"] == {"Fire": "ff0000"}
