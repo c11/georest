@@ -87,7 +87,7 @@ def speed_direction(u, v, units="m/s"):
     return speed, direction
 
 
-_HEX = re.compile(r"^[0-9a-fA-F]{3}([0-9a-fA-F]{3})?$")
+_HEX = re.compile(r"^([0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
 
 
 @dataclasses.dataclass
@@ -101,23 +101,35 @@ class RenderPlan:
     palette: list = dataclasses.field(default_factory=list)
     class_colors: dict = dataclasses.field(default_factory=dict)
     class_names: dict = dataclasses.field(default_factory=dict)
+    palette_alpha: list = dataclasses.field(default_factory=list)  # 0..255 per palette color
+    class_alpha: dict = dataclasses.field(default_factory=dict)  # 0..255 per class value
     db: bool = False  # values are linear power, drawn and reported in decibels
     resampling: str = "nearest"  # how pixels are drawn between cells (display only)
     mask_below: float | None = None  # values below this are not drawn (display only)
 
 
-def parse_color(c) -> tuple:
-    """(r, g, b) from "rrggbb", "#rrggbb" or the short "rgb" form."""
+def parse_rgba(c) -> tuple:
+    """(r, g, b, a) from "rrggbb", "rrggbbaa", the short "rgb" and "rgba"
+    forms, with or without "#". Alpha is 255 (opaque) unless given."""
     s = str(c).strip().lstrip("#")
     if not _HEX.match(s):
-        raise ValueError(f"{c!r} is not a color: give hex like \"ff0000\" or \"#ff0000\".")
-    if len(s) == 3:
+        raise ValueError(f"{c!r} is not a color: give hex like \"ff0000\" or \"#ff0000\", with two more "
+                         "digits for transparency (\"ff000080\" is half transparent).")
+    if len(s) in (3, 4):
         s = "".join(ch * 2 for ch in s)
-    return tuple(int(s[i:i + 2], 16) for i in (0, 2, 4))
+    rgba = tuple(int(s[i:i + 2], 16) for i in range(0, len(s), 2))
+    return rgba if len(rgba) == 4 else rgba + (255,)
 
 
-def hex_of(rgb) -> str:
-    return "{:02x}{:02x}{:02x}".format(*rgb)
+def parse_color(c) -> tuple:
+    """(r, g, b) from any color :func:`parse_rgba` reads (its alpha dropped)."""
+    return parse_rgba(c)[:3]
+
+
+def hex_of(rgb, alpha=255) -> str:
+    """"rrggbb", or "rrggbbaa" when ``alpha`` is not opaque."""
+    out = "{:02x}{:02x}{:02x}".format(*rgb[:3])
+    return out if alpha >= 255 else out + "{:02x}".format(int(alpha))
 
 
 def _list(v):
@@ -210,7 +222,7 @@ def _plan_for(viz, info) -> RenderPlan:
     if legend:
         values = viz.get("cogClassValues")
         by_name = {name: v for v, (name, _c) in file_classes.items()}
-        colors, names = {}, {}
+        colors, names, alphas = {}, {}, {}
         for name, color in legend.items():
             if values and name in values:
                 v = values[name]
@@ -219,19 +231,22 @@ def _plan_for(viz, info) -> RenderPlan:
             else:
                 raise ValueError(f"classLegendDict names {name!r}, which is not a class in the file; give its "
                                  "value in cogClassValues ({name: value}).")
-            colors[int(v)] = parse_color(color)
+            rgba = parse_rgba(color)
+            colors[int(v)], alphas[int(v)] = rgba[:3], rgba[3]
             names[int(v)] = name
-        return RenderPlan("classes", bands, class_colors=colors, class_names=names)
+        return RenderPlan("classes", bands, class_colors=colors, class_names=names, class_alpha=alphas)
     continuous = any(viz.get(k) is not None for k in ("min", "max", "palette"))
     if file_classes and (viz.get("autoViz") or not continuous):
-        return RenderPlan("classes", bands,
-                          class_colors={int(v): parse_color(c) for v, (_n, c) in file_classes.items()},
-                          class_names={int(v): n for v, (n, _c) in file_classes.items()})
+        rgba = {int(v): parse_rgba(c) for v, (_n, c) in file_classes.items()}
+        return RenderPlan("classes", bands, class_colors={v: c[:3] for v, c in rgba.items()},
+                          class_names={int(v): n for v, (n, _c) in file_classes.items()},
+                          class_alpha={v: c[3] for v, c in rgba.items()})
     if viz.get("min") is None or viz.get("max") is None:
         raise ValueError(f"Band {band!r} has no classes, so its viz needs min and max (and a palette), "
                          "for example {\"min\": 0, \"max\": 1, \"palette\": [\"000000\", \"ffffff\"]}.")
-    palette = [parse_color(c) for c in (_list(viz.get("palette")) or ["000000", "ffffff"])]
-    return RenderPlan("palette", bands, [float(viz["min"])], [float(viz["max"])], [float(gamma)], palette=palette)
+    rgba = [parse_rgba(c) for c in (_list(viz.get("palette")) or ["000000", "ffffff"])]
+    return RenderPlan("palette", bands, [float(viz["min"])], [float(viz["max"])], [float(gamma)],
+                      palette=[c[:3] for c in rgba], palette_alpha=[c[3] for c in rgba])
 
 
 def _check_bands(bands, info):
@@ -273,23 +288,25 @@ def colorize(data, plan: RenderPlan) -> np.ndarray:
         for ch in range(3):
             chan = np.array([c[ch] for c in plan.palette], float)
             out[ch] = np.round(np.interp(t, stops, chan) if len(chan) > 1 else np.full(t.shape, chan[0]))
-        alpha = ~masked
+        given = np.array(plan.palette_alpha or [255] * len(plan.palette), float)
+        alpha = np.where(masked, 0, np.round(np.interp(t, stops, given) if len(given) > 1
+                                             else np.full(t.shape, given[0])))
     elif plan.mode == "classes":
-        alpha = np.zeros((rows, cols), bool)
+        alpha = np.zeros((rows, cols), float)
         for v, rgb in plan.class_colors.items():
             hit = vals[0] == v
             for ch in range(3):
                 out[ch][hit] = rgb[ch]
-            alpha |= hit
-        alpha &= ~masked
+            alpha[hit] = plan.class_alpha.get(v, 255)
+        alpha[masked] = 0
     elif plan.mode in ("rgb", "wind"):
         for ch in range(len(plan.bands)):
             out[ch] = np.round(_stretch(vals[ch], plan.mins[ch], plan.maxs[ch], plan.gamma[ch]) * 255)
-        alpha = ~masked
+        alpha = np.where(masked, 0, 255)
     else:
         raise ValueError(f"unknown render mode {plan.mode!r}")
-    out[3] = np.where(alpha, 255, 0)
-    out[:3][:, ~alpha] = 0
+    out[3] = np.asarray(alpha, float).astype(np.uint8)
+    out[:3][:, out[3] == 0] = 0
     return out
 
 
@@ -297,10 +314,13 @@ def legend_viz(plan: RenderPlan, info) -> dict:
     """The viz a map document carries for the legend and the viewer."""
     if plan.mode == "classes":
         order = sorted(plan.class_colors)
-        return {"classLegendDict": {plan.class_names[v]: hex_of(plan.class_colors[v]) for v in order},
+        return {"classLegendDict": {plan.class_names[v]: hex_of(plan.class_colors[v], plan.class_alpha.get(v, 255))
+                                    for v in order},
                 "cogClassValues": {plan.class_names[v]: v for v in order}}
     if plan.mode == "palette":
         num = lambda x: int(x) if float(x).is_integer() else x  # noqa: E731
-        out = {"palette": [hex_of(c) for c in plan.palette], "min": num(plan.mins[0]), "max": num(plan.maxs[0])}
+        alphas = plan.palette_alpha or [255] * len(plan.palette)
+        out = {"palette": [hex_of(c, a) for c, a in zip(plan.palette, alphas)], "min": num(plan.mins[0]),
+               "max": num(plan.maxs[0])}
         return {**out, "db": True} if plan.db else out
     return {"db": True} if plan.db else {}

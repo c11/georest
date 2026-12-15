@@ -244,3 +244,38 @@ def test_nan_cells_are_transparent_and_cast_nothing(viz, info):
         warnings.simplefilter("error", RuntimeWarning)
         rgba = colorize(np.ma.asarray(data), plan)
     assert rgba[3, 0, 0] == 0 and rgba[3, 1, 1] == 255
+
+
+# ---- transparency: 8-digit (rrggbbaa) and 4-digit (rgba) hex ----
+
+def test_palette_with_alpha_blends_transparency_along_the_ramp():
+    rgba = colorize(ma([[0.0, 0.5, 1.0]]), plan_for({"min": 0, "max": 1, "palette": "ff000000,ff0000ff"}, INFO1))
+    assert pixels(rgba) == [(0, 0, 0, 0), (255, 0, 0, 128), (255, 0, 0, 255)]
+
+
+def test_short_hex_with_alpha():
+    rgba = colorize(ma([[0.0]]), plan_for({"min": 0, "max": 1, "palette": ["#f008"]}, INFO1))
+    assert pixels(rgba) == [(255, 0, 0, 0x88)]
+
+
+def test_class_color_with_alpha():
+    plan = plan_for({"classLegendDict": {"Forest": "#22880080", "Water": "1f78b4"}}, LC)
+    assert pixels(colorize(ma([[1, 2]]), plan)) == [(0x22, 0x88, 0x00, 0x80), (0x1F, 0x78, 0xB4, 255)]
+
+
+def test_alpha_does_not_show_through_masked_pixels():
+    plan = plan_for({"min": 0, "max": 1, "palette": "00000080,ffffff80"}, INFO1)
+    rgba = colorize(ma([[0.2, 0.4]], mask=np.array([[[True, False]]])), plan)
+    assert rgba[3, 0, 0] == 0 and rgba[3, 0, 1] == 128
+
+
+def test_legend_viz_keeps_alpha_only_where_it_is_not_opaque():
+    assert legend_viz(plan_for({"min": 0, "max": 1, "palette": "ff000000,ff0000"}, INFO1), INFO1)["palette"] == [
+        "ff000000", "ff0000"]
+    assert legend_viz(plan_for({"classLegendDict": {"Water": "1f78b480"}}, LC), LC)["classLegendDict"] == {
+        "Water": "1f78b480"}
+
+
+def test_five_digit_hex_is_not_a_color():
+    with pytest.raises(ValueError, match="12345"):
+        plan_for({"min": 0, "max": 1, "palette": ["12345"]}, INFO1)
