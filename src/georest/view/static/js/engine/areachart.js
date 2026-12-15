@@ -8,13 +8,14 @@
 // change rebuilds the results from the cached raw reduction with no Earth
 // Engine call. A new area takes a new request token: answers for an older
 // area are dropped. Never touches the DOM or Google Maps.
-import { isChartOnly } from "../util.js";
+import { isChartOnly, isSelectLayer } from "../util.js";
 import { AREA_FORMAT_DICT, SPLIT_STR, areaChartInputs, getObjInfo, parseReduction, reducerName, zonalStats } from "./charts.js";
 import { SANKEY_MIN_PERCENTAGE, buildSankeyFromHistogram, ensureHexColor, formatPeriod, periodSpan, prepareSankeyData } from "./sankey.js";
 import { evaluateAsync, getObjType } from "./viz.js";
 import { smartToFixed, tokenSource } from "../util.js";
 import { lazyEE } from "./ee.js";
 import { pluginFor } from "../plugins/index.js";
+import { toDelimited } from "./tables.js";
 
 // port of 2templates.js addTransitionRow's two default rows (activeStartYear
 // 1985, activeEndYear 2024, two-year periods)
@@ -80,6 +81,12 @@ function listOrder(s) {
   return listed.concat(s.layers.filter((l) => s.order.indexOf(l.id) === -1));
 }
 
+// The layers the chart settings list ("Layers to chart"): chartable, not
+// select layers, in the Layers list's order (top first), as they chart.
+export function chartChoiceLayers(s) {
+  return listOrder(s).filter((l) => l.chartable && !isSelectLayer(l));
+}
+
 // port of area-charting.js chartArea's selection: every visible map layer
 // with canAreaChart (line and Sankey as two charts when both are asked
 // for), plus the chart-only layers chosen in settings (shouldChart by
@@ -88,7 +95,7 @@ export function chartJobs(s) {
   const choices = s.chartChoices || {};
   const jobs = [];
   listOrder(s).forEach((layer) => {
-    if (!layer.chartable || layer.kind === "select") return;
+    if (!layer.chartable || isSelectLayer(layer)) return;
     const chosen = isChartOnly(layer) ? (given(choices[layer.id]) ? !!choices[layer.id] : !!layer.visible) : layer.visible && choices[layer.id] !== false;
     if (!chosen) return;
     const params = chartParams(layer);
@@ -184,7 +191,7 @@ export function lineResult(layer, params, entry, ctx) {
     title: isCollection ? `${layer.name} over time` : layer.name,
     meta: `${span}${ctx.nominalScale} m`,
     kind: "chart",
-    actions: ["csv", "png", "expand"],
+    actions: ["table", "png", "expand"],
     data: {
       layerName: layer.name,
       columns: table.columns,
@@ -221,7 +228,7 @@ export function sankeyResult(layer, params, entry, ctx) {
     title: `${layer.name}${multi ? " " + entry.band : ""} transitions`,
     meta: `${periodSpan(entry.periods)}, ${ctx.nominalScale} m`,
     kind: "sankey",
-    actions: ["csv", "png", "expand"],
+    actions: ["table", "png", "expand"],
     data: {
       layerName: layer.name,
       band: entry.band,
@@ -245,38 +252,95 @@ export function sankeyResult(layer, params, entry, ctx) {
 }
 
 const sanitize = (s) => String(s).replace(/[^A-Za-z0-9 -]/g, "-");
-function csvCell(v) {
-  const s = v === null || v === undefined ? "" : String(v);
-  return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
-}
-const csvLines = (rows) => rows.map((r) => r.map(csvCell).join(",")).join("\n") + "\n";
 
 // port of area-charting.js makeChart's csvTable (collections: the x axis
 // label, then class columns with [^A-Za-z0-9 -] made "-"; single images:
 // transposed under "Class Name" and the y axis label) and of chartArea's
-// Sankey outCSV (one block per transition: "to" classes across, "from"
-// classes down, a blank row after each). Gaps are empty cells.
-export function chartCsv(r) {
+// Sankey outCSV (one table per transition: "to" classes across, "from"
+// classes down; in CSV, a blank row after each). Gaps are empty cells. Every
+// download format (tables.js) is made from this.
+export function chartTable(r) {
   const d = r.data;
   const p = d.precision || {};
   const fix = (v) => (v === null || v === undefined ? "" : smartToFixed(v, p.chartDecimalProportion, p.chartPrecision));
   if (r.kind === "sankey") {
-    const out = [];
-    Object.keys(d.matrix).forEach((key) => {
+    return Object.keys(d.matrix).map((key) => {
       const [p1, p2] = key.split(" → ");
       const m = d.matrix[key];
-      out.push([""].concat(m.columns.map((nm) => `${sanitize(nm)} ${p2} `)));
-      m.index.forEach((nm1, i) => out.push([`${sanitize(nm1)} ${p1}`].concat(m.values[i])));
-      out.push([""]);
+      const rows = [[""].concat(m.columns.map((nm) => `${sanitize(nm)} ${p2} `))];
+      m.index.forEach((nm1, i) => rows.push([`${sanitize(nm1)} ${p1}`].concat(m.values[i])));
+      return { title: key, rows };
     });
-    return out.map((row) => row.map(csvCell).join(",")).join("\n");
   }
   if (d.isCollection) {
     const head = [d.xLabel].concat(d.columns.map(sanitize));
-    return csvLines([head].concat(d.rows.map((row) => [row.x].concat(row.values.map(fix)))));
+    return [{ title: "", rows: [head].concat(d.rows.map((row) => [row.x].concat(row.values.map(fix)))) }];
   }
   const values = d.rows.length ? d.rows[0].values : [];
-  return csvLines([["Class Name", d.yLabel]].concat(d.columns.map((c, i) => [sanitize(c), fix(values[i])])));
+  return [{ title: "", rows: [["Class Name", d.yLabel]].concat(d.columns.map((c, i) => [sanitize(c), fix(values[i])])) }];
+}
+
+export const chartCsv = (r) => toDelimited(chartTable(r), ",");
+
+const UNIT_WORDS = { Percentage: "% of area", Hectares: "hectares", Acres: "acres", Pixels: "pixels" };
+// Sum of values, rounded to the most decimals among them (no float noise).
+function sumOf(values) {
+  const nums = values.filter((v) => typeof v === "number" && Number.isFinite(v));
+  const places = Math.max(0, ...nums.map((v) => ((/\.(\d+)/.exec(String(v)) || [0, ""])[1].length)));
+  return Number(nums.reduce((a, v) => a + v, 0).toFixed(places));
+}
+
+// A chart's tables to read (Markdown, Excel, JSON; CSV keeps chartTable's,
+// the original's): {title, note, tables}. The note says what the numbers are
+// (area, years, unit, grid). Class names as the layer gives them. A Sankey
+// chart's transitions are matrices ({matrix: {from, to}}): rows the earlier
+// period's class, columns the later one's, a class with no area in either
+// left out, and with totals (opts.totals, default true) a Total column and
+// row.
+export function readableTables(r, opts = {}) {
+  const totals = opts.totals !== false;
+  const d = r.data;
+  const p = d.precision || {};
+  const fix = (v) => (v === null || v === undefined ? "" : smartToFixed(v, p.chartDecimalProportion, p.chartPrecision));
+  const grid = d.nominalScale ? `${d.nominalScale} m grid` : "";
+  const note = (span, unit) => [d.areaLabel, span, unit, grid].filter((x) => x !== undefined && x !== null && String(x).trim() !== "").join(", ");
+  const title = r.title || d.layerName || "";
+  if (r.kind === "sankey") {
+    const periods = d.periods || [];
+    const span = periods.length > 1 ? `${periods[0]} to ${periods[periods.length - 1]}` : periods[0] || "";
+    const tables = Object.keys(d.matrix).map((key) => {
+      const [from, to] = key.split(" → ");
+      const m = d.matrix[key];
+      const at = (a, b) => {
+        const i = m.index.indexOf(a);
+        const j = m.columns.indexOf(b);
+        return i < 0 || j < 0 ? 0 : Number(m.values[i][j]) || 0;
+      };
+      const all = m.index.concat(m.columns.filter((c) => m.index.indexOf(c) === -1));
+      const names = all.filter((n) => all.some((o) => at(n, o) !== 0 || at(o, n) !== 0));
+      const body = names.map((a) => {
+        const row = names.map((b) => at(a, b));
+        return totals ? [a, ...row, sumOf(row)] : [a, ...row];
+      });
+      const rows = [["From", ...names, ...(totals ? ["Total"] : [])], ...body];
+      if (totals) {
+        const cols = names.map((_, j) => sumOf(body.map((row) => row[j + 1])));
+        rows.push(["Total", ...cols, sumOf(cols)]);
+      }
+      return { title: `${from} to ${to}`, matrix: { from, to }, rows };
+    });
+    return { title, note: note(span, UNIT_WORDS[d.areaFormat] || d.unitText), tables };
+  }
+  const unit = d.isThematic ? UNIT_WORDS[d.areaFormat] || d.yLabel : d.yLabel;
+  if (d.isCollection) {
+    const xs = d.rows.map((row) => row.x);
+    const span = xs.length > 1 ? `${xs[0]}-${xs[xs.length - 1]}` : xs[0] || "";
+    const rows = [[d.xLabel || "Year", ...d.columns]].concat(d.rows.map((row) => [row.x, ...row.values.map(fix)]));
+    return { title, note: note(span, unit), tables: [{ title: "", rows }] };
+  }
+  const values = d.rows.length ? d.rows[0].values : [];
+  const rows = [["Class", d.yLabel]].concat(d.columns.map((c, i) => [c, fix(values[i])]));
+  return { title, note: note("", unit), tables: [{ title: "", rows }] };
 }
 
 // Transition periods as [start, end] pairs. Each entry is a year (1990, the
@@ -325,7 +389,7 @@ export function validatePeriods(periods, range = null) {
 
 // Layers that draw Sankey charts (chartable, sankey on).
 export function sankeyLayers(s) {
-  return s.layers.filter((l) => l.chartable && l.kind !== "select" && chartParams(l).sankey);
+  return s.layers.filter((l) => l.chartable && !isSelectLayer(l) && chartParams(l).sankey);
 }
 
 // The valid year range for transition periods: the union of the years of
@@ -697,7 +761,13 @@ export function createAreaCharter(store, deps = {}) {
     const { geojson = null, ...kept } = extra || {};
     const withEE = needsEE();
     if (withEE && ready()) {
-      if (!(await eeReady()) || !token.isCurrent()) return;
+      const ok = await eeReady();
+      if (!token.isCurrent()) return;
+      if (!ok) {
+        // a moved map view marked charting as underway: nothing will chart
+        if (store.get().charting) store.set({ charting: false }, "chart-cancel");
+        return;
+      }
     }
     if (withEE && typeof geometry === "function") geometry = geometry();
     const s = store.get();
@@ -719,9 +789,13 @@ export function createAreaCharter(store, deps = {}) {
       else notify("Invalid Transition Periods Provided: " + v.errors.join(" "));
     }
 
+    // one run's shared state for the plug-ins' jobs: a tile time lapse's line
+    // and Sankey read each tile once (engine/tilechart.js runTiles); let go
+    // with the run
+    const run = {};
     const tasks = jobs.map((job, index) => {
       const p = job.params;
-      if (!isEE(job.layer)) return chartByPlugin(job, index, { geojson, label }, areaKey, z, shared, token);
+      if (!isEE(job.layer)) return chartByPlugin(job, index, { geojson, label }, areaKey, z, shared, token, run);
       const inputs = areaChartInputs({ scale: p.scale, transform: p.transform, crs: p.crs, minZoomSpecifiedScale: p.minZoomSpecifiedScale }, z);
       let periods = null;
       if (job.kind === "sankey") {
@@ -761,7 +835,7 @@ export function createAreaCharter(store, deps = {}) {
 
   // A layer another plug-in charts (an ArcGIS service): its chart(), cached
   // like a reduction by layer, kind, area, zoom (pixel size) and periods.
-  function chartByPlugin(job, index, area, areaKey, z, shared, token) {
+  function chartByPlugin(job, index, area, areaKey, z, shared, token, run) {
     const pl = plugin(job.layer.kind);
     if (!pl || typeof pl.chart !== "function") return null;
     const periods = job.kind === "sankey" ? job.params.sankeyTransitionPeriods || shared : null;
@@ -773,7 +847,7 @@ export function createAreaCharter(store, deps = {}) {
       cache.set(ck, pr);
     } else {
       try {
-        pr = Promise.resolve(pl.chart(job.layer, area, { fetch: deps.fetch, zoom: z, kind: job.kind, params: job.params, periods }));
+        pr = Promise.resolve(pl.chart(job.layer, area, { fetch: deps.fetch, zoom: z, kind: job.kind, params: job.params, periods, run }));
       } catch (e) {
         pr = Promise.reject(e);
       }

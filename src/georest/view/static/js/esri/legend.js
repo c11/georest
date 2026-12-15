@@ -81,8 +81,10 @@ export async function serviceLegend(url, info, esriOpts = {}, opts = {}) {
   const o = esriOpts || {};
   const params = {};
   if (o.renderingRule) params.renderingRule = o.renderingRule;
-  const out = await esriRequest(url + "/legend", params, opts);
   const isImage = /\/ImageServer$/i.test(url);
+  // the bands drawn as red, green and blue, so the legend names them (not 1, 2, 3)
+  if (isImage && o.bandIds !== undefined && o.bandIds !== null) params.bandIds = [].concat(o.bandIds).join(",");
+  const out = await esriRequest(url + "/legend", params, opts);
   let entries = out.layers || [];
   if (!isImage && info && Array.isArray(info.layers) && info.layers.length) {
     const keep = layerChoice(info.layers, o.layers);

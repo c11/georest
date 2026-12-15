@@ -47,7 +47,9 @@ _USER_AGENT = f"georest/{_VERSION} (+https://github.com/redcastle-resources/geor
 #: `retries=`; `retries=1` disables retrying.
 _RETRIES = 3
 #: Transient gateway failures worth a short backoff. 500 is deliberately
-#: absent: from these APIs it means "your query failed", not "try again".
+#: absent: from these APIs it means "your query failed", not "try again",
+#: unless its body asks for a retry (the Water Quality Portal's "a data
+#: provider failed before any data was sent - please retry the request").
 _RETRY_STATUSES = frozenset({502, 503, 504})
 _RETRY_BASE = 1.0  # seconds; attempt n sleeps _RETRY_BASE * 2**n (1 s, 2 s, ...)
 #: A 429 is retried only if the server's `Retry-After` is at most this many
@@ -145,8 +147,11 @@ def _request(
             if code in _RETRY_STATUSES and not last:
                 _sleep(_RETRY_BASE * 2**attempt)
                 continue
-            msg = f"Request failed ({code}): {url}"
             body = _read_error_body(exc)
+            if code == 500 and not last and "retry" in body.lower():
+                _sleep(_RETRY_BASE * 2**attempt)
+                continue
+            msg = f"Request failed ({code}): {url}"
             if body:
                 msg += "\n" + body
             raise RuntimeError(msg) from exc

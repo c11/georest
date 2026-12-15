@@ -10,24 +10,48 @@ import { hitTest } from "./hittest.js";
 import { isChartOnly } from "../util.js";
 
 const NAME_KEYS = ["name", "title", "label"];
+// field names that hold a name, spelled other ways (buurtnaam, STATE_NAME, nom, nombre)
+const NAME_LIKE = /name|naam|^nom$|^nombre$|title|label/i;
+// fields that identify a row but say nothing to a person
+const ID_LIKE = /^(fid|id|oid|gid|objectid|__oid|globalid|mvt_id|shape_(area|length|leng))$/i;
+// with no name, this many fields show (the rest are in Query)
+const HOVER_FIELDS = 3;
 const present = (v) => v !== undefined && v !== null && String(v).trim() !== "";
+const scalar = (v) => present(v) && typeof v !== "object";
+const SEP = " · ";
 
-// The feature's name for the tooltip: a name, NAME, title or label field (any
-// case), else the layer's display field, else the layer name.
-export function hoverName(props, { displayField, layerName } = {}) {
+// The tooltip for a feature: viz.hoverFields when given ("field: value" for
+// each); else its name (a name, title or label field, any field whose name
+// holds one, as buurtnaam or STATE_NAME, or the layer's display field), with
+// the value the layer is styled by (classProperty or colorProperty); else
+// that value (FIA plots by species); else its first few fields with their
+// values; else the layer's name.
+export function hoverName(props, { displayField, classProperty, colorProperty, hoverFields, layerName } = {}) {
   const p = props || {};
   const keys = Object.keys(p);
-  for (const want of NAME_KEYS) {
-    const exact = keys.find((k) => k === want && present(p[k]));
-    const k = exact || keys.find((x) => x.toLowerCase() === want && present(p[x]));
-    if (k) return String(p[k]);
+  if (Array.isArray(hoverFields) && hoverFields.length) {
+    const parts = hoverFields.filter((f) => present(p[f])).map((f) => `${f}: ${p[f]}`);
+    if (parts.length) return parts.join(SEP);
   }
-  if (displayField && present(p[displayField])) return String(p[displayField]);
+  let nameKey = null;
+  for (const want of NAME_KEYS) {
+    nameKey = keys.find((k) => k === want && present(p[k])) || keys.find((x) => x.toLowerCase() === want && present(p[x]));
+    if (nameKey) break;
+  }
+  if (!nameKey) nameKey = keys.find((k) => NAME_LIKE.test(k) && scalar(p[k]) && typeof p[k] === "string") || null;
+  if (!nameKey && displayField && present(p[displayField])) nameKey = displayField;
+  const styledKey = [classProperty, colorProperty].find((k) => k && present(p[k]) && k !== nameKey) || null;
+  if (nameKey) return styledKey ? `${p[nameKey]}${SEP}${styledKey}: ${p[styledKey]}` : String(p[nameKey]);
+  if (classProperty && present(p[classProperty])) return String(p[classProperty]);
+  // colored by a number: the number, named (carbon per acre: "tons: 51.4")
+  if (colorProperty && present(p[colorProperty])) return `${colorProperty}: ${p[colorProperty]}`;
+  const fields = keys.filter((k) => !ID_LIKE.test(k) && scalar(p[k])).slice(0, HOVER_FIELDS);
+  if (fields.length) return fields.map((k) => `${k}: ${p[k]}`).join(SEP);
   return layerName ? String(layerName) : "";
 }
 
 // Layers hover can name: visible vectors drawn in the browser.
-const HOVER_KINDS = ["geojson", "esri.feature"];
+const HOVER_KINDS = ["geojson", "geojson.timelapse", "esri.feature"];
 export const isHoverable = (layer) => !!layer && !!layer.visible && HOVER_KINDS.indexOf(layer.kind) > -1 && !isChartOnly(layer);
 
 // topHit([{layer, parts, displayField}] top layer first, {lng, lat}, zoom)
@@ -41,7 +65,10 @@ export function topHit(sources, at, zoom) {
     return {
       layer: s.layer,
       key: s.layer.id + ":" + p.fid,
-      name: hoverName(p.props, { displayField: s.displayField, layerName: s.layer.name }),
+      name: hoverName(p.props, { displayField: s.displayField, classProperty: s.layer.viz && s.layer.viz.classProperty,
+        colorProperty: s.layer.viz && s.layer.viz.colorProperty,
+        hoverFields: s.layer.viz && s.layer.viz.hoverFields,
+        layerName: s.layer.name }),
       feature: { type: "Feature", properties: {}, geometry: p.geom },
     };
   }

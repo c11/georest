@@ -26,11 +26,19 @@ export function rendererFields(info) {
   return out.filter((f) => typeof f === "string" && f);
 }
 
+// Whether a zoom is outside the layer's scale range, and which way it is:
+// "in" (zoomed out past its minScale: zoom in) or "out" (zoomed in past its
+// maxScale, as a national extent that hands off to a regional one: zoom out);
+// false inside it.
 const outOfScale = (info, zoom) => {
   const s = scaleAt(zoom);
   const min = Number(info && info.minScale) || 0;
   const max = Number(info && info.maxScale) || 0;
-  return (min > 0 && s > min) || (max > 0 && s < max);
+  // ends included, within a part in a million: services set them at a zoom's
+  // scale, which computed here can come out a hair past it
+  if (min > 0 && s > min * (1 + 1e-6)) return "in";
+  if (max > 0 && s < max * (1 - 1e-6)) return "out";
+  return false;
 };
 
 const unique = (xs) => [...new Set(xs)];
@@ -139,8 +147,9 @@ export function createFeatureSource(url, info, esriOpts = {}, opts = {}) {
 
   function partsFor(coord, zoom, signal) {
     const key = `${zoom}/${coord.x}/${coord.y}`;
-    if (outOfScale(info, zoom)) {
-      onStatus({ key, zoom, capped: false, shown: 0, outOfScale: true });
+    const way = outOfScale(info, zoom);
+    if (way) {
+      onStatus({ key, zoom, capped: false, shown: 0, outOfScale: way });
       return Promise.resolve([]);
     }
     if (Array.isArray(o.bbox) && o.bbox.length === 4) {

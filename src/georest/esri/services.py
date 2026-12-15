@@ -8,23 +8,23 @@ data (a tile URL template, a GeoJSON dict) instead of rendering it anywhere.
 
 Quick start::
 
-    from georest.esri import services
+    from georest.esri import portal, services
+
+    # Find the services first: Esri's World Imagery and USA counties, on ArcGIS Online
+    found = portal.searchPortal("World Imagery", portal="agol")
+    imagery = next(h["url"] for h in found if h["owner"] == "esri" and h["title"] == "World Imagery")
+    found = portal.searchPortal("USA Counties", portal="agol")
+    counties = next(h["url"] for h in found
+                    if h["owner"] == "esri_dm" and h["title"] == "USA Counties Generalized Boundaries") + "/0"
 
     # Image/Map Service tile URL template
-    tile_url = services.getImageServiceTileUrl("https://.../ImageServer")
+    tile_url = services.getImageServiceTileUrl(imagery)
 
     # Feature Service query (pre-flight count + fetch)
-    geojson = services.queryFeatureService(
-        "https://services.arcgis.com/.../FeatureServer/0",
-        where="STATE='UT'",
-        max_features=2000,
-    )
+    geojson = services.queryFeatureService(counties, where="STATE_ABBR = 'UT'", max_features=2000)
 
     # More rows than the server hands out at once: fetched a page at a time
-    geojson = services.queryFeatureService(layer_url, max_features=20000, if_more="page")
-
-    # Server-side window functions: the largest feature per group
-    top = services.topNPerGroup(layer_url, field="acres", group_by="state")
+    geojson = services.queryFeatureService(counties, max_features=5000, if_more="page")
 
 ``georest.usfs.edw`` is built on these: its queries are these functions
 pointed at a Forest Service Enterprise Data Warehouse layer.
@@ -168,9 +168,12 @@ def queryFeatureServiceCount(
 
     Example::
 
-        from georest.esri import services
+        from georest.esri import portal, services
 
-        quakes = "https://sampleserver6.arcgisonline.com/arcgis/rest/services/Earthquakes_Since1970/FeatureServer/0"
+        # Esri's sample earthquakes service, found on ArcGIS Online
+        found = portal.searchPortal("Earthquakes Since 1970", portal="agol")
+        quakes = next(h["url"] for h in found
+                      if h["title"] == "Earthquakes_Since1970" and h["type"] == "Map Service") + "/0"
         services.queryFeatureServiceCount(quakes, where="magnitude >= 8")   # how many before fetching
     """
     url = _resolve_url(url_or_result)
@@ -312,9 +315,12 @@ def queryFeatureService(
     Example::
 
         import georest
-        from georest.esri import services
+        from georest.esri import portal, services
 
-        quakes = "https://sampleserver6.arcgisonline.com/arcgis/rest/services/Earthquakes_Since1970/FeatureServer/0"
+        # Esri's sample earthquakes service, found on ArcGIS Online
+        found = portal.searchPortal("Earthquakes Since 1970", portal="agol")
+        quakes = next(h["url"] for h in found
+                      if h["title"] == "Earthquakes_Since1970" and h["type"] == "Map Service") + "/0"
         big = services.queryFeatureService(quakes, where="magnitude >= 8")
         every = services.queryFeatureService(quakes, where="magnitude >= 6",
                                              max_features=5000, if_more="page")
@@ -839,9 +845,12 @@ def getLayerInfo(url_or_result: str | dict, token: str | None = None, timeout: i
     Example::
 
         import georest
-        from georest.esri import services
+        from georest.esri import portal, services
 
-        quakes = "https://sampleserver6.arcgisonline.com/arcgis/rest/services/Earthquakes_Since1970/FeatureServer/0"
+        # Esri's sample earthquakes service, found on ArcGIS Online
+        found = portal.searchPortal("Earthquakes Since 1970", portal="agol")
+        quakes = next(h["url"] for h in found
+                      if h["title"] == "Earthquakes_Since1970" and h["type"] == "Map Service") + "/0"
         info = services.getLayerInfo(quakes)
         georest.to_frame(info["fields"])   # name, type and alias of each field
     """
@@ -963,7 +972,8 @@ def exportImage(
         interpolation (str, optional): Resampling method, e.g.
             ``"RSP_BilinearInterpolation"``, ``"RSP_NearestNeighbor"``,
             ``"RSP_CubicConvolution"``. Defaults to
-            ``"RSP_BilinearInterpolation"``.
+            ``"RSP_BilinearInterpolation"``; ``None`` leaves it to the
+            server.
         out_path (str, optional): If given, write the image bytes to this
             path and return the path instead of the raw bytes.
         token (str, optional): ArcGIS token for secured services.
@@ -983,9 +993,11 @@ def exportImage(
 
     Example::
 
-        from georest.esri import services
+        from georest.esri import portal, services
 
-        lcms = "https://imagery.geoplatform.gov/iipp/rest/services/Vegetation/USFS_EDW_LCMS_AnnualChange_CONUS/ImageServer"
+        # LCMS annual change, found on the Interagency Imagery Portal (IIPP)
+        found = portal.searchPortal('LCMS annual change type:"Image Service"', portal="iipp", limit=100)
+        lcms = next(h["url"] for h in found if "AnnualChange" in h["title"] and h["title"].endswith("_CONUS"))
         png = services.exportImage(lcms, bbox=(-105.95, 40.5, -105.55, 40.75),
                                    size=(600, 400), image_format="png")
         # In a notebook: from IPython.display import Image; Image(png)
@@ -998,9 +1010,10 @@ def exportImage(
         "size": f"{size[0]},{size[1]}",
         "imageSR": str(out_sr if out_sr is not None else bbox_sr),
         "format": image_format,
-        "interpolation": interpolation,
         "f": "image",
     }
+    if interpolation is not None:  # None: the server's own default
+        params["interpolation"] = interpolation
     if mosaic_rule is not None:
         params["mosaicRule"] = json.dumps(mosaic_rule)
     if rendering_rule is not None:
@@ -1073,9 +1086,11 @@ def getSupportedOperations(
 
     Example::
 
-        from georest.esri import services
+        from georest.esri import portal, services
 
-        lcms = "https://imagery.geoplatform.gov/iipp/rest/services/Vegetation/USFS_EDW_LCMS_AnnualChange_CONUS/ImageServer"
+        # LCMS annual change, found on the Interagency Imagery Portal (IIPP)
+        found = portal.searchPortal('LCMS annual change type:"Image Service"', portal="iipp", limit=100)
+        lcms = next(h["url"] for h in found if "AnnualChange" in h["title"] and h["title"].endswith("_CONUS"))
         [op["name"] for op in services.getSupportedOperations(lcms)]
     """
     url = _resolve_url(url_or_result)
@@ -1190,9 +1205,11 @@ def computeStatisticsHistograms(
 
     Example::
 
-        from georest.esri import services
+        from georest.esri import portal, services
 
-        lcms = "https://imagery.geoplatform.gov/iipp/rest/services/Vegetation/USFS_EDW_LCMS_AnnualChange_CONUS/ImageServer"
+        # LCMS annual change, found on the Interagency Imagery Portal (IIPP)
+        found = portal.searchPortal('LCMS annual change type:"Image Service"', portal="iipp", limit=100)
+        lcms = next(h["url"] for h in found if "AnnualChange" in h["title"] and h["title"].endswith("_CONUS"))
         box = {"rings": [[[-105.9, 40.55], [-105.6, 40.55], [-105.6, 40.7],
                            [-105.9, 40.7], [-105.9, 40.55]]],
                "spatialReference": {"wkid": 4326}}
@@ -1330,9 +1347,11 @@ def identifyPixelValue(
 
     Example::
 
-        from georest.esri import services
+        from georest.esri import portal, services
 
-        lcms = "https://imagery.geoplatform.gov/iipp/rest/services/Vegetation/USFS_EDW_LCMS_AnnualChange_CONUS/ImageServer"
+        # LCMS annual change, found on the Interagency Imagery Portal (IIPP)
+        found = portal.searchPortal('LCMS annual change type:"Image Service"', portal="iipp", limit=100)
+        lcms = next(h["url"] for h in found if "AnnualChange" in h["title"] and h["title"].endswith("_CONUS"))
         services.identifyPixelValue(lcms, x=-105.75, y=40.62)["value"]   # the class at one point
     """
     url = _resolve_url(url_or_result)
@@ -1451,9 +1470,11 @@ def getSamples(
     Example::
 
         import georest
-        from georest.esri import services
+        from georest.esri import portal, services
 
-        lcms = "https://imagery.geoplatform.gov/iipp/rest/services/Vegetation/USFS_EDW_LCMS_AnnualChange_CONUS/ImageServer"
+        # LCMS annual change, found on the Interagency Imagery Portal (IIPP)
+        found = portal.searchPortal('LCMS annual change type:"Image Service"', portal="iipp", limit=100)
+        lcms = next(h["url"] for h in found if "AnnualChange" in h["title"] and h["title"].endswith("_CONUS"))
         points = [(-105.75, 40.62), (-105.70, 40.60), (-105.65, 40.58)]
         georest.to_frame(services.getSamples(lcms, points))
     """
@@ -1578,9 +1599,11 @@ def queryBoundary(
 
     Example::
 
-        from georest.esri import services
+        from georest.esri import portal, services
 
-        lcms = "https://imagery.geoplatform.gov/iipp/rest/services/Vegetation/USFS_EDW_LCMS_AnnualChange_CONUS/ImageServer"
+        # LCMS annual change, found on the Interagency Imagery Portal (IIPP)
+        found = portal.searchPortal('LCMS annual change type:"Image Service"', portal="iipp", limit=100)
+        lcms = next(h["url"] for h in found if "AnnualChange" in h["title"] and h["title"].endswith("_CONUS"))
         boundary = services.queryBoundary(lcms)   # the area the imagery actually covers
     """
     url = _resolve_url(url_or_result)

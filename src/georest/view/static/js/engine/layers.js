@@ -10,9 +10,11 @@
 // `error` and `legend` back. A timelapse is one record with a frame overlay
 // per year; its controller (engine/timelapse.js) drives it through the frame
 // hooks below, and sync() stacks the frames in the timelapse's list slot.
-import { prepareViz, createColorCycle, normVecStyle } from "./viz.js";
+import { prepareViz, createColorCycle, normVecStyle, vectorClasses } from "./viz.js";
+import { classStyler } from "./vectorclasses.js";
 import { createTimelapse } from "./timelapse.js";
 import { createTileOverlay, progressOf } from "./tiles.js";
+import { templateUrl } from "./tileframes.js";
 import { createVectorTileOverlay, tileBounds, flatten } from "./vectortiles.js";
 import { geomKinds } from "../ui/legend.js";
 import { pluginFor } from "../plugins/index.js";
@@ -20,7 +22,7 @@ import { isTimelapse, isChartOnly } from "../util.js";
 import { lazyEE } from "./ee.js";
 import { windQueryItem, WIND_UNIT_PROPS } from "./wind.js";
 
-const TILE_TYPES = ["geeImage", "geeImageCollection", "geeVectorImage", "tileMapService"];
+const TILE_TYPES = ["geeImage", "geeImageCollection", "geeVectorImage", "tileMapService", "lidarPoints"];
 const DATA_TYPES = ["geeVector", "geoJSONVector"];
 const VIZ_KEYS = ["bands", "min", "max", "gain", "bias", "gamma", "palette", "forceRgbOutput"];
 // the original's possibleVizKeys
@@ -41,6 +43,7 @@ function layerTypeOf(layer) {
   if (layer.kind === "geojson") return "geoJSONVector";
   if (layer.kind === "tile") return "tileMapService";
   if (layer.kind === "dynamic") return "dynamicMapService";
+  if (layer.kind === "lidar") return "lidarPoints";
   if (String(layer.kind).startsWith("esri.")) return layer.kind;
   return layer.viz && layer.viz.layerType;
 }
@@ -173,7 +176,9 @@ export function createLayerEngine(gmap, store, deps = {}) {
   function addGeoJson(r, v) {
     setGeoms(r, geomKinds(flatten(v).map((p) => p.kind)));
     r.style = normVecStyle(r.viz);
-    r.overlay = createVectorTileOverlay({ google: g, geojson: v, style: r.style, opacity: r.opacity, opacityRatio: r.viz.opacityRatio, name: r.id, onProgress: () => reportProgress(r) });
+    // a layer colored by a property (viz.classProperty): each feature in its class's color
+    const styleFor = classStyler(r.viz) || undefined;
+    r.overlay = createVectorTileOverlay({ google: g, geojson: v, style: r.style, styleFor, opacity: r.opacity, opacityRatio: r.viz.opacityRatio, name: r.id, onProgress: () => reportProgress(r) });
     if (r.opacity !== 1) r.overlay.setOpacity(r.opacity);
     r.tileType = true;
     r.dataType = false;
@@ -269,7 +274,9 @@ export function createLayerEngine(gmap, store, deps = {}) {
       } catch (err) {
         /* the legend keeps its polygon swatch */
       }
-      item = viz.styleParams !== undefined ? item.style(viz.styleParams) : eeApi.Image().paint(item, null, viz.strokeWeight);
+      const classes = vectorClasses(viz);
+      if (classes) item = styleByClass(item, viz.classProperty, classes, viz.styleParams);
+      else item = viz.styleParams !== undefined ? item.style(viz.styleParams) : eeApi.Image().paint(item, null, viz.strokeWeight);
       viz.palette = viz.strokeColor;
     }
     requestMap(item, viz, (tilesUrl, failure) => {
@@ -282,6 +289,22 @@ export function createLayerEngine(gmap, store, deps = {}) {
       if (!r.visible || isWindViz(r.viz)) setLoading(r, false);
       sync();
     });
+  }
+
+  // Each class's features take that class's color for outline and fill (the
+  // fill keeps the styleParams fill's alpha). Filter.eq matches the value as
+  // Earth Engine compares it, so 1 finds a property stored as 1.0. Features
+  // in no class are not drawn, as they are in no legend entry.
+  function styleByClass(item, prop, classes, sp) {
+    const fc = eeApi.FeatureCollection(item);
+    const alpha = String(sp.fillColor || "000000AA").slice(6, 8) || "AA";
+    const parts = classes.map((c) => {
+      const hex = c.color.replace(/^#/, "");
+      const style = { color: hex, fillColor: hex + alpha };
+      return fc.filter(eeApi.Filter.eq(prop, c.value)).map((f) => f.set("dz_style", style));
+    });
+    const styled = parts.reduce((a, b) => a.merge(b));
+    return styled.style({ ...sp, styleProperty: "dz_style" });
   }
 
   // port of 2templates.js addLayer getGEEMapService: one retry when Earth
@@ -350,11 +373,21 @@ export function createLayerEngine(gmap, store, deps = {}) {
       idx.forEach((i) => r.warm.add(i));
       if (r.warm.size !== before) sync();
     },
-    // tilesUrl: an Earth Engine URL format, or (coord, zoom) => url
+    // tilesUrl: an Earth Engine URL format, or (coord, zoom) => url, or
+    // {vector: GeoJSON}: a vector time lapse's frame, drawn as a GeoJSON layer
     setFrameUrl(id, i, tilesUrl) {
       const r = recs.get(id);
       if (!r || !r.frames[i]) return;
-      const tileUrl = typeof tilesUrl === "function" ? tilesUrl : (coord, zoom) => tilesUrl.replace("{x}", coord.x).replace("{y}", coord.y).replace("{z}", zoom);
+      if (tilesUrl && tilesUrl.vector) {
+        const overlay = createVectorTileOverlay({ google: g, geojson: tilesUrl.vector, style: normVecStyle(r.viz),
+          styleFor: classStyler(r.viz) || undefined, opacity: r.frames[i].opacity, opacityRatio: r.viz.opacityRatio,
+          name: `${r.id}:${i}`, onProgress: () => frameLoading(r) });
+        overlay.setOpacity(r.frames[i].opacity);
+        r.frames[i].overlay = overlay;
+        changed();
+        return;
+      }
+      const tileUrl = typeof tilesUrl === "function" ? tilesUrl : templateUrl(tilesUrl);
       // every frame's tiles count toward the timelapse's progress
       const overlay = tileOverlay(r, tileUrl);
       overlay.setOpacity(r.frames[i].opacity);
@@ -408,6 +441,7 @@ export function createLayerEngine(gmap, store, deps = {}) {
   function addTimelapse(layer, loader) {
     const r = {
       id: layer.id,
+      kind: layer.kind,
       layerType: "timelapse",
       tileType: true,
       dataType: false,
@@ -434,6 +468,8 @@ export function createLayerEngine(gmap, store, deps = {}) {
   const ctx = {
     g,
     gmap,
+    // the basemap menu's state (engine/maps.js), when the viewer passes it
+    basemap: deps.basemap || null,
     ee: eeApi,
     store,
     recs,
@@ -572,6 +608,8 @@ export function createLayerEngine(gmap, store, deps = {}) {
     }
     if (r.tileType) sync();
     else if (r.dataType) r.overlay && r.overlay.setMap(on ? gmap : null);
+    // lidar points are tiles in the stack, read from the server only while shown
+    if (r.layerType === "lidarPoints" && r.overlay) r.overlay.setMap(on ? gmap : null);
     if (!on) setLoading(r, false);
     changed();
   }
@@ -678,9 +716,13 @@ export function createLayerEngine(gmap, store, deps = {}) {
   // other layer and for a layer that is off. Asks the network nothing.
   const drawnParts = (id, zoom) => {
     const r = recs.get(id);
-    if (!r || !r.visible || !r.overlay || typeof r.overlay.loadedParts !== "function") return null;
-    if (r.kind !== "geojson" && r.kind !== "esri.feature") return null;
-    return { parts: r.overlay.loadedParts(zoom) || [], displayField: (r.info && r.info.displayField) || null };
+    if (!r || !r.visible) return null;
+    // a vector time lapse: the frame showing (the last, in cumulative mode)
+    const shown = r.timelapse ? (r.frames || []).filter((f) => f.overlay && f.opacity > 0).pop() : null;
+    const overlay = shown ? shown.overlay : r.overlay;
+    if (!overlay || typeof overlay.loadedParts !== "function") return null;
+    if (r.kind !== "geojson" && r.kind !== "esri.feature" && r.kind !== "geojson.timelapse") return null;
+    return { parts: overlay.loadedParts(zoom) || [], displayField: (r.info && r.info.displayField) || null };
   };
 
   // React to the store: visibility, opacity and order are state.

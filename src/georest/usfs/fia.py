@@ -51,11 +51,12 @@ You may obtain a copy of the License at
 from __future__ import annotations
 
 import difflib
+import functools
 import logging
 from collections.abc import Sequence
 from typing import Any, Union
 
-from ._http import get_json
+from ._http import UpstreamError, UpstreamUnavailable, get_json
 
 # FIA's discovery functions live in vocab, beside the catalog cache, but
 # they are part of using FIA, so they are reachable here too: one import,
@@ -77,8 +78,11 @@ __all__ = [
     "find_evaluations", "get_evaluation",
     "find_groupings", "describe_grouping", "grouping_labels",
     "estimate", "validate", "reliable",
-    "FIAValidationError", "FOREST_DEFINITIONS",
+    "plots", "plot_values",
+    "find_urban_areas", "find_urban_attributes", "find_urban_groupings", "urban_estimate",
+    "FIAValidationError", "UpstreamError", "UpstreamUnavailable", "FOREST_DEFINITIONS", "TEMPORAL_BASES",
     "DEFAULT_MAX_SE_PCT", "DEFAULT_MIN_PLOTS",
+    "OWNER_GROUPS", "PLOT_LOCATION_NOTE", "PLOT_VALUES_NOTE",
 ]
 
 logger = logging.getLogger(__name__)
@@ -102,6 +106,14 @@ _NEEDS_GROWTH_ACCT = frozenset({"EXPGROW", "EXPMORT", "EXPREMV", "EXPCHNG"})
 #: million under RPADEF (checked 2026-10-27). The definition is always
 #: sent explicitly, so two people pulling "the same" number agree.
 FOREST_DEFINITIONS = ("FIADEF", "RPADEF")
+
+#: The temporal basis of a grouping (``rtime``, ``ctime``, ``ptime``): which
+#: measurement of a remeasured plot classifies it. They matter only for
+#: change, growth, removals and mortality, which span two measurements: the
+#: same mortality, grouped by stand size, differs by which visit's stand
+#: size is used. FIADB-API's own values, matched without regard to case.
+TEMPORAL_BASES = ("CURRENT", "PREVIOUS", "CURRENT IF AVAILABLE ELSE PREVIOUS",
+                  "PREVIOUS IF AVAILABLE ELSE CURRENT", "ACCOUNTING")
 
 #: Above this many characters of ``strFilter`` the request goes by POST,
 #: keeping a long filter out of the URL. FIADB-API answers POST and GET
@@ -206,6 +218,85 @@ def _check_grouping(which: str, label: str) -> None:
     )
 
 
+def _circle_params(circle) -> dict[str, Any]:
+    """FIADB-API's circle retrieval for ``circle``: ``(lat, lon, miles)`` or
+    ``{"lat", "lon", "miles"}``. ``reptype=Circle`` goes with it: the API
+    ignores lat, lon and radius without it and estimates the whole state
+    (seen live: all of Minnesota's 17.5 million acres of forest for a
+    30-mile circle around Duluth)."""
+    try:
+        if isinstance(circle, dict):
+            lat, lon, miles = circle["lat"], circle["lon"], circle.get("miles", circle.get("radius"))
+        else:
+            lat, lon, miles = circle
+        lat, lon, miles = float(lat), float(lon), float(miles)
+    except (TypeError, ValueError, KeyError):
+        raise FIAValidationError(
+            f"circle: (lat, lon, miles) or {{'lat': ..., 'lon': ..., 'miles': ...}}, in decimal degrees and "
+            f"miles, not {circle!r}") from None
+    if not (0 < lat <= 90 and -180 <= lon < 0 and miles > 0):
+        raise FIAValidationError(
+            f"circle: FIA covers the United States, so its latitude is 0 to 90 and its longitude -180 to 0 "
+            f"(west is negative), and its radius more than 0 miles; got lat={lat}, lon={lon}, miles={miles}")
+    num = lambda v: int(v) if float(v).is_integer() else v  # noqa: E731
+    return {"lat": num(lat), "lon": num(lon), "radius": num(miles), "reptype": "Circle"}
+
+
+def _report_params(wc, snum, *, rselected, cselected, pselected, forest_definition, str_filter,
+                   circle=None, rtime="", ctime="", ptime="", validate_first=True) -> dict[str, Any]:
+    """The ``/fullreport`` request shared by :func:`estimate` and
+    :func:`plot_values`, checked."""
+    if validate_first:
+        validate(wc, snum)
+        for _which, _label in (("rselected", rselected), ("cselected", cselected),
+                               ("pselected", pselected)):
+            if _label:
+                _check_grouping(_which, _label)
+    fd = str(forest_definition).upper()
+    if fd not in FOREST_DEFINITIONS:
+        raise FIAValidationError(
+            f"forest_definition must be one of {FOREST_DEFINITIONS}, "
+            f"got {forest_definition!r}"
+        )
+    params: dict[str, Any] = {
+        "wc": ",".join(str(w) for w in _as_list(wc)),
+        "snum": snum,
+        # NJSON, not JSON. ``/fullreport`` with outputFormat=JSON is broken
+        # server-side: EVALIDator raises "Key Error / Received an Error:
+        # 'row'" while building the nested row/column structure and hands
+        # back an HTML error page under HTTP 200. Confirmed against API
+        # v2.1.7 (2026-07-30) / FIADB_1.9.4.00 -- the SAME query returns a
+        # full report as HTML, NHTML, CSV, XML or NJSON, so this is a bug
+        # in that one serializer rather than an outage or a bad request.
+        #
+        # NJSON is also the better shape for us: a flat ``estimates`` list
+        # carrying SE_PERCENT and PLOT_COUNT directly, instead of
+        # cellSE/cellPlotNumerator nested two levels deep.
+        #
+        # Note the asymmetry -- the PARAMETER endpoints
+        # (/fullreport/parameters/<name>, used by vocab.py) are the
+        # reverse: JSON works there and NJSON returns an error page. Do
+        # not "unify" these two on one format.
+        "outputFormat": "NJSON",
+        "FIAorRPA": fd,
+    }
+    for key, value in (("rselected", rselected), ("cselected", cselected), ("pselected", pselected)):
+        if value:
+            params[key] = value
+    for key, value in (("rtime", rtime), ("ctime", ctime), ("ptime", ptime)):
+        if value:
+            basis = " ".join(str(value).upper().split())
+            if basis not in TEMPORAL_BASES:
+                raise FIAValidationError(f"{key}={value!r} is not a temporal basis FIA knows: "
+                                         f"{', '.join(TEMPORAL_BASES)}")
+            params[key] = basis
+    if circle is not None:
+        params.update(_circle_params(circle))
+    if str_filter:
+        params["strFilter"] = str_filter
+    return params
+
+
 def estimate(wc: Union[int, Sequence[int]], snum: int, *,
              rselected: str = "",
              cselected: str = "",
@@ -213,6 +304,12 @@ def estimate(wc: Union[int, Sequence[int]], snum: int, *,
              sdenom: int | None = None,
              forest_definition: str = "FIADEF",
              str_filter: str = "",
+             num_filter: str = "",
+             circle=None,
+             rtime: str = "",
+             ctime: str = "",
+             ptime: str = "",
+             totals: bool = True,
              max_se_pct: float = DEFAULT_MAX_SE_PCT,
              min_plots: int = DEFAULT_MIN_PLOTS,
              validate_first: bool = True) -> Any:
@@ -253,6 +350,24 @@ def estimate(wc: Union[int, Sequence[int]], snum: int, *,
 
                 estimate(wc=412022, snum=98, rselected="Unit code",
                          str_filter="plot.unitcd in (0, 1, 2)")
+        num_filter: A filter on a ratio's numerator only (FIADB-API's
+            ``wnum``), with ``sdenom``: live paper birch per acre of all
+            forest land is ``snum=4, sdenom=2,
+            num_filter="tree.spcd = 375"``, where ``str_filter`` would
+            filter both and give paper birch per acre of land with paper
+            birch.
+        circle: Estimate a circle instead of the whole evaluation:
+            ``(lat, lon, miles)`` or ``{"lat", "lon", "miles"}``, in
+            decimal degrees (west negative). EVALIDator's circle
+            retrieval. The plots in the circle are few next to a state's,
+            so mind ``se_pct`` and ``plots``.
+        rtime, ctime, ptime: The temporal basis of the row, column and page
+            grouping, one of :data:`TEMPORAL_BASES`. Only for change,
+            growth, removals and mortality, which span two measurements of
+            a plot: which measurement's class (say, stand size) a plot
+            goes in. FIADB-API's default is ``"CURRENT"``.
+        totals: False leaves out the totals and subtotals (FIADB-API's
+            ``estOnly=Y``).
         max_se_pct: Flag cells whose standard error exceeds this.
         min_plots: Flag cells resting on fewer plots than this.
         validate_first: Check attribute/evaluation compatibility locally
@@ -262,8 +377,10 @@ def estimate(wc: Union[int, Sequence[int]], snum: int, *,
         ``pandas.DataFrame`` with one row per cell: ``row``, ``column``,
         ``estimate``, ``se_pct``, ``plots``, ``units``, ``unreliable``,
         ``unreliable_reason``, plus ``attribute``, ``evaluation`` and
-        ``forest_definition`` for provenance. Warnings the API attached
-        to the estimate are in ``df.attrs["warnings"]``, and logged.
+        ``forest_definition`` for provenance (a ratio adds its
+        ``numerator`` and ``denominator``). Warnings the API attached to
+        the estimate are in ``df.attrs["warnings"]``, and logged; the SQL
+        FIADB-API ran is in ``df.attrs["sql"]``.
 
     Raises:
         FIAValidationError: The request would fail upstream.
@@ -285,60 +402,34 @@ def estimate(wc: Union[int, Sequence[int]], snum: int, *,
         both = fia.estimate([oregon, washington], 2)
         both[both["row"] == "Total"]
         both.attrs["warnings"]   # anything FIADB-API flagged about the estimate
+
+        # Forest land within 30 miles of Duluth
+        minnesota = fia.find_evaluations("Minnesota")["wc"].iloc[0]
+        fia.estimate(minnesota, 2, circle=(46.78, -92.12, 30))
     """
-    if validate_first:
-        validate(wc, snum)
-        for _which, _label in (("rselected", rselected), ("cselected", cselected),
-                               ("pselected", pselected)):
-            if _label:
-                _check_grouping(_which, _label)
-
-    fd = str(forest_definition).upper()
-    if fd not in FOREST_DEFINITIONS:
+    if num_filter and sdenom is None:
         raise FIAValidationError(
-            f"forest_definition must be one of {FOREST_DEFINITIONS}, "
-            f"got {forest_definition!r}"
-        )
-
-    params: dict[str, Any] = {
-        "wc": ",".join(str(w) for w in _as_list(wc)),
-        "snum": snum,
-        # NJSON, not JSON. ``/fullreport`` with outputFormat=JSON is broken
-        # server-side: EVALIDator raises "Key Error / Received an Error:
-        # 'row'" while building the nested row/column structure and hands
-        # back an HTML error page under HTTP 200. Confirmed against API
-        # v2.1.7 (2026-07-30) / FIADB_1.9.4.00 -- the SAME query returns a
-        # full report as HTML, NHTML, CSV, XML or NJSON, so this is a bug
-        # in that one serializer rather than an outage or a bad request.
-        #
-        # NJSON is also the better shape for us: a flat ``estimates`` list
-        # carrying SE_PERCENT and PLOT_COUNT directly, instead of
-        # cellSE/cellPlotNumerator nested two levels deep.
-        #
-        # Note the asymmetry -- the PARAMETER endpoints
-        # (/fullreport/parameters/<name>, used by vocab.py) are the
-        # reverse: JSON works there and NJSON returns an error page. Do
-        # not "unify" these two on one format.
-        "outputFormat": "NJSON",
-        "FIAorRPA": fd,
-    }
-    if rselected:
-        params["rselected"] = rselected
-    if cselected:
-        params["cselected"] = cselected
-    if pselected:
-        params["pselected"] = pselected
+            "num_filter (FIADB-API's wnum) filters a ratio's numerator only, so it needs sdenom; "
+            "filter an ordinary estimate with str_filter")
+    params = _report_params(wc, snum, rselected=rselected, cselected=cselected, pselected=pselected,
+                            forest_definition=forest_definition, str_filter=str_filter, circle=circle,
+                            rtime=rtime, ctime=ctime, ptime=ptime, validate_first=validate_first)
     if sdenom is not None:
         params["sdenom"] = sdenom
-    if str_filter:
-        params["strFilter"] = str_filter
+    if num_filter:
+        params["wnum"] = num_filter
+    if not totals:
+        params["estOnly"] = "Y"
 
-    method = "POST" if len(str_filter) > _POST_FILTER_CHARS else "GET"
+    method = "POST" if len(str_filter) + len(num_filter) > _POST_FILTER_CHARS else "GET"
     payload = get_json(f"{FIA_BASE}/fullreport", params=params, method=method)
-    return _to_frame(payload, max_se_pct=max_se_pct, min_plots=min_plots,
-                     snum_hint=snum,
-                     selections=(bool(pselected), bool(rselected),
-                                 bool(cselected)))
+    df = _to_frame(payload, max_se_pct=max_se_pct, min_plots=min_plots,
+                   snum_hint=snum,
+                   selections=(bool(pselected), bool(rselected),
+                               bool(cselected)),
+                   sdenom_hint=sdenom)
+    df.attrs["sql"] = str(((payload or {}).get("metadata") or {}).get("sql") or "")
+    return df
 
 
 def _reason(se_pct, plots, max_se_pct, min_plots) -> str:
@@ -388,9 +479,32 @@ def _grp_assignment(selections: tuple | None) -> dict[str, str | None]:
     return out
 
 
+def _cell(rec: dict) -> tuple:
+    """An NJSON cell's (estimate, se_pct, plots, extra). A ratio estimate
+    (``sdenom``) names its fields RATIO_*, NUMERATOR_* and DENOMINATOR_*:
+    its estimate is the ratio, with the ratio's own error, on the
+    numerator's plots, and extra carries the numerator's and denominator's
+    totals."""
+    def num(v, kind=float):
+        return kind(v) if v is not None else None
+    if "RATIO_ESTIMATE" in rec:
+        return (num(rec.get("RATIO_ESTIMATE")), num(rec.get("RATIO_SE_PERCENT")),
+                num(rec.get("NUMERATOR_PLOT_COUNT"), int),
+                {"numerator": num(rec.get("NUMERATOR_ESTIMATE")), "denominator": num(rec.get("DENOMINATOR_ESTIMATE"))})
+    return num(rec.get("ESTIMATE")), num(rec.get("SE_PERCENT")), num(rec.get("PLOT_COUNT"), int), {}
+
+
+def _ratio_units(num_units: str, den_units: str) -> str:
+    """'short tons' over 'acres' -> 'short tons per acre'."""
+    den = str(den_units or "").strip()
+    one = den[:-1] if den.endswith("s") else den
+    return f"{num_units} per {one}" if num_units and one else num_units or ""
+
+
 def _to_frame(payload: Any, *, max_se_pct: float, min_plots: int,
               snum_hint: Any = None,
-              selections: tuple | None = None) -> Any:
+              selections: tuple | None = None,
+              sdenom_hint: Any = None) -> Any:
     """Flatten an FIA report into tidy rows.
 
     Handles both response shapes:
@@ -437,6 +551,8 @@ def _to_frame(payload: Any, *, max_se_pct: float, min_plots: int,
     # it, rather than depending on the caller's memory.
     fd_echo = str(out.get("FIAorRPAfilter") or "")
     units = _units_for(attr_nbr)
+    if sdenom_hint is not None:
+        units = _ratio_units(units, _units_for(sdenom_hint))
     warnings = _api_warnings(meta_early)
 
     records: list[dict] = []
@@ -471,15 +587,10 @@ def _to_frame(payload: Any, *, max_se_pct: float, min_plots: int,
         for r in estimates:
             if not isinstance(r, dict):
                 continue
-            est = r.get("ESTIMATE")
             # SE_PERCENT is already a percentage -- the reliability floors
             # compare against max_se_pct, so do NOT substitute the
             # absolute SE field here.
-            se = r.get("SE_PERCENT")
-            plots = r.get("PLOT_COUNT")
-            est = float(est) if est is not None else None
-            se = float(se) if se is not None else None
-            plots = int(plots) if plots is not None else None
+            est, se, plots, extra = _cell(r)
             reason = _reason(se, plots, max_se_pct, min_plots)
             records.append({
                 "row": r.get(grp_for["row"]) if grp_for["row"] else None,
@@ -495,6 +606,7 @@ def _to_frame(payload: Any, *, max_se_pct: float, min_plots: int,
                 "snum": attr_nbr,
                 "evaluation": eval_label,
                 "forest_definition": fd_echo,
+                **extra,
             })
 
         # ── Totals and marginals ────────────────────────────────────────
@@ -506,12 +618,7 @@ def _to_frame(payload: Any, *, max_se_pct: float, min_plots: int,
         def _add(row_label, col_label, rec):
             if not isinstance(rec, dict):
                 return
-            e = rec.get("ESTIMATE")
-            s_ = rec.get("SE_PERCENT")
-            p_ = rec.get("PLOT_COUNT")
-            e = float(e) if e is not None else None
-            s_ = float(s_) if s_ is not None else None
-            p_ = int(p_) if p_ is not None else None
+            e, s_, p_, extra = _cell(rec)
             why = _reason(s_, p_, max_se_pct, min_plots)
             records.append({
                 "row": row_label, "column": col_label, "page": None,
@@ -519,6 +626,7 @@ def _to_frame(payload: Any, *, max_se_pct: float, min_plots: int,
                 "unreliable": bool(why), "unreliable_reason": why,
                 "attribute": attr_name, "snum": attr_nbr,
                 "evaluation": eval_label, "forest_definition": fd_echo,
+                **extra,
             })
 
         subs = out.get("subtotals")
@@ -626,4 +734,455 @@ def _estimate_frame(records: list[dict], warnings: list[str]):
     df.attrs["warnings"] = list(warnings)
     for w in warnings:
         logger.warning("usfs.fia: FIADB-API warning: %s", w)
+    return df
+
+
+# ---------------------------------------------------------------- plot locations
+
+#: Where the FIA DataMart keeps FIADB's tables, one CSV per state and table
+DATAMART = "https://apps.fs.usda.gov/fia/datamart/CSV/"
+#: FIADB's owner groups (OWNGRPCD)
+OWNER_GROUPS = {10: "Forest Service", 20: "Other federal", 30: "State and local government", 40: "Private"}
+#: What every plot location from the DataMart is, in FIA's own terms
+PLOT_LOCATION_NOTE = (
+    "FIA plot coordinates in public data are not the plots' true locations: they are perturbed (moved), up to "
+    "1 mile and most within 0.5 mile, and on private land up to 20 percent of plots are also swapped with a "
+    "similar private plot in the same county, as the law protecting owners' privacy requires. Map them as where "
+    "the sample is, never as where a particular tree stands."
+)
+
+
+def _download(name: str, path) -> None:
+    """Save the DataMart's ``name`` (a CSV) to ``path``."""
+    import shutil
+    import urllib.request
+    part = path.with_suffix(path.suffix + ".part")
+    req = urllib.request.Request(DATAMART + name, headers={"User-Agent": "georest"})
+    with urllib.request.urlopen(req, timeout=300) as r, open(part, "wb") as f:
+        shutil.copyfileobj(r, f)
+    part.replace(path)
+
+
+def _datamart_file(name: str, refresh: bool):
+    """A DataMart CSV, kept in the USFS cache and read again after
+    :data:`vocab.CACHE_TTL_SECONDS` (FIA publishes new data a few times a
+    year)."""
+    import time
+
+    from . import vocab
+    path = vocab.cache_dir() / "datamart" / name
+    stale = not path.is_file() or time.time() - path.stat().st_mtime > vocab.CACHE_TTL_SECONDS
+    if refresh or stale:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _download(name, path)
+    return path
+
+
+def _state_abbr(state) -> str:
+    """A state's postal code, from it, its name or its FIPS code."""
+    from ..nifc.perimeters import _STATES
+    from ..usgs.wqp import STATE_FIPS
+    s = str(state).strip()
+    if s.upper() in STATE_FIPS:
+        return s.upper()
+    if s.upper() in _STATES:
+        return _STATES[s.upper()]
+    by_fips = {v: k for k, v in STATE_FIPS.items()}
+    if s.isdigit() and s.zfill(2) in by_fips:
+        return by_fips[s.zfill(2)]
+    raise ValueError(f"state: a postal code (\"OR\"), a name (\"Oregon\") or a FIPS code (41), not {state!r}")
+
+
+def plots(state, *, evaluation=None, refresh: bool = False):
+    """FIA's plots in a state, where the public data puts them: the plots of
+    an evaluation, each at the measurement it uses, with its forest type and
+    owner.
+
+    An evaluation is the set of plot measurements FIA's estimates for a
+    state stand on (its ``EVALID``: state, year, type); by default the
+    state's latest all-area evaluation (type 00), so these are the plots
+    behind :func:`estimate`'s current numbers. From the FIA DataMart's PLOT,
+    COND and POP_PLOT_STRATUM_ASSGN tables (FIADB), downloaded once and kept
+    (``~/.georest/usfs/datamart``; the last is large, 50 MB for Oregon). **The locations are not the plots'
+    true locations**: FIA perturbs every public plot coordinate (up to a
+    mile, most within half a mile) and swaps some private plots within their
+    county (:data:`PLOT_LOCATION_NOTE`, also in ``df.attrs["note"]``). They
+    show where the sample is: its density, its forest types, its owners,
+    across a county or a state. They do not locate a stand.
+
+    Args:
+        state: A postal code (``"OR"``), a name (``"Oregon"``) or a FIPS
+            code (``41``).
+        evaluation: An ``EVALID`` (``412400``: state, two-digit year,
+            type), or the ``wc`` :func:`find_evaluations` gives
+            (``412024``), meaning that year's all-area EVALID; the latest
+            all-area one when None. ``df.attrs["evaluation"]`` says which
+            EVALID was used.
+        refresh: Download the DataMart's tables again now.
+
+    Returns:
+        A ``pandas.DataFrame``, one row per sampled plot of the evaluation
+        (forest or not; plots not sampled, as on land denied access, are
+        left out): ``plot`` (state-unit-county-plot),
+        ``lat``, ``lon`` (perturbed), ``measured`` (the year),
+        ``countycd``, ``status`` ("forest" or "nonforest"),
+        ``forest_share`` (of the plot's area in forest conditions),
+        ``forest_type`` and ``forest_type_group`` (its largest forest
+        condition's), ``owner`` (its largest condition's owner group),
+        ``elevation_ft``, and ``geometry`` (a GeoJSON point, for
+        ``Map.addLayer``).
+
+    Example::
+
+        from georest.usfs import fia
+        from georest.view import Map
+
+        p = fia.plots("OR")
+        Map.addLayer(p[p["status"] == "forest"], {"strokeColor": "1b7837"}, "FIA plots (perturbed)")
+    """
+    import pandas as pd
+    st = _state_abbr(state)
+    plot = pd.read_csv(_datamart_file(f"{st}_PLOT.csv", refresh),
+                       usecols=["CN", "STATECD", "UNITCD", "COUNTYCD", "PLOT", "INVYR", "PLOT_STATUS_CD",
+                                "MEASYEAR", "LAT", "LON", "ELEV"], low_memory=False)
+    cond = pd.read_csv(_datamart_file(f"{st}_COND.csv", refresh),
+                       usecols=["PLT_CN", "CONDID", "COND_STATUS_CD", "FORTYPCD", "CONDPROP_UNADJ", "OWNGRPCD"],
+                       low_memory=False)
+    types = pd.read_csv(_datamart_file("REF_FOREST_TYPE.csv", refresh), usecols=["VALUE", "MEANING", "TYPGRPCD"])
+    groups = pd.read_csv(_datamart_file("REF_FOREST_TYPE_GROUP.csv", refresh), usecols=["VALUE", "MEANING"])
+
+    # the evaluation's plot measurements: by default the latest all-area one
+    pop = pd.read_csv(_datamart_file(f"{st}_POP_PLOT_STRATUM_ASSGN.csv", refresh), usecols=["PLT_CN", "EVALID"],
+                      low_memory=False)
+    all_area = sorted({int(e) for e in pop["EVALID"].unique() if int(e) % 100 == 0})
+    if evaluation is None:
+        if not all_area:
+            raise ValueError(f"{st} has no all-area evaluation in the DataMart")
+        evaluation = all_area[-1]
+    else:
+        evalids = set(pop["EVALID"].astype(int))
+        asked = int(evaluation)
+        if asked not in evalids:
+            # a wc (find_evaluations, estimate): state and four-digit year,
+            # meaning that year's all-area EVALID (state, two-digit year, 00)
+            state, year = divmod(asked, 10000)
+            as_evalid = state * 10000 + (year % 100) * 100
+            if not (1900 <= year <= 2100 and as_evalid in evalids):
+                raise ValueError(f"evaluation {evaluation} is not one of {st}'s; its all-area evaluations are "
+                                 f"{', '.join(map(str, all_area))} (EVALIDs: state, two-digit year, type; the "
+                                 f"wc find_evaluations gives, state and four-digit year, works too)")
+            asked = as_evalid
+        evaluation = asked
+    evaluation = int(evaluation)
+    used = set(pop.loc[pop["EVALID"].astype(int) == evaluation, "PLT_CN"])
+    # of those, the plots sampled (1 forest, 2 nonforest; 3 not sampled)
+    plot = plot[plot["CN"].isin(used) & plot["PLOT_STATUS_CD"].isin([1, 2])]
+    plot = plot.sort_values(["UNITCD", "COUNTYCD", "PLOT"]).reset_index(drop=True)
+
+    cond = cond[cond["PLT_CN"].isin(plot["CN"])]
+    forest = cond[cond["COND_STATUS_CD"] == 1]
+    share = forest.groupby("PLT_CN")["CONDPROP_UNADJ"].sum()
+    largest_forest = forest.sort_values("CONDPROP_UNADJ").drop_duplicates("PLT_CN", keep="last").set_index("PLT_CN")
+    largest = cond.sort_values("CONDPROP_UNADJ").drop_duplicates("PLT_CN", keep="last").set_index("PLT_CN")
+    type_name = types.set_index("VALUE")["MEANING"]
+    type_group = types.set_index("VALUE")["TYPGRPCD"]
+    group_name = groups.set_index("VALUE")["MEANING"]
+
+    fortyp = plot["CN"].map(largest_forest["FORTYPCD"])
+    out = pd.DataFrame({
+        "plot": [f"{a}-{b}-{c}-{d}" for a, b, c, d in zip(plot["STATECD"], plot["UNITCD"], plot["COUNTYCD"], plot["PLOT"])],
+        "lat": plot["LAT"].astype(float),
+        "lon": plot["LON"].astype(float),
+        "measured": plot["MEASYEAR"].astype(int),
+        "countycd": plot["COUNTYCD"].astype(int),
+        "status": plot["PLOT_STATUS_CD"].map({1: "forest", 2: "nonforest"}),
+        "forest_share": plot["CN"].map(share).fillna(0.0).astype(float),
+        "forest_type": fortyp.map(type_name),
+        "forest_type_group": fortyp.map(type_group).map(group_name),
+        "owner": plot["CN"].map(largest["OWNGRPCD"]).map(OWNER_GROUPS),
+        "elevation_ft": plot["ELEV"],
+    })
+    out["geometry"] = [{"type": "Point", "coordinates": [lon, lat]} for lon, lat in zip(out["lon"], out["lat"])]
+    out.attrs["note"] = PLOT_LOCATION_NOTE
+    out.attrs["state"] = st
+    out.attrs["evaluation"] = evaluation
+    return out
+
+
+# ---------------------------------------------------------------- each plot's part of an estimate
+
+#: What plot_values' rows are, and are not
+PLOT_VALUES_NOTE = (
+    "Each plot's part of the estimate: its value per acre it stands for (adjusted, as FIA adjusts, for the part "
+    "of the plot not sampled) times the acres each plot of its stratum stands for. They add up to fia.estimate's "
+    "total, for any group of plots. They do not give a standard error: that needs each stratum's weight, which is "
+    "not here, so take errors from fia.estimate. Locations are FIA's public ones, perturbed (up to a mile, most "
+    "within half) and on private land partly swapped."
+)
+
+
+def plot_values(wc: Union[int, Sequence[int]], snum: int, *,
+                rselected: str = "",
+                cselected: str = "",
+                pselected: str = "",
+                forest_definition: str = "FIADEF",
+                str_filter: str = "",
+                circle=None,
+                rtime: str = "",
+                ctime: str = "",
+                ptime: str = "",
+                per: str = "plot",
+                validate_first: bool = True) -> Any:
+    """Each plot's part of an FIA estimate: the plots behind the number,
+    with their values and where they are (perturbed).
+
+    The same request as :func:`estimate` (any of FIA's attributes, groupings
+    and filters), with FIADB-API's ``plotData=T``: instead of the totals it
+    returns every plot condition that went into them. ``value`` is the
+    plot's value per acre it stands for (for forest land, the share of the
+    plot in forest; for carbon, tons per acre), ``acres_per_plot`` how many
+    acres each plot in its stratum stands for, and ``contribution`` their
+    product. The contributions add up to the estimate, for the whole and for
+    any group of plots; a sampling error cannot be rebuilt from them (see
+    :data:`PLOT_VALUES_NOTE`).
+
+    ``wc``, ``snum``, ``rselected``, ``cselected``, ``pselected``,
+    ``forest_definition``, ``str_filter``, ``circle``, ``rtime``, ``ctime``,
+    ``ptime`` and ``validate_first`` are as for :func:`estimate`.
+
+    Args:
+        per:``"plot"`` (the default) adds up each plot's conditions within
+            each group, one row per plot and group; ``"condition"`` keeps
+            each condition a row.
+
+    Returns:
+        A ``pandas.DataFrame``: ``plot``, ``condition`` (per condition) or
+        ``conditions`` (how many, per plot), ``previous_plot``, ``lat``,
+        ``lon`` (perturbed), ``value``, ``acres_per_plot``,
+        ``contribution``, ``stratum``, ``estimation_unit``, the groupings
+        asked for as ``row``, ``column`` and ``page`` (labeled as
+        :func:`estimate` labels them), and ``geometry`` (a GeoJSON point,
+        for ``Map.addLayer``). ``df.attrs``: ``units``, ``snum``, ``wc``,
+        ``note``.
+
+    Example::
+
+        from georest.usfs import fia
+
+        oregon = int(fia.find_evaluations("Oregon")["wc"].iloc[0])
+        carbon = fia.find_attributes("aboveground carbon in live trees", limit=1)["snum"].iloc[0]
+        plots = fia.plot_values(oregon, carbon)          # tons per acre at each plot
+        plots.nlargest(5, "value")[["plot", "lat", "lon", "value"]]
+    """
+    import pandas as pd
+
+    if per not in ("plot", "condition"):
+        raise ValueError(f"per: 'plot' (each plot's conditions added up) or 'condition', not {per!r}")
+    params = _report_params(wc, snum, rselected=rselected, cselected=cselected, pselected=pselected,
+                            forest_definition=forest_definition, str_filter=str_filter, circle=circle,
+                            rtime=rtime, ctime=ctime, ptime=ptime, validate_first=validate_first)
+    params["plotData"] = "T"
+    method = "POST" if len(str_filter) > _POST_FILTER_CHARS else "GET"
+    payload = get_json(f"{FIA_BASE}/fullreport", params=params, method=method)
+    rows = (payload or {}).get("estimates") or []
+    grp = _grp_assignment((bool(pselected), bool(rselected), bool(cselected)))
+
+    df = pd.DataFrame({
+        "plot": [r.get("PLOT_CN") for r in rows],
+        "condition": [r.get("COND_CN") for r in rows],
+        "previous_plot": [r.get("PREV_PLT_CN") for r in rows],
+        "lat": [r.get("LAT") for r in rows],
+        "lon": [r.get("LON") for r in rows],
+        "value": [r.get("PLOT_VALUE") for r in rows],
+        "acres_per_plot": [r.get("EXPNS") for r in rows],
+        "stratum": [r.get("STRATACN") for r in rows],
+        "estimation_unit": [r.get("ESTN_UNIT_CN") for r in rows],
+    }, columns=["plot", "condition", "previous_plot", "lat", "lon", "value", "acres_per_plot", "stratum",
+                "estimation_unit"])
+    for name in ("page", "row", "column"):
+        if grp[name]:
+            df[name] = [r.get(grp[name]) for r in rows]
+    df["contribution"] = df["value"].astype(float) * df["acres_per_plot"].astype(float)
+    groups = [g for g in ("page", "row", "column") if g in df.columns]
+    if per == "plot" and len(df):
+        keys = ["plot", *groups]
+        firsts = df.groupby(keys, sort=False, dropna=False).first()
+        sums = df.groupby(keys, sort=False, dropna=False)[["value", "contribution"]].sum()
+        firsts[["value", "contribution"]] = sums
+        firsts["conditions"] = df.groupby(keys, sort=False, dropna=False).size()
+        df = firsts.reset_index().drop(columns=["condition"])
+    df["geometry"] = [{"type": "Point", "coordinates": [lon, lat]} for lon, lat in zip(df["lon"], df["lat"])]
+    df.attrs.update({"units": _units_for(snum), "snum": snum, "wc": params["wc"], "note": PLOT_VALUES_NOTE})
+    return df
+
+
+# ---------------------------------------------------------------- Urban FIA
+
+#: Urban FIA's estimates, beside the state inventory's
+URBAN_BASE = f"{FIA_BASE}/urban"
+
+
+@functools.lru_cache(maxsize=None)
+def _urban_catalog(name: str) -> tuple:
+    """Urban FIADB-API's list of ``name`` (geog, estnum, grps), fetched once
+    a session. JSON here, as for the state parameters (NJSON is the
+    estimates' format)."""
+    rows = get_json(f"{URBAN_BASE}/fullreport/parameters/{name}", params={"outputFormat": "JSON"})
+    return tuple(rows or [])
+
+
+def _urban_search(name: str, query: str, fields: tuple[str, ...]) -> list[dict]:
+    terms = str(query or "").lower().split()
+    return [r for r in _urban_catalog(name)
+            if all(any(t in str(r.get(f) or "").lower() for f in fields) for t in terms)]
+
+
+def find_urban_areas(query: str = "") -> Any:
+    """The cities Urban FIA has inventoried, and their evaluations.
+
+    Urban FIA samples trees in cities (in and out of forest: street trees,
+    yards, parks) the way FIA samples forests, and estimates them with
+    their sampling errors. Each city's inventory has evaluations (the
+    ``geog`` :func:`urban_estimate` takes) such as ``"BaltimoreMD2021Curr"``
+    (the current inventory) and ``"BaltimoreMD2021All"`` (all its area).
+
+    Args:
+        query: Words that must all appear in the city's name or its
+            evaluation's (``"baltimore"``, ``"TX 2014"``); all when empty.
+
+    Returns:
+        A ``pandas.DataFrame``: ``geog``, ``name``, ``city``, ``year``,
+        ``plots``, ``description``.
+
+    Example::
+
+        from georest.usfs import fia
+        fia.find_urban_areas("Baltimore")
+    """
+    rows = _urban_search("geog", query, ("EVALID", "EVAL_NAME", "EVAL_GRP_NAME", "ESTN_UNIT_NAME"))
+    return _frame([{"geog": r.get("EVALID"), "name": r.get("EVAL_NAME"), "city": r.get("ESTN_UNIT_NAME"),
+                    "year": r.get("REPORT_YEAR"), "plots": r.get("ESTN_UNIT_PLOT_COUNT"),
+                    "description": r.get("DESCRIPTION")} for r in rows],
+                  columns=["geog", "name", "city", "year", "plots", "description"])
+
+
+def find_urban_attributes(query: str = "") -> Any:
+    """What Urban FIA estimates (``estnum``, and ``estdenom`` for a ratio),
+    by words in its name or description.
+
+    Returns:
+        A ``pandas.DataFrame``: ``name`` (what :func:`urban_estimate`
+        takes), ``units``, ``group``, ``description``.
+
+    Example::
+
+        from georest.usfs import fia
+        fia.find_urban_attributes("live trees")
+    """
+    rows = _urban_search("estnum", query, ("NAME", "DESCRIPTION", "EST_GROUP"))
+    return _frame([{"name": r.get("NAME"), "units": r.get("UNIT"), "group": r.get("EST_GROUP"),
+                    "description": r.get("DESCRIPTION")} for r in rows],
+                  columns=["name", "units", "group", "description"])
+
+
+def find_urban_groupings(query: str = "") -> Any:
+    """How Urban FIA groups an estimate (``grps``), by words in its label or
+    description.
+
+    Returns:
+        A ``pandas.DataFrame``: ``label`` (what :func:`urban_estimate`
+        takes), ``group``, ``description``.
+
+    Example::
+
+        from georest.usfs import fia
+        fia.find_urban_groupings("species")
+    """
+    rows = _urban_search("grps", query, ("LABEL_VAR", "DESCRIPTION", "VAR_GROUP"))
+    return _frame([{"label": r.get("LABEL_VAR"), "group": r.get("VAR_GROUP"), "description": r.get("DESCRIPTION")}
+                   for r in rows], columns=["label", "group", "description"])
+
+
+def _urban_check(which: str, value: str, catalog: str, key: str) -> dict:
+    rows = {str(r.get(key)): r for r in _urban_catalog(catalog)}
+    if value in rows:
+        return rows[value]
+    near = difflib.get_close_matches(str(value), list(rows), n=3, cutoff=0.5)
+    hint = f" Did you mean {', '.join(repr(n) for n in near)}?" if near else ""
+    raise FIAValidationError(f"{which}={value!r} is not one of Urban FIA's (names are matched exactly).{hint}")
+
+
+def urban_estimate(geog: str, estnum: str, grps: str, *,
+                   estdenom: str | None = None,
+                   str_filter: str = "",
+                   num_filter: str = "",
+                   max_se_pct: float = DEFAULT_MAX_SE_PCT,
+                   min_plots: int = DEFAULT_MIN_PLOTS) -> Any:
+    """An Urban FIA estimate for a city, tidy, with its sampling error.
+
+    The Urban FIADB-API's ``/urban/fullreport``: the urban counterpart of
+    :func:`estimate`, with the same reliability flags. Urban samples are
+    small (a city has a few hundred plots), so many cells are flagged.
+
+    Args:
+        geog: The city's evaluation, from :func:`find_urban_areas`
+            (``"BaltimoreMD2021Curr"``).
+        estnum: What to estimate, a name from :func:`find_urban_attributes`
+            (``"Number of live trees"``).
+        grps: How to group it, a label from :func:`find_urban_groupings`
+            (``"Land use (FIA)"``). The API requires one.
+        estdenom: A second attribute's name, to estimate a ratio
+            (live trees per acre: ``"Area of sampled land and water, in
+            acres"``).
+        str_filter: A filter on the estimate (``strFilter``), in Urban
+            FIADB's own aliases (``cnd.``, ``tre.``).
+        num_filter: A filter on a ratio's numerator only (``numFilter``).
+        max_se_pct, min_plots: As for :func:`estimate`.
+
+    Returns:
+        A ``pandas.DataFrame`` as :func:`estimate` returns: ``row`` (the
+        group, and ``"Total"``), ``estimate``, ``se_pct``, ``plots``,
+        ``units``, ``unreliable``, ``unreliable_reason``, ``attribute``,
+        ``evaluation``; ``df.attrs["sql"]`` and ``df.attrs["warnings"]``.
+
+    Example::
+
+        from georest.usfs import fia
+        trees = fia.urban_estimate("BaltimoreMD2021Curr", "Number of live trees", "Land use (FIA)")
+        trees[["row", "estimate", "se_pct", "plots", "unreliable"]]
+    """
+    if not grps:
+        raise FIAValidationError("grps: Urban FIADB-API needs a grouping; find_urban_groupings() lists them "
+                                 "(\"Land use (FIA)\", \"Species\", ...)")
+    _urban_check("geog", geog, "geog", "EVALID")
+    attr = _urban_check("estnum", estnum, "estnum", "NAME")
+    _urban_check("grps", grps, "grps", "LABEL_VAR")
+    params: dict[str, Any] = {"geog": geog, "estnum": estnum, "grps": grps, "outputFormat": "NJSON"}
+    units = str(attr.get("UNIT") or "")
+    if estdenom:
+        den = _urban_check("estdenom", estdenom, "estnum", "NAME")
+        params["estdenom"] = estdenom
+        units = _ratio_units(units, str(den.get("UNIT") or ""))
+    if str_filter:
+        params["strFilter"] = str_filter
+    if num_filter:
+        if not estdenom:
+            raise FIAValidationError("num_filter filters a ratio's numerator only, so it needs estdenom")
+        params["numFilter"] = num_filter
+    method = "POST" if len(str_filter) + len(num_filter) > _POST_FILTER_CHARS else "GET"
+    payload = get_json(f"{URBAN_BASE}/fullreport", params=params, method=method) or {}
+    meta = payload.get("metadata") or {}
+    records = []
+    for r in payload.get("estimates") or []:
+        records.append((r.get("GRP1"), r))
+    records += [("Total", r) for r in payload.get("totals") or []]
+    rows = []
+    for label, r in records:
+        est, se, plots, extra = _cell(r)
+        why = _reason(se, plots, max_se_pct, min_plots)
+        rows.append({"row": label, "estimate": est, "se_pct": se, "plots": plots, "units": units,
+                     "unreliable": bool(why), "unreliable_reason": why, "attribute": estnum,
+                     "evaluation": geog, **extra})
+    df = _estimate_frame(rows, _api_warnings(meta))
+    df.attrs["sql"] = str(meta.get("sql") or "")
     return df

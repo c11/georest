@@ -15,6 +15,8 @@ from __future__ import annotations
 import contextlib
 import unittest
 
+import pytest
+
 from georest.esri import portal as P
 
 from .support import RecordingFetch
@@ -237,3 +239,77 @@ class DocstringContractTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_file_items_carry_where_their_data_is(monkeypatch):
+    from georest.esri import portal
+    item = {"id": "f1", "title": "Fires", "type": "Shapefile", "url": None}
+    svc = {"id": "s1", "title": "Svc", "type": "Feature Service", "url": "https://x/FeatureServer"}
+    monkeypatch.setattr(portal, "_get_json", lambda *a, **k: {"results": [item, svc]}, raising=False)
+    monkeypatch.setattr(portal, "fetch_json", lambda *a, **k: {"results": [item, svc]}, raising=False)
+    hits = portal.searchPortal("fires", portal="agol", org_scoped=False)
+    by = {h["id"]: h for h in hits}
+    assert by["f1"]["data_url"] == "https://www.arcgis.com/sharing/rest/content/items/f1/data"
+    assert by["s1"].get("data_url") is None
+
+
+def test_agency_portals_are_their_arcgis_online_organizations():
+    """portal="usfs" answered 404: data.fs.usda.gov/geodata is a download
+    page, not a portal, and "usgs" (ScienceBase) and "noaa" (the coastal
+    atlas) were not portals either. Each agency publishes in its own ArcGIS
+    Online organization, which a search is scoped to."""
+    for name in ("usfs", "usgs", "noaa", "nasa"):
+        base = P.PORTALS[name]
+        assert base.endswith(".maps.arcgis.com"), (name, base)
+        assert P._is_agol_org_portal(base), name
+
+
+def test_live_agency_portals_answer():
+    from .support import LIVE_SERVICES
+    if not LIVE_SERVICES:
+        import pytest
+        pytest.skip("network test; set SERVICES_LIVE=1 (or EDW_LIVE=1) to enable")
+    for name, word in (("usfs", "forest"), ("usgs", "water"), ("noaa", "coast")):
+        assert P.searchPortal(word, portal=name, limit=3), name
+
+
+# ---- getOwningPortal: the portal a found service belongs to ----
+
+def _answers(monkeypatch, table):
+    asked = []
+
+    def fetch(url, params=None, *a, **k):
+        asked.append(url)
+        return table[url]
+
+    monkeypatch.setattr(P, "fetch_json", fetch)
+    return asked
+
+
+def test_an_arcgis_online_service_leads_to_its_organizations_portal(monkeypatch):
+    asked = _answers(monkeypatch, {
+        "https://services1.arcgis.com/T4QMspb/arcgis/rest/info": {
+            "owningSystemUrl": "https://www.arcgis.com", "owningTenant": "T4QMspb"},
+        "https://www.arcgis.com/sharing/rest/portals/T4QMspb": {
+            "name": "National Interagency Fire Center", "urlKey": "nifc", "customBaseUrl": "maps.arcgis.com"}})
+    hit = {"title": "Perimeters", "url": "https://services1.arcgis.com/T4QMspb/arcgis/rest/services/P/FeatureServer/0"}
+    assert P.getOwningPortal(hit) == "https://nifc.maps.arcgis.com"
+    assert asked[0] == "https://services1.arcgis.com/T4QMspb/arcgis/rest/info"
+
+
+def test_an_enterprise_service_leads_to_its_portal(monkeypatch):
+    _answers(monkeypatch, {"https://gis.myagency.gov/server/rest/info": {
+        "owningSystemUrl": "https://gis.myagency.gov/portal/"}})
+    url = "https://gis.myagency.gov/server/rest/services/Roads/MapServer"
+    assert P.getOwningPortal(url) == "https://gis.myagency.gov/portal"
+
+
+def test_a_server_with_no_portal_says_so(monkeypatch):
+    _answers(monkeypatch, {"https://gis.myagency.gov/arcgis/rest/info": {"currentVersion": 10.9}})
+    with pytest.raises(ValueError, match="not federated"):
+        P.getOwningPortal("https://gis.myagency.gov/arcgis/rest/services/Roads/MapServer")
+
+
+def test_something_that_is_not_a_service_url_is_refused():
+    with pytest.raises(ValueError, match="rest"):
+        P.getOwningPortal({"title": "A web map", "url": None})

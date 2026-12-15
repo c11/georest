@@ -146,15 +146,58 @@ def forward(url: str, method: str, body: bytes | None, headers: dict, token: str
     raise ProxyRefused("too many redirects")
 
 
-class _HTTPServer(http.server.ThreadingHTTPServer):
+class _HTTPServer(http.server.HTTPServer):
+    """An HTTP server whose requests are answered by a fixed set of worker
+    threads, kept for the server's life.
+
+    Not a thread per request (ThreadingHTTPServer): on Windows a thread that
+    ends while GDAL reads on another can deadlock the process on the loader
+    lock, and the server then never starts the thread for its next request,
+    the next map's page included."""
     # Never share a port: on Windows SO_REUSEADDR lets a second server bind a
     # port already in use, so ask for the port exclusively instead.
     allow_reuse_address = False
+    # a map asks for many tiles at once (a 3D view, a hundred); Python's default
+    # queue of 5 refuses the rest while the first are read
+    request_queue_size = 256
+    #: the worker threads; a browser opens at most six connections to one
+    #: server, so pages and documents are answered while every tile is slow
+    workers = 32
+    daemon_threads = True
 
     def server_bind(self):
         if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         super().server_bind()
+
+    def server_activate(self):
+        import queue
+        super().server_activate()
+        self._requests = queue.SimpleQueue()
+        self._workers = [threading.Thread(target=self._work, name=f"geoview-worker-{i}", daemon=True)
+                         for i in range(self.workers)]
+        for t in self._workers:
+            t.start()
+
+    def process_request(self, request, client_address):
+        self._requests.put((request, client_address))
+
+    def _work(self):
+        while True:
+            request, client_address = self._requests.get()
+            if request is None:
+                return
+            try:
+                self.finish_request(request, client_address)
+            except Exception:  # noqa: BLE001 - one bad request does not end the worker
+                self.handle_error(request, client_address)
+            finally:
+                self.shutdown_request(request)
+
+    def server_close(self):
+        super().server_close()
+        for _ in getattr(self, "_workers", []):
+            self._requests.put((None, None))
 
 
 class ViewServer:
@@ -192,6 +235,14 @@ class ViewServer:
         asks /proxy?layer=<key>."""
         self.tokens[layer_key] = (service_root(service_url), token)
 
+    def register(self, source, viz, label=None, wind_units=None) -> str:
+        """Keep a source (drawn with ``viz``) for the /cog routes and return
+        its unguessable id. ``label`` names it in answers (a time lapse
+        frame); ``wind_units`` makes point answers carry speed and
+        direction in those units."""
+        from ._cogroutes import register
+        return register(source, viz, label=label, wind_units=wind_units)
+
     def stop(self) -> None:
         if self._httpd:
             self._httpd.shutdown()
@@ -211,6 +262,10 @@ def _static_path(rel: str):
 
 def _handler_for(server: ViewServer):
     class Handler(http.server.BaseHTTPRequestHandler):
+        # a connection that sends nothing (a browser opens some ahead of need)
+        # gives its worker back after this many seconds
+        timeout = 30
+
         def log_message(self, *a):
             pass
 
@@ -218,8 +273,9 @@ def _handler_for(server: ViewServer):
             self.send_response(status)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            for k, v in (extra or {}).items():
+            extra = dict(extra or {})
+            self.send_header("Cache-Control", extra.pop("Cache-Control", "no-store"))
+            for k, v in extra.items():
                 if k.lower() not in ("content-type", "content-length"):
                     self.send_header(k, v)
             self.end_headers()
@@ -257,8 +313,47 @@ def _handler_for(server: ViewServer):
                 return self._send(502, f"The service could not be reached: {e}".encode())
             self._send(status, data, headers.get("Content-Type", "application/octet-stream"), headers)
 
+        def _cog(self, method):
+            from ._cogroutes import handle
+            parts = urllib.parse.urlsplit(self.path)
+            body = None
+            if method == "POST":
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            status, data, ctype, headers = handle(method, parts.path, parts.query, body)
+            self._send(status, data, ctype, headers)
+
+        def _vector(self, method):
+            from ._vectorroutes import handle
+            parts = urllib.parse.urlsplit(self.path)
+            body = None
+            if method == "POST":
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            status, data, ctype, headers = handle(method, parts.path, parts.query, body)
+            self._send(status, data, ctype, headers)
+
+        def _archive(self, method):
+            from ._archives import handle
+            parts = urllib.parse.urlsplit(self.path)
+            status, data, ctype, headers = handle(method, parts.path, parts.query)
+            self._send(status, data, ctype, headers)
+
+        def do_OPTIONS(self):
+            if urllib.parse.urlsplit(self.path).path.startswith("/pmtiles/"):
+                return self._archive("OPTIONS")
+            if urllib.parse.urlsplit(self.path).path.startswith("/vector/"):
+                return self._vector("OPTIONS")
+            if urllib.parse.urlsplit(self.path).path.startswith("/cog/"):
+                return self._cog("OPTIONS")
+            self._send(404, b"not found")
+
         def do_GET(self):
             path = urllib.parse.urlsplit(self.path).path
+            if path.startswith("/cog/"):
+                return self._cog("GET")
+            if path.startswith("/vector/"):
+                return self._vector("GET")
+            if path.startswith("/pmtiles/"):
+                return self._archive("GET")
             if path == "/proxy":
                 return self._proxy("GET")
             if path.startswith("/maps/") and path.endswith(".json"):
@@ -276,7 +371,12 @@ def _handler_for(server: ViewServer):
             self._send(404, b"not found")
 
         def do_POST(self):
-            if urllib.parse.urlsplit(self.path).path == "/proxy":
+            path = urllib.parse.urlsplit(self.path).path
+            if path.startswith("/cog/"):
+                return self._cog("POST")
+            if path.startswith("/vector/"):
+                return self._vector("POST")
+            if path == "/proxy":
                 return self._proxy("POST")
             self._send(404, b"not found")
 

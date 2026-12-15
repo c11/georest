@@ -4,7 +4,12 @@ import json
 import pytest
 
 from georest.view._document import (
-    COMMANDS, LAYER_TYPES, add_layer, new_document, to_json, validate,
+    COMMANDS,
+    LAYER_TYPES,
+    add_layer,
+    new_document,
+    to_json,
+    validate,
 )
 
 SOURCES = {
@@ -17,12 +22,19 @@ SOURCES = {
     "ee.areaChart": {"serialized": {"result": "0", "values": {}}},
     "geojson": {"geojson": {"type": "FeatureCollection", "features": []}},
     "xyz": {"url": "https://t/{z}/{x}/{y}.png"},
+    "geojson.timelapse": {"frames": [{"label": "2020", "geojson": {"type": "FeatureCollection", "features": []}}]},
     "xyz.timelapse": {"frames": [{"label": "2001", "url": "https://t/2001/{z}/{x}/{y}.png"}], "maxZoom": 8},
     "esri.feature": {"url": "https://x/arcgis/rest/services/a/FeatureServer/0"},
     "esri.map": {"url": "https://x/arcgis/rest/services/a/MapServer"},
     "esri.tile": {"url": "https://x/arcgis/rest/services/a/MapServer"},
     "esri.image": {"url": "https://x/arcgis/rest/services/a/ImageServer"},
     "esri.timelapse": {"url": "https://x/arcgis/rest/services/a/ImageServer"},
+    "cog": {"id": "abc", "bounds": [-106, 39, -104, 41], "maxZoom": 16},
+    "cog.timelapse": {"frames": [{"label": "2019", "id": "a"}, {"label": "2020", "id": "b"}],
+                      "bounds": [-106, 39, -104, 41], "maxZoom": 16},
+    "lidar.points": {"id": "Lj5c", "bounds": [-105.3, 40.0, -105.29, 40.01]},
+    "vector": {"id": "Vq2w", "bounds": [-106, 39, -104, 41]},
+    "tilearchive": {"id": "Tz8q", "bounds": [-106, 39, -104, 41], "maxZoom": 12, "minZoom": 0, "format": "png"},
 }
 
 
@@ -46,6 +58,11 @@ def test_every_layer_type_validates():
     ({"commands": [["eval", "x"]]}, "eval"),
     ({"commands": ["turnOnInspector"]}, "commands"),
     ({"view": {"center": [1]}}, "view"),
+    ({"layers": [{"id": "a", "type": "cog", "source": {"url": "/etc/passwd"}}]}, "id"),
+    ({"layers": [{"id": "a", "type": "cog.timelapse", "source": {"frames": []}}]}, "frames"),
+    ({"layers": [{"id": "a", "type": "tilearchive", "source": {"url": "/etc/a.pmtiles"}}]}, "id"),
+    ({"layers": [{"id": "a", "type": "lidar.points", "source": {"url": "https://x/a.copc.laz"}}]}, "id"),
+    ({"cog": {"base": 5}}, "cog"),
 ])
 def test_bad_documents_name_what_is_wrong(bad, field):
     doc = {**new_document(), **bad}
@@ -71,6 +88,7 @@ def test_to_json_can_be_inlined_in_a_page():
 def test_the_viewer_runs_the_same_command_list():
     import pathlib
     import re
+
     from georest.view import STATIC_DIR
     js = (pathlib.Path(STATIC_DIR) / "js" / "document.js").read_text(encoding="utf-8")
     block = re.search(r"export const COMMANDS = \[(.*?)\];", js, re.S).group(1)

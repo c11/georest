@@ -12,7 +12,7 @@ build-backend = "hatchling.build"
 [project]
 name = "georest"
 dynamic = ["version"]
-description = "Python clients for public geospatial REST APIs: ArcGIS Image, Map and Feature Services and Portal search; the USFS Enterprise Data Warehouse, FIA estimates and LCMS summaries; USGS water, river network, elevation, earthquake, ScienceBase and water-quality services; FEMA flood maps and disaster declarations; and NOAA weather, river, tide and hurricane services."
+description = "Python clients for public geospatial REST APIs: ArcGIS Image, Map and Feature Services and Portal search; the USFS Enterprise Data Warehouse, FIA estimates and LCMS summaries; USGS water, river network, elevation, earthquake, ScienceBase and water-quality services; FEMA flood maps and disaster declarations; NOAA weather, river, tide and hurricane services; and STAC catalogs of satellite imagery and gridded data (find scenes over a place and return links, never pixels)."
 readme = "README.md"
 requires-python = ">=3.10"
 
@@ -37,6 +37,7 @@ keywords = [
     "usgs", "nwis", "water-data", "ogc-api", "ogc-api-features", "hydrology", "streamflow",
     "nldi", "elevation", "3dep", "earthquakes", "sciencebase", "water-quality",
     "fema", "flood", "nfhl", "disasters", "noaa", "nws", "weather", "tides", "hurricanes",
+    "stac", "cloud-native", "earthdata", "satellite-imagery", "sentinel-2",
     "mcp",
 ]
 
@@ -65,11 +66,37 @@ classifiers = [
 # dependency: it is the optional "ee" extra below.
 dependencies = [
     "pandas>=1.5",
+    "numpy>=1.24",
+    "rasterio>=1.3",                  # GDAL: GeoTIFFs and COGs, and the GRIB driver that reads HRRR and GFS
+    "rio-tiler>=7.0",                 # map tiles, points and statistics from any COG, local or remote
+    "rio-cogeo>=5.0",                 # checking files are COGs, and converting them
+    "google-cloud-storage>=2.0",      # Cloud Storage for geeViz, which puts files where Earth Engine reads them
+    "scikit-learn>=1.3",              # learned downscaling (random forest)
+    "scipy>=1.10",                    # lidar tree crowns and canopy smoothing (scikit-learn brings it too)
+    "laspy>=2.5",                     # lidar point clouds (COPC), read by area and level of detail
+    "lazrs>=0.6",                     # LAZ decompression for laspy
+    "Pillow>=10.0",                   # legend swatches of ArcGIS tile caches (georest.tiles)
+    "fsspec>=2024.6",                 # every store georest writes to and reads in place (georest.storage)
+    "gcsfs>=2024.6",                  # gs:// (Google Cloud Storage, which Earth Engine reads)
+    "s3fs>=2024.6",                   # s3:// (Amazon S3 and S3-compatible stores)
+    "adlfs>=2024.4",                  # az:// and abfs:// (Azure Blob Storage)
+    "geopandas>=1.0",                 # vector data as tables (georest.vector)
+    "pyogrio>=0.10",                  # every OGR vector format, read by area (GDAL)
+    "pyarrow>=16.0",                  # GeoParquet and GeoArrow, read by row group
+    "shapely>=2.0",                   # geometries
+    "pyproj>=3.6",                    # coordinate systems
+    "pmtiles>=3.8",                   # PMTiles archives, read by range from any store (georest.tilearchive)
+    "xarray>=2024.6",                 # multidimensional rasters (georest.multidim): variables, time steps, lazy reads
+    "zarr>=3.0; python_version>='3.11'",  # Zarr v2 and v3 stores, read a chunk at a time (zarr 3 needs Python 3.11)
+    "zarr>=2.18; python_version<'3.11'",  # Zarr v2 stores on older Pythons
+    "h5netcdf>=1.3",                  # NetCDF-4 and HDF5 files through xarray
+    "h5py>=3.10",                     # the HDF5 library h5netcdf reads with
 ]
 
 [project.optional-dependencies]
 dev = [
     "pytest>=7.0",
+    "moto[server]>=5.0",              # a local S3 stand-in for the storage tests
     "pytest-cov>=4.0",
     "ruff>=0.6",
     "build>=1.0",
@@ -78,6 +105,10 @@ dev = [
 ee = [
     "earthengine-api>=1.0",           # usfs.lcms_ee: LCMS over any geometry
 ]
+# These were extras; everything they added is in dependencies now. Kept so
+# "georest[cog]" and "georest[hrrr]" (geeViz asks for it) still install.
+cog = []
+hrrr = []
 mcp = [
     "mcp>=1.2,<2",                    # georest-mcp: the data clients as agent tools (FastMCP, 1.x API)
 ]

@@ -132,8 +132,8 @@ export function createTimelapse(engine, layer, opts = {}) {
   const timers = opts.timers || { setInterval: (f, ms) => setInterval(f, ms), clearInterval: (t) => clearInterval(t) };
   const loader = (opts.loader || eeFrameLoader)(engine, layer);
 
-  // Timelapses start off (api.js, as addTimeLapseToMap). A toggle while
-  // frames load only records the choice (timelapse-toggle.js INTENT).
+  // A timelapse added visible, or turned on while its frames load, only
+  // records the choice (timelapse-toggle.js INTENT): it shows once loaded.
   let visible = !!layer.visible;
   let shown = false;
   const failed = new Set();

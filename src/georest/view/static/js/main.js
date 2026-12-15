@@ -119,7 +119,9 @@ async function boot() {
   };
   delta.eeLoader = eeLoader;
   try {
-    const layers = createLayerEngine(engine.gmap, store, { labels: () => engine.labelsOverlay(), eeLoader });
+    // the basemap menu's state, for plug-ins that draw their own basemap (the lidar 3D view)
+    const basemap = { current: engine.basemap, labelsOn: engine.labelsOn, onBasemap: engine.onBasemap, onLabels: engine.onLabels };
+    const layers = createLayerEngine(engine.gmap, store, { labels: () => engine.labelsOverlay(), eeLoader, basemap });
     layerEngine = layers;
     // A basemap switch swaps the labels overlay's style.
     engine.onBasemap(() => layers.sync());

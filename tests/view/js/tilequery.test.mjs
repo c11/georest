@@ -70,3 +70,75 @@ test("the layer engine gives a tile layer a Query target", async () => {
   const { NOT_QUERYABLE } = await import("../../../src/georest/view/static/js/engine/layers.js");
   assert.equal(NOT_QUERYABLE.indexOf("tileMapService"), -1);
 });
+
+// colorValues: the value (or value range) a service publishes for each color
+// it draws (georest.tiles, from a GIBS colormap), reported exactly.
+const ranged = { colorValues: [["f1ecec", 0.0001, 0.0051], ["001801", 0.9901, 1.0001], ["0a0b0c", 42], ["001a69", null]], units: "NDVI" };
+
+test("a color the service publishes reads as its own value range", async () => {
+  const [r] = await queryTile(target(ranged), layer, point, { zoom: 12 }, { loadPixel: async () => [0, 24, 1, 255] });
+  const b = r.data.bands[0];
+  assert.equal(b.band, "Value");
+  assert.equal(b.display, "0.9901 to 1.0001 NDVI");
+  assert.equal(b.value, (0.9901 + 1.0001) / 2);
+  assert.equal(b.color, "#001801");
+  assert.equal(r.meta, "Value");
+});
+
+test("a single published value, and a published no-data color", async () => {
+  const [one] = await queryTile(target(ranged), layer, point, { zoom: 12 }, { loadPixel: async () => [10, 11, 12, 255] });
+  assert.equal(one.data.bands[0].display, "42 NDVI");
+  const [none] = await queryTile(target(ranged), layer, point, { zoom: 12 }, { loadPixel: async () => [0, 26, 105, 255] });
+  assert.deepEqual(none.data.bands, []);
+  assert.equal(none.meta, "No data");
+});
+
+test("a color the service does not publish falls back to the color", async () => {
+  const [r] = await queryTile(target(ranged), layer, point, { zoom: 12 }, { loadPixel: async () => [16, 32, 48, 255] });
+  assert.equal(r.data.bands[0].display, "#102030");
+});
+
+test("a missing tile (404) is no data, not a server that refuses", async () => {
+  const gone = Object.assign(new Error("tile 404"), { status: 404 });
+  const [r] = await queryTile(target({}), layer, point, { zoom: 12 }, { loadPixel: async () => { throw gone; } });
+  assert.deepEqual(r.data.bands, []);
+  assert.equal(r.data.error, undefined);
+  assert.equal(r.meta, "No data");
+});
+
+test("a tile missing at the map's zoom is read from its parent, as the map draws it", async () => {
+  // The National Map's shaded relief stops at zoom 16: at 18 the map shows
+  // zoom 16's tile enlarged, and Query reads that tile's pixel
+  const asked = [];
+  const loadPixel = async (url, px, py) => {
+    asked.push([url, px, py]);
+    if (!url.startsWith("https://t/16/")) throw Object.assign(new Error("tile 404"), { status: 404 });
+    return [200, 200, 200, 255];
+  };
+  const [r] = await queryTile(target({ maxZoom: undefined }), layer, point, { zoom: 18 }, { loadPixel });
+  assert.equal(r.data.bands[0].value, "#c8c8c8");
+  assert.deepEqual(asked.map((a) => a[0]), [18, 17, 16].map((z) => {
+    const t = tileAt(point.lng, point.lat, z);
+    return `https://t/${z}/${t.x}/${t.y}.png`;
+  }));
+  const t16 = tileAt(point.lng, point.lat, 16);
+  assert.deepEqual(asked[2].slice(1), [t16.px, t16.py]);
+});
+
+test("a tile missing at every level Query steps up is no data", async () => {
+  let n = 0;
+  const loadPixel = async () => { n++; throw Object.assign(new Error("tile 404"), { status: 404 }); };
+  const [r] = await queryTile(target({ maxZoom: undefined }), layer, point, { zoom: 18 }, { loadPixel });
+  assert.equal(r.meta, "No data");
+  assert.equal(n, 4); // zoom 18 and the three levels the map steps up
+});
+
+test("a class color with a published value reads as the class, with its value", async () => {
+  // MRLC's NLCD (georest.tiles, from GeoServer's JSON legend): each class's color and its code
+  const nlcd = { classLegendDict: { "Evergreen Forest (42)": "1c6330", "Open Water (11)": "476ba0" },
+                 colorValues: [["1c6330", 42], ["476ba0", 11]] };
+  const [r] = await queryTile(target(nlcd), layer, point, { zoom: 12 }, { loadPixel: async () => [28, 99, 48, 255] });
+  const b = r.data.bands[0];
+  assert.equal(b.value, 42);
+  assert.equal(b.label, "Evergreen Forest (42)");
+});

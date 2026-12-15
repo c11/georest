@@ -5,17 +5,19 @@
 // 5chart-manager.js makeQueryTable (Plotly, lines and markers, class names
 // as y tick labels). Names, labels and values are set as text.
 import { isChartOnly } from "../util.js";
-import { formatArea, smartToFixed } from "../util.js";
+import { formatArea, smartToFixed, safeFileName, safeFileStem } from "../util.js";
 import { breakLabels, resultCsv, resultText, isInfoWindowMode } from "../engine/query.js";
-import { chartCsv } from "../engine/areachart.js";
+import { chartTable, readableTables } from "../engine/areachart.js";
+import { TABLE_FORMATS, tableDownload } from "../engine/tables.js";
 import { chartTheme } from "../charts/theme.js";
-import { renderChart, chartPng } from "../charts/plotly.js";
-import { renderSankey, sankeyPng } from "../charts/sankey.js";
+import { renderChart, chartImage, renderFigure, IMAGE_FORMATS } from "../charts/plotly.js";
+import { renderSankey, sankeyImage } from "../charts/sankey.js";
 
 const ACTIONS = {
   copy: { icon: "ti-copy", title: "Copy" },
   csv: { icon: "ti-file-spreadsheet", title: "Download CSV" },
-  png: { icon: "ti-photo-down", title: "Save PNG" },
+  table: { icon: "ti-table-down", title: "Download table" },
+  png: { icon: "ti-photo-down", title: "Download chart image" },
   expand: { icon: "ti-arrows-maximize", title: "Expand" },
   clear: { icon: "ti-trash", title: "Clear" },
 };
@@ -55,15 +57,18 @@ function chartFigure(r, settings, big) {
   const line = token("--dz-line");
   const fontSize = settings.yLabelFontSize || 10;
   const traces = [];
-  d.series.forEach((s) => {
+  d.series.forEach((s, i) => {
     const name = (String(s.name).slice(0, 50).match(/.{1,15}/g) || [s.name]).join("<br>");
     const y = s.y.map(round);
     const base = {
       x: d.x,
       y,
       customdata: s.labels.map((l) => (l === null ? "" : l)),
-      hovertemplate: s.labels.some((l) => l !== null) ? "%{x}<br>%{customdata} (%{y})<extra></extra>" : "%{x}<br>%{y}<extra></extra>",
+      hovertemplate: s.labels.some((l) => l !== null) ? (d.classAxis ? "%{x}<br>%{customdata}<extra></extra>" : "%{x}<br>%{customdata} (%{y})<extra></extra>") : "%{x}<br>%{y}<extra></extra>",
       name,
+      // a series' markers and its colored steps are one legend entry: a
+      // click hides them together
+      legendgroup: "s" + i,
     };
     if (!s.classColors) {
       traces.push({ ...base, mode: "lines+markers", line: { color: s.color || undefined, width: 1 }, marker: { size: 6 } });
@@ -71,7 +76,7 @@ function chartFigure(r, settings, big) {
     }
     // Thematic: each point in its class's color, and the line held as a step in
     // the class of the year it starts from, so the line's color is the class.
-    traces.push(...classSegments(d.x, y, s.classColors, mute));
+    traces.push(...classSegments(d.x, y, s.classColors, mute, base.legendgroup));
     traces.push({ ...base, mode: "markers", marker: { size: 7, color: s.classColors.map((c) => c || mute), line: { width: 1, color: token("--dz-solid") } } });
   });
   let yaxis = { tickfont: { size: fontSize, color: mute }, gridcolor: line, zerolinecolor: line, automargin: true, title: d.yLabel ? { text: d.yLabel, font: { size: 12 } } : undefined };
@@ -87,24 +92,48 @@ function chartFigure(r, settings, big) {
       yaxis = { ...yaxis, tickmode: "array", tickvals: vals, ticktext: breakLabels(labels, settings) };
     }
   }
+  yaxis = tickedAxis(yaxis, d.yTicks);
+  const legend = seriesLegend(d.series.length, fontSize);
   const layout = {
     paper_bgcolor: "rgba(0,0,0,0)",
     plot_bgcolor: "rgba(0,0,0,0)",
     font: { family: token("--dz-font-body"), color: ink, size: 11 },
-    margin: { l: 40, r: 8, t: 8, b: 40, pad: 0 },
-    height: big ? 520 : 220,
-    showlegend: d.series.length > 1,
-    legend: { font: { size: fontSize } },
+    margin: { l: 40, r: 8, t: 8 + legend.room, b: 40, pad: 0 },
+    height: (big ? 520 : 220) + legend.room,
+    showlegend: legend.showlegend,
+    legend: legend.legend,
     xaxis: { tickangle: 45, tickformat: d.xTickDateFormat || undefined, tickfont: { size: fontSize, color: mute }, gridcolor: line, automargin: true },
     yaxis,
   };
   return { traces, layout };
 }
 
+// Several lines are named in a legend above the chart: below it the rotated
+// dates fill the card's fixed height, and at the right a Query card is too
+// narrow. `room` is the height the legend adds to the card.
+// A y axis labeled at the values a series names ({vals, text, range}: a
+// chart of colors names the spectrum's hues), else as it is.
+export function tickedAxis(yaxis, ticks) {
+  if (!ticks || !Array.isArray(ticks.vals) || !Array.isArray(ticks.text)) return yaxis;
+  return { ...yaxis, tickmode: "array", tickvals: ticks.vals, ticktext: ticks.text, ...(ticks.range ? { range: ticks.range } : {}) };
+}
+
+export function seriesLegend(count, fontSize) {
+  if (count < 2) return { showlegend: false, room: 0 };
+  return {
+    showlegend: true,
+    // a click hides or shows a line, a double click shows only it (again: all);
+    // uirevision keeps that through a redraw (a theme or settings change)
+    legend: { orientation: "h", x: 0, xanchor: "left", y: 1.02, yanchor: "bottom", font: { size: fontSize },
+      itemclick: "toggle", itemdoubleclick: "toggleothers", uirevision: "series" },
+    room: 28,
+  };
+}
+
 // Step-line traces for a thematic series: one trace per run of points that
 // share a class color, each held level until the next point (hv), drawn under
 // the markers, without hover or legend entries.
-export function classSegments(x, y, colors, fallback) {
+export function classSegments(x, y, colors, fallback, group) {
   const out = [];
   let run = null;
   for (let i = 0; i < y.length - 1; i++) {
@@ -121,7 +150,7 @@ export function classSegments(x, y, colors, fallback) {
     run.ys.push(y[i + 1]);
     run.end = i + 1;
   }
-  return out.map((r) => ({ x: r.xs, y: r.ys, mode: "lines", line: { color: r.color, width: 2, shape: "hv" }, hoverinfo: "skip", showlegend: false }));
+  return out.map((r) => ({ x: r.xs, y: r.ys, mode: "lines", line: { color: r.color, width: 2, shape: "hv" }, hoverinfo: "skip", showlegend: false, legendgroup: group }));
 }
 
 function plot(chartEl, r, settings, big) {
@@ -168,7 +197,9 @@ function seriesBody(r, settings) {
     row.appendChild(el("span", "val-main", shown));
     // say which value this is: the map draws a collection with its reducer
     const how = last.how && last.how !== "latest" ? last.how + ", " : "";
-    row.appendChild(el("span", "val-code mono", how + (last.label !== null ? "value " + last.value + ", " : "") + last.x));
+    // a class charted by its code (a vector time lapse's classes) is named, never numbered
+    const code = last.label !== null && !r.data.classAxis ? "value " + last.value + ", " : "";
+    row.appendChild(el("span", "val-code mono", how + code + last.x));
     row.title = last.how === "latest" ? "The latest value, as the map shows this layer" : "The " + last.how + " over the series, as the map shows this layer";
     b.appendChild(row);
   } else {
@@ -241,6 +272,53 @@ function areaChartBody(r, settings) {
   return b;
 }
 
+// A figure card (a plug-in's own Plotly traces: lidar's side view, profile
+// and heatmap), drawn at the card's width.
+function figureBody(r) {
+  const b = el("div", "qa");
+  const d = r.data;
+  // a figure with choices (lidar's side view: what to color by, side or 3D):
+  // a row of buttons per choice, redrawing the figure as they change
+  if (Array.isArray(d.menus) && typeof d.figureFor === "function") {
+    const bar = el("div", "fig-menus");
+    d.menus.forEach((m) => {
+      const seg = el("div", "seg");
+      seg.setAttribute("role", "group");
+      seg.setAttribute("aria-label", m.label);
+      const buttons = m.options.map((o) => {
+        const btn = el("button", null, o.label);
+        btn.type = "button";
+        if (o.title) btn.title = o.title;
+        btn.addEventListener("click", () => {
+          m.value = o.value;
+          Object.assign(d, d.figureFor(Object.fromEntries(d.menus.map((x) => [x.name, x.value]))));
+          mark();
+          if (b._plot) b._plot();
+        });
+        return [o.value, btn];
+      });
+      const mark = () => buttons.forEach(([v, btn]) => {
+        btn.classList.toggle("on", v === m.value);
+        btn.setAttribute("aria-pressed", String(v === m.value));
+      });
+      mark();
+      seg.append(...buttons.map(([, btn]) => btn));
+      const row = el("div", "fig-menu");
+      row.append(el("span", "fig-menu-l", m.label), seg);
+      bar.appendChild(row);
+    });
+    b.appendChild(bar);
+  }
+  const chart = el("div", "achart fig");
+  const plotEl = el("div", "achart-plot");
+  chart.appendChild(plotEl);
+  b.appendChild(chart);
+  b._chart = plotEl;
+  b._plot = () => renderFigure(plotEl, r, chartTheme());
+  b._dispose = followWidth(chart, () => plotEl);
+  return b;
+}
+
 function tableBody(r) {
   const b = el("div", "qt");
   if (!r.data.rows.length) {
@@ -259,22 +337,23 @@ function tableBody(r) {
   return b;
 }
 
-function download(name, text, type) {
-  const url = URL.createObjectURL(new Blob([text], { type }));
+function download(name, data, type) {
+  const url = URL.createObjectURL(new Blob([data], { type }));
   const a = el("a");
   a.href = url;
-  a.download = name;
+  a.download = safeFileName(name);
   document.body.appendChild(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-const safeName = (s) => String(s).replace(/[\\/:*?"<>|]+/g, "-").trim() || "query";
+// a download's name, without its extension (download() makes the whole name safe)
+const safeName = (s) => safeFileStem(s, "query");
 const isAreaChart = (r) => r.kind === "chart" || r.kind === "sankey";
 
 // port of area-charting.js makeChart outFilename: layer name, area name and scale
-function chartFileName(r) {
+export function chartFileName(r) {
   return safeName(`${r.data.layerName} ${r.data.areaLabel} (${r.data.nominalScale}m)`);
 }
 
@@ -311,17 +390,20 @@ export function mountOutput(store, { mountEl, whereEl, busyEl, notify, query, me
     if (name === "copy") {
       const text = r.kind === "measure" ? r.data.text : resultText(r);
       if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(() => say("Copied " + r.title), () => say("Copy is not allowed here"));
-    } else if (name === "csv" && isAreaChart(r)) {
-      download(chartFileName(r) + ".csv", chartCsv(r), "text/csv;charset=utf-8");
+    } else if (name === "csv" && r.kind === "figure") {
+      download(safeName(r.title + nameEnd(r)) + ".csv", r.data.csv || "", "text/csv;charset=utf-8");
+    } else if (name.startsWith("table:") && isAreaChart(r)) {
+      const source = { csv: () => chartTable(r), readable: (o) => readableTables(r, o) };
+      const out = tableDownload(source, name.slice(6), r.title || r.data.layerName);
+      download(chartFileName(r) + out.ext, out.data, out.type);
     } else if (name === "csv") {
       download(safeName(r.title + nameEnd(r)) + ".csv", resultCsv(r), "text/csv");
-    } else if (name === "png" && isAreaChart(r)) {
-      const save = r.kind === "sankey" ? sankeyPng : chartPng;
-      Promise.resolve(body && body._chart ? save(body._chart, chartFileName(r), chartTheme(), r) : null).catch((e) => say(String(e && e.message ? e.message : e)));
-    } else if (name === "png") {
-      if (window.Plotly && body && body._chart) {
-        window.Plotly.downloadImage(body._chart, { format: "png", width: 900, height: 600, filename: safeName(r.title + nameEnd(r)) });
-      }
+    } else if (name === "png" || name.startsWith("image:")) {
+      // the chart as PNG, SVG or HTML
+      const format = name === "png" ? "png" : name.slice(6);
+      const save = r.kind === "sankey" ? sankeyImage : chartImage;
+      const file = isAreaChart(r) ? chartFileName(r) : safeName(r.title + nameEnd(r));
+      Promise.resolve(body && body._chart ? save(body._chart, file, chartTheme(), r, format) : null).catch((e) => say(String(e && e.message ? e.message : e)));
     } else if (name === "clear") {
       if (getMeasure()) getMeasure().clear();
     } else if (name === "expand") {
@@ -329,8 +411,44 @@ export function mountOutput(store, { mountEl, whereEl, busyEl, notify, query, me
     }
   }
 
+  // A download's formats (the table's, the chart image's): a row of buttons
+  // under the card's actions, shown by its button; one click downloads and
+  // closes it. what: "table" or "image".
+  function formatRow(r, body, toggleBtn, what) {
+    const formats = what === "table" ? TABLE_FORMATS : IMAGE_FORMATS;
+    const noun = what === "table" ? "the table" : "the chart";
+    const row = el("div", "dl-formats");
+    row.dataset.what = what;
+    row.hidden = true;
+    row.setAttribute("role", "group");
+    row.setAttribute("aria-label", `Download ${noun} as`);
+    const show = (on) => {
+      row.hidden = !on;
+      toggleBtn.setAttribute("aria-expanded", String(on));
+    };
+    formats.forEach((f) => {
+      const b = el("button", "dl-format", f.label);
+      b.type = "button";
+      b.dataset.format = f.key;
+      b.title = `Download ${noun} as ${f.label} (${f.ext})`;
+      b.addEventListener("click", () => {
+        act(r, `${what}:${f.key}`, body);
+        show(false);
+      });
+      row.appendChild(b);
+    });
+    row.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        show(false);
+        toggleBtn.focus();
+      }
+    });
+    return { el: row, show, toggle: () => show(row.hidden) };
+  }
+
   function buildBody(r) {
     if (isAreaChart(r)) return areaChartBody(r, settings());
+    if (r.kind === "figure") return figureBody(r);
     if (r.kind === "measure") return measureBody(r);
     if (r.kind === "series") return seriesBody(r, settings());
     if (r.kind === "table") return tableBody(r);
@@ -367,14 +485,27 @@ export function mountOutput(store, { mountEl, whereEl, busyEl, notify, query, me
     const b = el("div", "b");
     const body = buildBody(r);
     const acts = el("div", "acts");
+    const rows = [];
     (r.actions || []).forEach((a) => {
       const spec = ACTIONS[a];
       if (!spec) return;
       const btn = iconButton(spec.icon, spec.title, a);
-      btn.addEventListener("click", () => act(r, a, body));
+      if (a === "table" || a === "png") {
+        // a row of formats; opening one closes the other
+        const row = formatRow(r, body, btn, a === "table" ? "table" : "image");
+        rows.push(row);
+        btn.setAttribute("aria-expanded", "false");
+        btn.addEventListener("click", () => {
+          rows.forEach((x) => x !== row && x.show(false));
+          row.toggle();
+        });
+      } else {
+        btn.addEventListener("click", () => act(r, a, body));
+      }
       acts.appendChild(btn);
     });
     b.append(body, acts);
+    rows.forEach((x) => b.appendChild(x.el));
     card.append(h, b);
     card.classList.toggle("closed", closed.has(r.id));
     h.setAttribute("aria-expanded", String(!closed.has(r.id)));
@@ -401,6 +532,11 @@ export function mountOutput(store, { mountEl, whereEl, busyEl, notify, query, me
       body.replaceChildren(chart);
       modal.showModal();
       plot(chart, r, settings(), true);
+    } else if (r.kind === "figure") {
+      const chart = el("div", "achart big");
+      body.replaceChildren(chart);
+      modal.showModal();
+      renderFigure(chart, r, chartTheme(), { big: true });
     } else if (r.kind === "chart") {
       const chart = el("div", "achart big");
       body.replaceChildren(chart);

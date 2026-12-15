@@ -159,6 +159,16 @@ def get_json(url: str, params: dict | None = None, *,
             # HTML where JSON was asked for. Two very different causes,
             # and telling them apart matters because the advice differs.
             server_err = _evalidator_error(text)
+            if server_err and "no data being retrieved" in server_err.lower():
+                # The request matched nothing: retrying cannot help, and
+                # the server is not at fault.
+                raise UpstreamError(
+                    f"This FIADB-API request matched no data (it said: {server_err}). The filter, "
+                    f"grouping or circle matched nothing. A tree filter (tree.spcd, tree.dia) in "
+                    f"str_filter does this on an area estimate, or on a ratio whose denominator is "
+                    f"an area; filter a ratio's numerator alone with num_filter.",
+                    url=full_url,
+                ) from exc
             if server_err:
                 # FIADB-API delivers its 500s as an HTML error page under
                 # HTTP 200 ("Internal Server Error: list index out of

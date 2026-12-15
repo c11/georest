@@ -1,3 +1,4 @@
+import { safeFileName } from "../util.js";
 // Chart colors and type from the CSS tokens (css/tokens.css), read at draw
 // time so light, dark and system themes all apply.
 export function chartTheme(root = document.documentElement) {
@@ -16,11 +17,11 @@ export function chartTheme(root = document.documentElement) {
   };
 }
 
-// Save a data URL as a file.
+// Save a data URL as a file, under a name every operating system accepts.
 export function downloadUrl(url, filename) {
   const a = document.createElement("a");
   a.href = url;
-  a.download = filename;
+  a.download = safeFileName(filename);
   document.body.appendChild(a);
   a.click();
   a.remove();

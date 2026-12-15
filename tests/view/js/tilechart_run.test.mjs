@@ -245,7 +245,7 @@ test("a document's xyz.timelapse is a tile time lapse in the Map API", () => {
   assert.equal(l.kind, "tile.timelapse");
   assert.equal(l.viz.maxZoom, 8);
   assert.equal(l.chartable, true);
-  assert.equal(l.visible, false, "time lapses start off");
+  assert.equal(l.visible, true, "a time lapse is on when the document says so");
   assert.deepEqual(l.item, FRAMES);
 });
 
@@ -258,4 +258,163 @@ test("past its maxZoom a tile layer shows the matching piece of its maxZoom tile
   assert.deepEqual(f({ x: 213, y: 390 }, 10), { url: "https://t/8/53/97.png", block: { size: 1024, x: 256, y: 512 } });
   // no maxZoom: as given
   assert.equal(overzoom(templateUrl("https://t/{z}/{x}/{y}.png"), undefined)({ x: 1, y: 1 }, 12), "https://t/12/1/1.png");
+});
+
+// ---- one chart run: the jobs share their tiles ----
+test("the line and the Sankey of one chart run read each tile once", async () => {
+  const layer = lapse();
+  const asked = [];
+  const loadTile = (url) => (asked.push(url), lapseTile(url));
+  const run = {};
+  const cctx = (kind) => ({ zoom: 8, kind, params: chartParams(layer), periods: kind === "sankey" ? [[2001, 2001], [2003, 2003]] : null, retryDelay: 0, run });
+  // started together, as the chart runner starts them
+  const [line, sankey] = await Promise.all([tileChart(layer, TILE_AREA, cctx("line"), { loadTile }), tileChart(layer, TILE_AREA, cctx("sankey"), { loadTile })]);
+  assert.deepEqual(asked.slice().sort(), FRAMES.map((f) => f.url.replace("{z}/{y}/{x}", `${Z}/${TY}/${TX}`)).sort(), "each frame's tile once");
+  // the same results as each charted alone
+  const alone = async (kind) => (await tileChart(layer, TILE_AREA, { ...cctx(kind), run: undefined }, { loadTile: lapseTile })).results(CTX);
+  assert.deepEqual(line.results(CTX), await alone("line"));
+  assert.deepEqual(sankey.results(CTX), await alone("sankey"));
+});
+
+test("a chart run's tiles: read once while wanted, then let go; a failure read again; a byte budget", async () => {
+  const { runTiles } = await import("../../../src/georest/view/static/js/engine/tilechart.js");
+  const loads = [];
+  const count = (u) => loads.filter((x) => x === u).length;
+  const load = async (url) => {
+    loads.push(url);
+    if (url === "bad" && count("bad") === 1) throw new Error("tile 500");
+    return { data: new Uint8ClampedArray(16), width: 2, height: 2 };
+  };
+  const tiles = runTiles(load, 32);
+  tiles.want("a");
+  tiles.want("a");
+  const [p, q] = [tiles.read("a"), tiles.read("a")];
+  assert.equal(await p, await q, "read at once: one load, the same pixels");
+  assert.equal(count("a"), 1);
+  tiles.done("a");
+  assert.equal(tiles.size(), 1, "kept while another job still wants it");
+  tiles.done("a");
+  assert.equal(tiles.size(), 0, "let go when no job wants it");
+  // not wanted: read, not kept
+  await tiles.read("b");
+  await tiles.read("b");
+  assert.equal(count("b"), 2);
+  assert.equal(tiles.size(), 0);
+  // a failed read is not kept: the retry reads again
+  tiles.want("bad");
+  tiles.want("bad");
+  await assert.rejects(tiles.read("bad"), /tile 500/);
+  await tiles.read("bad");
+  assert.equal(count("bad"), 2);
+  tiles.done("bad");
+  tiles.done("bad");
+  // 32 bytes: two 16-byte tiles kept; a third lets the oldest go
+  ["c", "d", "e"].forEach((u) => (tiles.want(u), tiles.want(u)));
+  await tiles.read("c");
+  await tiles.read("d");
+  await tiles.read("e");
+  assert.ok(tiles.bytes() <= 32, String(tiles.bytes()));
+  await tiles.read("e");
+  assert.equal(count("e"), 1);
+  await tiles.read("c");
+  assert.equal(count("c"), 2, "let go over the budget: read again");
+});
+
+// ---- WMS ({bbox} templates): one GetMap per frame over the area ----
+const R3857 = 20037508.342789244;
+const WMS_T = "https://w/wms?SERVICE=WMS&REQUEST=GetMap&LAYERS=a&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256&FORMAT=image/png";
+// a GetMap answer drawn from where each pixel is in the world at zoom Z:
+// forest west of a line 100 px into tile TX + 1, water east of it, a gray
+// row every 50 world rows (no class)
+function wmsImage(url, { year = 0 } = {}) {
+  const q = new URL(url).searchParams;
+  const [w, , , n] = q.get("BBOX").split(",").map(Number);
+  const width = Number(q.get("WIDTH"));
+  const height = Number(q.get("HEIGHT"));
+  const mpp = (2 * R3857) / 2 ** Z / 256;
+  const x0 = Math.round((w + R3857) / mpp);
+  const y0 = Math.round((R3857 - n) / mpp);
+  const split = (TX + 1) * 256 + 100 - year * 40;
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let row = 0; row < height; row++)
+    for (let col = 0; col < width; col++) {
+      const px = (y0 + row) % 50 === 0 ? [128, 128, 128, 255] : x0 + col < split ? [34, 139, 34, 255] : [0, 0, 255, 255];
+      data.set(px, (row * width + col) * 4);
+    }
+  return { data, width, height };
+}
+// an area over tiles TX..TX+nx-1, TY..TY+ny-1 (just inside their edges)
+const tilesArea = (nx, ny) => {
+  const w = lngOf(TX, Z) + 1e-6, e = lngOf(TX + nx, Z) - 1e-6, n = latOf(TY, Z) - 1e-6, s = latOf(TY + ny, Z) + 1e-6;
+  return { geojson: { type: "Polygon", coordinates: [[[w, s], [e, s], [e, n], [w, n], [w, s]]] } };
+};
+const wmsLayer = (item) => ({ id: "w", name: "WMS", kind: "tile", item, viz: { maxZoom: Z, canAreaChart: true, classLegendDict: LEGEND } });
+// the same pixels one GetMap per map tile: the item a function with no template
+const perTile = (tmpl) => (c, z) => templateUrl(tmpl)(c, z);
+
+test("a WMS layer charts from one GetMap covering the area, not one per tile", async () => {
+  const asked = [];
+  const loadTile = async (url) => (asked.push(url), wmsImage(url));
+  const layer = wmsLayer(templateUrl(WMS_T));
+  const area = tilesArea(2, 2);
+  const entry = await tileChart(layer, area, { zoom: 12, kind: "line", params: chartParams(layer), retryDelay: 0 }, { loadTile });
+  assert.equal(asked.length, 1, asked.join("\n"));
+  const q = new URL(asked[0]).searchParams;
+  assert.equal(q.get("WIDTH"), "512");
+  assert.equal(q.get("HEIGHT"), "512");
+  const [w, s, e, n] = q.get("BBOX").split(",").map(Number);
+  const size = (2 * R3857) / 2 ** Z;
+  assert.ok(Math.abs(w - (-R3857 + TX * size)) < 1e-6 && Math.abs(e - (-R3857 + (TX + 2) * size)) < 1e-6);
+  assert.ok(Math.abs(n - (R3857 - TY * size)) < 1e-6 && Math.abs(s - (R3857 - (TY + 2) * size)) < 1e-6);
+  // the same chart as one GetMap per tile
+  const tiled = [];
+  const one = await tileChart(wmsLayer(perTile(WMS_T)), area, { zoom: 12, kind: "line", params: chartParams(layer), retryDelay: 0 }, { loadTile: async (u) => (tiled.push(u), wmsImage(u)) });
+  assert.equal(tiled.length, 4);
+  assert.deepEqual(entry.results(CTX), one.results(CTX));
+});
+
+test("a WMS that refuses the larger GetMap, or answers another size, is read tile by tile", async () => {
+  const area = tilesArea(2, 2);
+  const layer = wmsLayer(templateUrl(WMS_T));
+  const want = (await tileChart(wmsLayer(perTile(WMS_T)), area, { zoom: 12, kind: "line", params: chartParams(layer), retryDelay: 0 }, { loadTile: async (u) => wmsImage(u) })).results(CTX);
+  for (const refuse of [
+    async (url) => {
+      throw new Error("tile 400");
+    },
+    async (url) => ({ ...wmsImage(url.replace(/WIDTH=\d+/, "WIDTH=256").replace(/HEIGHT=\d+/, "HEIGHT=256")) }),
+  ]) {
+    const asked = [];
+    const loadTile = async (url) => (asked.push(url), /WIDTH=256&/.test(url) ? wmsImage(url) : refuse(url));
+    const entry = await tileChart(layer, area, { zoom: 12, kind: "line", params: chartParams(layer), retryDelay: 0 }, { loadTile });
+    assert.equal(asked.length, 5, "the larger GetMap, then each tile: " + asked.join("\n"));
+    assert.deepEqual(entry.results(CTX), want);
+  }
+});
+
+test("a WMS GetMap is at most 2048 pixels a side: a wider area takes more than one", async () => {
+  const { MAX_GETMAP } = await import("../../../src/georest/view/static/js/engine/tilechart.js");
+  assert.equal(MAX_GETMAP, 2048);
+  const asked = [];
+  const loadTile = async (url) => (asked.push(url), wmsImage(url));
+  const layer = wmsLayer(templateUrl(WMS_T));
+  const area = tilesArea(12, 1);
+  const entry = await tileChart(layer, area, { zoom: 12, kind: "line", params: chartParams(layer), retryDelay: 0 }, { loadTile });
+  const widths = asked.map((u) => Number(new URL(u).searchParams.get("WIDTH")));
+  assert.deepEqual(widths.slice().sort((a, b) => a - b), [1024, 2048]);
+  const one = await tileChart(wmsLayer(perTile(WMS_T)), area, { zoom: 12, kind: "line", params: chartParams(layer), retryDelay: 0 }, { loadTile: async (u) => wmsImage(u) });
+  assert.deepEqual(entry.results(CTX), one.results(CTX));
+});
+
+test("a WMS time lapse charts from one GetMap per frame", async () => {
+  const frames = ["2001", "2002", "2003"].map((label) => ({ label, url: WMS_T + "&TIME=" + label }));
+  const yearOfUrl = (u) => Number(/TIME=(\d{4})/.exec(u)[1]) - 2000;
+  const asked = [];
+  const loadTile = async (url) => (asked.push(url), wmsImage(url, { year: yearOfUrl(url) }));
+  const layer = { id: "wt", name: "WMS lapse", kind: "tile.timelapse", item: frames, viz: { maxZoom: Z, canAreaChart: true, classLegendDict: LEGEND } };
+  const area = tilesArea(3, 2);
+  const entry = await tileChart(layer, area, { zoom: 12, kind: "line", params: chartParams(layer), retryDelay: 0 }, { loadTile });
+  assert.equal(asked.length, 3, asked.join("\n"));
+  const tiled = { ...layer, item: frames.map((f) => ({ label: f.label, url: perTile(f.url) })) };
+  const one = await tileChart(tiled, area, { zoom: 12, kind: "line", params: chartParams(layer), retryDelay: 0 }, { loadTile: async (u) => wmsImage(u, { year: yearOfUrl(u) }) });
+  assert.deepEqual(entry.results(CTX), one.results(CTX));
 });

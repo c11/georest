@@ -1,0 +1,99 @@
+{
+ "description": "A demonstration of Portolan as cloud-native infrastructure for the disclosure of open geodatasets from Dutch government authorities. Inspired by PDOK (Publieke Dienstverlening Op de Kaart), this catalog provides current and reliable geo-information as GeoParquet, PMTiles, and STAC metadata \u2014 open, standards-based, and freely accessible to everyone.",
+ "git:provider": "github",
+ "git:ref": "main",
+ "git:repository": "https://github.com/cholmes/portolan-nl-catalog",
+ "id": "portolan-nl",
+ "links": [
+  {
+   "href": "./catalog.json",
+   "rel": "root",
+   "title": "Portolan NL \u2014 Cloud-Native Dutch Geodata",
+   "type": "application/json"
+  },
+  {
+   "href": "./README.md",
+   "rel": "describedby",
+   "title": "Portolan NL \u2014 Cloud-Native Dutch Geodata documentation",
+   "type": "text/markdown"
+  },
+  {
+   "href": "./rijksoverheid.png",
+   "rel": "icon",
+   "title": "Rijksoverheid logo",
+   "type": "image/png"
+  },
+  {
+   "href": "https://github.com/cholmes/portolan-nl-catalog",
+   "rel": "vcs",
+   "title": "Source repository",
+   "type": "text/html"
+  },
+  {
+   "href": "https://github.com/cholmes/portolan-nl-catalog/issues",
+   "rel": "issues",
+   "title": "Issue tracker",
+   "type": "text/html"
+  },
+  {
+   "href": "./rijkswaterstaat/catalog.json",
+   "rel": "child",
+   "title": "Rijkswaterstaat",
+   "type": "application/json"
+  },
+  {
+   "href": "./kadaster/catalog.json",
+   "rel": "child",
+   "title": "Het Kadaster",
+   "type": "application/json"
+  },
+  {
+   "href": "./cbs/catalog.json",
+   "rel": "child",
+   "title": "Centraal Bureau voor de Statistiek (CBS)",
+   "type": "application/json"
+  },
+  {
+   "href": "./rvo/catalog.json",
+   "rel": "child",
+   "title": "Rijksdienst voor Ondernemend Nederland (RVO)",
+   "type": "application/json"
+  },
+  {
+   "href": "./rce/catalog.json",
+   "rel": "child",
+   "title": "Rijksdienst voor het Cultureel Erfgoed (RCE)",
+   "type": "application/json"
+  },
+  {
+   "href": "./beeldmateriaal/catalog.json",
+   "rel": "child",
+   "title": "Beeldmateriaal Nederland",
+   "type": "application/json"
+  },
+  {
+   "href": "./tudelft/catalog.json",
+   "rel": "child",
+   "title": "TU Delft \u2014 3D Geoinformation Research Group",
+   "type": "application/json"
+  },
+  {
+   "href": "./vro/catalog.json",
+   "rel": "child",
+   "title": "Ministerie van Volkshuisvesting en Ruimtelijke Ordening (VRO)",
+   "type": "application/json"
+  },
+  {
+   "href": "./AGENTS.md",
+   "rel": "agents",
+   "type": "text/markdown"
+  }
+ ],
+ "stac_extensions": [
+  "https://schemas.portolan-sdi.org/portolan/v0.3.0/schema.json"
+ ],
+ "stac_version": "1.1.0",
+ "title": "Portolan NL \u2014 Cloud-Native Dutch Geodata",
+ "type": "Catalog",
+ "updated": "2026-08-01T20:56:42Z"
+}

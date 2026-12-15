@@ -76,3 +76,15 @@ test("legend markup: images and sections, escaped, data images only", () => {
   assert.deepEqual(sw.colors, sw.srcs);
   assert.equal(swatchColors({ type: "images", items: [lg.items[1]] }), null);
 });
+
+test("an image service's legend is asked with the layer's bandIds, so it names the bands drawn", async () => {
+  const url = "https://imagery.example/arcgis/rest/services/NAIP/ImageServer";
+  const answer = { layers: [{ layerId: 0, layerName: "NAIP", legendType: "RGB Composite", legend: [
+    { label: "Red:    Band_4", imageData: "", contentType: "image/png" },
+    { label: "Green: Band_1", imageData: "", contentType: "image/png" },
+    { label: "Blue:   Band_2", imageData: "", contentType: "image/png" }] }] };
+  const fetch = fakeFetch([[url + "/legend", answer]]);
+  const legend = await serviceLegend(url, { bandCount: 4 }, { bandIds: [3, 0, 1] }, { fetch });
+  assert.equal(fetch.calls[0].params.bandIds, "3,0,1");
+  assert.deepEqual(legend.items.map((it) => it.label), ["Red:    Band_4", "Green: Band_1", "Blue:   Band_2"]);
+});

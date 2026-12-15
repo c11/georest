@@ -166,6 +166,16 @@ class BackoffTests(unittest.TestCase):
                 _http.fetch_json(URL)
         self.assertEqual(len(fake.requests), 1)
 
+    def test_500_that_asks_for_a_retry_is_retried(self):
+        """The Water Quality Portal answers a failed upstream provider with a
+        500 whose body says to retry; that one is transient."""
+        busy = (b"Server Error for request id '1dd0e6d5' : A data provider failed before any data "
+                b"was sent - please retry the request.")
+        with net(http_error(500, busy), ok()) as fake:
+            _http.fetch_json(URL)
+        self.assertEqual(len(fake.requests), 2)
+        self.assertEqual(fake.sleeps, [1.0])
+
     def test_error_body_is_capped(self):
         with net(http_error(400, b"x" * 2000)):
             with self.assertRaises(RuntimeError) as ctx:

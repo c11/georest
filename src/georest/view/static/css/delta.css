@@ -112,10 +112,18 @@ body.no-tips #tool-options:not(:has(> :not(.topt-hint))) { display: none; }
 .val-code { color: var(--dz-faint); font-size: 11px; font-weight: 400; }
 .acts { display: flex; gap: 2px; margin-top: 6px; }
 .acts .ib { width: 26px; height: 26px; font-size: 14px; }
+.acts .ib[aria-expanded="true"] { background: var(--dz-teal-soft); color: var(--dz-teal); }
+/* the table download's formats, under the card's actions */
+.dl-formats { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.dl-formats[hidden] { display: none; }
+.dl-format { font: inherit; font-size: 12px; padding: 2px 8px; border: 1px solid var(--dz-line); border-radius: 6px; background: transparent; color: var(--dz-ink); cursor: pointer; }
+.dl-format:hover { background: var(--dz-raise); }
+.dl-format:focus-visible { outline: 2px solid var(--dz-teal); outline-offset: 1px; }
 .qchart { width: 100%; min-height: 220px; margin-top: 6px; }
 .qchart.big { min-height: 520px; }
 table.kv { width: 100%; border-collapse: collapse; font-size: 12px; }
-table.kv th { text-align: left; font-weight: 600; color: var(--dz-mute); padding: 2px 8px 2px 0; vertical-align: top; white-space: nowrap; }
+/* a long field name (indelingswijziging_wijken_en_buurten) wraps instead of squeezing its value to a letter a line */
+table.kv th { text-align: left; font-weight: 600; color: var(--dz-mute); padding: 2px 8px 2px 0; vertical-align: top; width: 40%; overflow-wrap: anywhere; }
 table.kv td { padding: 2px 0; overflow-wrap: anywhere; }
 table.kv tr + tr { border-top: 1px solid var(--dz-line); }
 .sel-list { list-style: none; margin: 0; padding: 0; }
@@ -152,6 +160,14 @@ table.kv tr + tr { border-top: 1px solid var(--dz-line); }
 .cset-h { font-family: var(--dz-font-cond); font-weight: 600; font-size: 12px; letter-spacing: 0.04em; color: var(--dz-mute); margin-bottom: 4px; }
 .cset-layer { display: flex; align-items: center; gap: 6px; padding: 2px 0; cursor: pointer; }
 .cset-layer input { accent-color: var(--dz-teal); }
+/* lidar's 2D / 3D toggle over the map (js/plugins/lidar.js), with Relief beside it in 3D */
+.lidar-3d-toggle { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); z-index: 51; display: flex; gap: 10px;
+  align-items: center; padding: 4px 6px; border-radius: 6px; background: rgba(20, 24, 30, 0.88); color: #fff; font: 13px var(--dz-font-body); }
+.lidar-3d-toggle button { border: 0; padding: 4px 12px; border-radius: 4px; cursor: pointer; font: inherit; background: transparent; color: inherit; }
+.lidar-3d-toggle button.on { background: var(--dz-teal); color: #0b0f14; }
+.lidar-3d-toggle label { display: flex; align-items: center; gap: 4px; cursor: pointer; }
+.lidar-3d-toggle input[type=checkbox] { accent-color: var(--dz-teal); margin: 0; }
+.lidar-3d-credit { position: absolute; right: 8px; bottom: 4px; z-index: 1; padding: 1px 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.7); color: #222; font: 10px var(--dz-font-body); pointer-events: none; }
 .cset-name { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--dz-ink); }
 .cset-periods { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
 /* transition period rows: drag handle, start year, "to", end year, remove */
@@ -172,10 +188,20 @@ table.kv tr + tr { border-top: 1px solid var(--dz-line); }
 /* Chart area results: Plotly charts with a legend, d3 Sankey (port of the mockup's .sankey-wrap, .tip, .legend-mini) */
 .achart { width: 100%; margin-top: 6px; }
 .achart-plot { width: 100%; min-height: 240px; }
+/* a figure's choices (lidar's side view: color by, side or 3D): a label and its buttons per row */
+.fig-menus { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
+.fig-menu { display: flex; align-items: center; gap: 8px; }
+.fig-menu-l { width: 56px; flex: none; font-size: 12px; color: var(--dz-mute); }
+.fig-menu .seg { margin: 0; flex: 1; flex-wrap: wrap; }
+.fig-menu .seg button { padding: 3px 6px; flex: 1 0 auto; }
 .achart.big .achart-plot { min-height: 520px; }
+/* a plug-in's figure (lidar's side view, profile, canopy heights): room to read points and bars */
+.achart.fig .achart-plot { min-height: 320px; }
 .legend-mini { display: flex; flex-wrap: wrap; gap: 3px 10px; font-size: 11px; color: var(--dz-mute); margin-top: 6px; }
 .legend-mini span { display: flex; align-items: center; gap: 4px; overflow-wrap: anywhere; }
 .legend-mini i { width: 9px; height: 9px; border-radius: 2px; display: inline-block; flex: none; box-shadow: inset 0 0 0 1px var(--dz-swatch-edge); }
+.legend-mini .legend-pick { cursor: pointer; user-select: none; }
+.legend-mini .legend-pick.off { opacity: 0.4; }
 .sankey-wrap { position: relative; width: 100%; margin-top: 6px; }
 .sankey-wrap svg { width: 100%; height: auto; display: block; }
 .sankey-wrap.big { width: min(900px, calc(100vw - 80px)); }
@@ -270,6 +296,12 @@ table.kv tr + tr { border-top: 1px solid var(--dz-line); }
 .layer.leg-open .legbtn .ti { transform: rotate(180deg); }
 .lsw { display: flex; width: 16px; height: 12px; border-radius: 3px; overflow: hidden; box-shadow: inset 0 0 0 1px var(--dz-swatch-edge); }
 .lsw i { flex: 1; }
+/* a service legend's own images: each whole in a square, side by side; three or four two by two */
+.lsw.imgs { width: auto; height: 14px; gap: 1px; align-items: center; box-shadow: none; border-radius: 0; overflow: visible; }
+.lsw.imgs i { flex: none; width: 14px; height: 14px; background-size: contain; background-position: center; background-repeat: no-repeat; }
+.lsw.imgs i:first-child:nth-last-child(2), .lsw.imgs i:first-child:nth-last-child(2) ~ i { width: 10px; height: 10px; }
+.lsw.imgs.many { display: grid; grid-template-columns: repeat(2, 7px); grid-auto-rows: 7px; gap: 0 1px; }
+.lsw.imgs.many i { width: 7px; height: 7px; }
 /* a vector's symbol in place of the legend toggle: one glyph per geometry type, no arrow */
 .legbtn.symbol { cursor: default; pointer-events: none; justify-content: center; padding: 3px 0; }
 .legbtn.symbol .ti { display: none; }
@@ -300,13 +332,15 @@ input[type="range"].dz.op::-moz-range-progress { height: 2.5px; border-radius: 2
 input[type="range"].dz.op::-moz-range-thumb { width: 11px; height: 11px; border: 2px solid var(--dz-teal); border-radius: 50%; background: color-mix(in srgb, var(--dz-teal) calc(var(--a) * 100%), var(--dz-solid)); }
 /* legend inside the row; an off layer folds it and keeps its open state */
 /* the legend stops where the opacity slider ends, never under the legend button */
-.legend { margin: 8px calc(var(--leg-w) + var(--lrow-gap)) 0 calc(var(--op-indent) + var(--tl-pad)); display: none; gap: 3px 8px; grid-template-columns: 12px 1fr; font-size: 12px; color: var(--dz-mute); }
-.layer.leg-open .legend { display: grid; }
+div.legend { margin: 8px calc(var(--leg-w) + var(--lrow-gap)) 0 calc(var(--op-indent) + var(--tl-pad)); display: none; gap: 3px 8px; grid-template-columns: 12px 1fr; font-size: 12px; color: var(--dz-mute); }
+.layer.leg-open div.legend { display: grid; }
 /* a service's own legend swatches (ArcGIS /legend), and its sublayer titles */
 .legend .lgimg { width: 16px; height: 16px; margin-top: 0; object-fit: contain; image-rendering: auto; }
 .legend .lgsec { grid-column: 1 / -1; font-weight: 600; color: var(--dz-ink); margin-top: 4px; }
 .legend .lgsec:first-child { margin-top: 0; }
 .legend:has(.lgimg) { grid-template-columns: 16px 1fr; }
+/* a legend the service draws as one picture: whole, at its own size, across the legend */
+.legend .lgpic { grid-column: 1 / -1; display: block; max-width: 100%; height: auto; margin: 2px 0; }
 /* a renderer's legend: glyphs drawn as the map draws them, ramps, a note */
 .legend .sw.sym { box-shadow: none; border-radius: 0; width: 14px; height: 14px; margin-top: 1px; }
 .legend .sw.sym svg { width: 14px; height: 14px; display: block; overflow: visible; }
@@ -316,7 +350,7 @@ input[type="range"].dz.op::-moz-range-thumb { width: 11px; height: 11px; border:
 .legend .ramp-l.lgr { display: flex; justify-content: space-between; font-size: 11px; }
 .legend .lgnote { grid-column: 1 / -1; font-size: 11px; font-style: italic; }
 .legend .lgnote.lgcap { font-style: normal; }
-.layer.off .legend { display: none !important; }
+.layer.off div.legend { display: none !important; }
 .layer.off .legbtn { opacity: 0.45; pointer-events: none; }
 .layer.off .spin { display: none; }
 .sw { width: 12px; height: 12px; border-radius: 3px; margin-top: 2px; box-shadow: inset 0 0 0 1px var(--dz-swatch-edge); }
@@ -332,7 +366,7 @@ input[type="range"].dz.op::-moz-range-thumb { width: 11px; height: 11px; border:
 @media (prefers-reduced-motion: reduce) { .wind-comet { animation: none; left: auto; right: 6px; } }
 /* ...and two opacity sliders, particles above the speed field, in a taller
    row so they are not squeezed into one slider's height */
-.opacity.two { flex-direction: column; align-items: stretch; gap: 10px; }
+.opacity.two { flex-direction: column; align-items: stretch; gap: 2px; }
 /* a column flex would shrink each slider to its track; keep the 16 px input height */
 .lrow .opacity.two input { flex: none; }
 .lrow:has(> .opacity.two) { padding-block: 7px; }
@@ -418,6 +452,9 @@ body.left-hidden .status, body.left-hidden .loadbar { left: 0; }
 .sv-ghost { position: fixed; z-index: 50; width: 34px; height: 34px; margin: -30px 0 0 -17px; display: grid; place-items: center; border-radius: 50%; background: #f5b400; color: #1b1716; font-size: 22px; box-shadow: var(--dz-shadow); pointer-events: none; }
 #svBtn { touch-action: none; }
 .mapctl { position: absolute; z-index: 3; right: var(--rw, var(--dz-right-default)); bottom: calc(var(--dz-status-h) + var(--dz-gstrip)); display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
+/* the box spans the widest control: the map shows, and is clicked, through the rest of it */
+.mapctl { pointer-events: none; }
+.mapctl > * { pointer-events: auto; }
 /* desktop defaults for content-height panes: span the window and hug the right edge;
    the body.right-over-ctl rules above make room for a pane that reaches down */
 @media (min-width: 761px) {

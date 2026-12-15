@@ -10,7 +10,8 @@ services
     identifyPixelValue, getSamples, queryBoundary, getSupportedOperations).
 portal
     ArcGIS Portal search (IIPP, AGOL, USGS, NOAA, USFS, NASA, or any
-    Enterprise portal) and service metadata.
+    Enterprise portal) and service metadata; ``wayback`` (also
+    ``georest.esri.wayback``) finds Esri's World Imagery Wayback releases.
 auth
     Sign in as a user (OAuth 2.0 + PKCE, or a token handed in from the
     arcgis API). Calls without ``token=`` then use the session on the
@@ -39,8 +40,9 @@ import importlib
 
 from . import auth, portal, services
 from ._http import EsriServiceError
+from .portal import wayback
 
-__all__ = ["EsriServiceError", "auth", "portal", "services"]
+__all__ = ["EsriServiceError", "auth", "portal", "services", "wayback"]
 
 
 def __getattr__(name: str):

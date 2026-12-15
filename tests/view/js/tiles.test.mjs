@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createTileOverlay, wrapTile, progressOf } from "../../../src/georest/view/static/js/engine/tiles.js";
+import { createTileOverlay, createTileQueue, wrapTile, progressOf } from "../../../src/georest/view/static/js/engine/tiles.js";
 import { progressView } from "../../../src/georest/view/static/js/ui/layers.js";
 
 // A minimal document: images "load" or "fail" when the test says so.
@@ -171,4 +171,188 @@ test("block tiles: one request per block, each tile showing its piece", async ()
   await tick(20);
   assert.equal(requests, 3);
   void more;
+});
+
+// A cache missing a whole zoom level (The National Map's shaded relief has no
+// zoom 9): a tile the server says is not there (404) is drawn from its parent,
+// one level up, enlarged, instead of retried and left empty.
+test("a missing tile (404) is drawn from its parent, enlarged", async () => {
+  const asked = [];
+  const o = createTileOverlay({
+    google,
+    urlFor: (c, z) => `t/${z}/${c.x}/${c.y}`,
+    delays: [10, 20],
+    autoRetry: 30,
+    random: () => 0.5,
+    statusOf: async (url) => (asked.push(url), url.startsWith("t/9/") ? 404 : 200),
+  });
+  const doc = fakeDoc();
+  const div = o.getTile({ x: 105, y: 193 }, 9, doc);
+  doc.imgs[0].onerror();
+  await tick(5);
+  assert.deepEqual(asked, ["t/9/105/193"]);
+  // the parent at zoom 8 holds this tile in its lower right quarter (x and y odd)
+  const parent = doc.imgs[1];
+  assert.equal(parent.src, "t/8/52/96");
+  parent.onload();
+  const piece = div.children[0];
+  assert.equal(piece.src, "t/8/52/96");
+  assert.deepEqual([piece.style.width, piece.style.left, piece.style.top], ["512px", "-256px", "-256px"]);
+  assert.deepEqual(o.stats(), { total: 1, loaded: 1, failed: 0 });
+});
+
+test("a tile that fails for another reason is retried, not replaced by its parent", async () => {
+  let requests = 0;
+  const o = createTileOverlay({
+    google,
+    urlFor: (c, z) => `t/${z}/${c.x}/${c.y}`,
+    delays: [10],
+    autoRetry: 30,
+    random: () => 0.5,
+    onRequest: () => requests++,
+    statusOf: async () => { throw new TypeError("Failed to fetch"); },
+  });
+  const doc = fakeDoc();
+  o.getTile({ x: 3, y: 4 }, 5, doc);
+  doc.imgs[0].onerror();
+  await tick(20);
+  assert.equal(doc.imgs[1].src, "t/5/3/4");
+  assert.equal(requests, 2);
+});
+
+// The frame on screen first: a layer that is not showing (opacity 0: a time
+// lapse's next frames, kept on the map so they are ready) asks for its tiles
+// only once the showing layers' tiles are in.
+function pair(queue) {
+  const docs = { shown: fakeDoc(), hidden: fakeDoc() };
+  const urlFor = (name) => (c, z) => `${name}/${z}/${c.x}/${c.y}`;
+  const shown = createTileOverlay({ google, urlFor: urlFor("a"), queue });
+  const hidden = createTileOverlay({ google, urlFor: urlFor("b"), queue, opacity: 0 });
+  return { docs, shown, hidden };
+}
+
+test("a hidden layer's tiles wait until the showing layers' tiles are in", async () => {
+  const { docs, shown, hidden } = pair(createTileQueue());
+  [0, 1].forEach((x) => shown.getTile({ x, y: 0 }, 3, docs.shown));
+  [0, 1].forEach((x) => hidden.getTile({ x, y: 0 }, 3, docs.hidden));
+  assert.equal(docs.shown.imgs.length, 2, "the showing layer's tiles at once");
+  await tick(5);
+  assert.equal(docs.hidden.imgs.length, 0, "the hidden layer's wait");
+  assert.deepEqual(hidden.stats(), { total: 2, loaded: 0, failed: 0 }, "counted as loading while they wait");
+  docs.shown.imgs[0].onload();
+  await tick(5);
+  assert.equal(docs.hidden.imgs.length, 0);
+  docs.shown.imgs[1].onload();
+  await tick(5);
+  assert.deepEqual(docs.hidden.imgs.map((i) => i.src), ["b/3/0/0", "b/3/1/0"], "then theirs");
+  docs.hidden.imgs.forEach((i) => i.onload());
+  assert.deepEqual(hidden.stats(), { total: 2, loaded: 2, failed: 0 });
+});
+
+test("with nothing showing loading, hidden tiles are asked for at once", async () => {
+  const { docs, hidden } = pair(createTileQueue());
+  hidden.getTile({ x: 0, y: 0 }, 3, docs.hidden);
+  await tick(5);
+  assert.equal(docs.hidden.imgs.length, 1);
+});
+
+test("a hidden layer turned up asks for its waiting tiles at once", async () => {
+  const { docs, shown, hidden } = pair(createTileQueue());
+  shown.getTile({ x: 0, y: 0 }, 3, docs.shown);
+  hidden.getTile({ x: 0, y: 0 }, 3, docs.hidden);
+  hidden.setOpacity(1);
+  assert.equal(docs.hidden.imgs.length, 1);
+  // and it is now a showing layer: another hidden one waits for it too
+  const other = createTileOverlay({ google, urlFor: (c, z) => `c/${z}/${c.x}/${c.y}`, queue: hidden.queue, opacity: 0 });
+  const doc = fakeDoc();
+  other.getTile({ x: 0, y: 0 }, 3, doc);
+  docs.shown.imgs[0].onload();
+  await tick(5);
+  assert.equal(doc.imgs.length, 0, "waits for the layer turned up");
+  docs.hidden.imgs[0].onload();
+  await tick(5);
+  assert.equal(doc.imgs.length, 1);
+});
+
+test("a hidden tile released while it waits is never asked for", async () => {
+  const { docs, shown, hidden } = pair(createTileQueue());
+  shown.getTile({ x: 0, y: 0 }, 3, docs.shown);
+  const div = hidden.getTile({ x: 0, y: 0 }, 3, docs.hidden);
+  hidden.releaseTile(div);
+  docs.shown.imgs[0].onload();
+  await tick(5);
+  assert.equal(docs.hidden.imgs.length, 0);
+});
+
+test("a showing layer's tile that fails lets the hidden tiles go; its retry is a showing tile again", async () => {
+  const queue = createTileQueue();
+  const shown = createTileOverlay({ google, urlFor: (c, z) => `a/${z}/${c.x}/${c.y}`, queue, delays: [20], random: () => 0.5 });
+  const hidden = createTileOverlay({ google, urlFor: (c, z) => `b/${z}/${c.x}/${c.y}`, queue, opacity: 0 });
+  const docA = fakeDoc();
+  const docB = fakeDoc();
+  shown.getTile({ x: 0, y: 0 }, 3, docA);
+  hidden.getTile({ x: 0, y: 0 }, 3, docB);
+  docA.imgs[0].onerror();
+  await tick(5);
+  assert.equal(docB.imgs.length, 1, "not held behind a failed tile");
+  await tick(30);
+  assert.equal(docA.imgs.length, 2, "the retry");
+  hidden.getTile({ x: 1, y: 0 }, 3, docB);
+  await tick(5);
+  assert.equal(docB.imgs.length, 1, "waits for the retry");
+});
+
+// A document whose canvases record what is drawn on them.
+function canvasDoc() {
+  const doc = fakeDoc();
+  const make = doc.createElement;
+  doc.canvases = [];
+  doc.createElement = (t) => {
+    const e = make(t);
+    if (t === "canvas") {
+      e.draws = [];
+      e.getContext = () => ({
+        drawImage: (...a) => e.draws.push(a),
+        getImageData: () => ({ data: new Uint8ClampedArray([1, 2, 3, 255]) }),
+        putImageData: (d) => (e.put = d.data),
+        set imageSmoothingEnabled(v) { e.smooth = v; },
+      });
+      doc.canvases.push(e);
+    }
+    return e;
+  };
+  return doc;
+}
+
+test("a recolored tile is read with CORS, its pixels rewritten, and shown as a canvas", () => {
+  const seen = [];
+  const recolor = (data) => { seen.push([...data]); data[0] = 9; };
+  const o = createTileOverlay({ google, urlFor: (c, z) => ({ url: `t/${z}/${c.x}/${c.y}`, recolor }) });
+  const doc = canvasDoc();
+  const div = o.getTile({ x: 0, y: 0 }, 1, doc);
+  assert.equal(doc.imgs[0].crossOrigin, "anonymous");
+  doc.imgs[0].onload();
+  assert.deepEqual(seen, [[1, 2, 3, 255]]);
+  assert.equal(div.children[0].tag, "canvas");
+  assert.equal(div.children[0].put[0], 9);
+  assert.deepEqual(o.stats(), { total: 1, loaded: 1, failed: 0 });
+});
+
+test("a recolored block (an enlarged tile past maxZoom) is recolored once and each tile shows its piece", () => {
+  let calls = 0;
+  const recolor = () => calls++;
+  const block = (c) => ({ size: 512, x: (c.x % 2) * 256, y: (c.y % 2) * 256 });
+  const o = createTileOverlay({ google, urlFor: (c) => ({ url: "t/parent", block: block(c), recolor }) });
+  const doc = canvasDoc();
+  const a = o.getTile({ x: 0, y: 0 }, 2, doc);
+  const b = o.getTile({ x: 1, y: 0 }, 2, doc);
+  assert.equal(doc.imgs.length, 1, "the block is asked for once");
+  doc.imgs[0].onload();
+  assert.equal(calls, 1, "and recolored once");
+  assert.equal(a.children[0].tag, "canvas");
+  assert.equal(b.children[0].tag, "canvas");
+  // tile (1, 0) shows the right half of the block: source x 128 of the 256 px image, scaled 2x
+  const [, sx, sy, sw, sh] = b.children[0].draws[0];
+  assert.deepEqual([sx, sy, sw, sh], [128, 0, 128, 128]);
+  assert.equal(b.children[0].smooth, false);
 });

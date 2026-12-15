@@ -5,9 +5,9 @@
 // "Show as" switches and a settings panel (layers to chart, Sankey
 // transition periods: port of area-charting.js populateChartLayerSelect and
 // 2templates.js setupTransitionPeriodUI). Names are set as text.
-import { isChartOnly } from "../util.js";
+import { isChartOnly, isSelectLayer } from "../util.js";
 import { UPLOAD_ACCEPT } from "../engine/areasources.js";
-import { currentDefaults, insertPeriod, normalizePeriods, parsePeriodText, periodText, removePeriod, sankeyLayers, validatePeriods, yearRange } from "../engine/areachart.js";
+import { chartChoiceLayers, chartJobs, currentDefaults, insertPeriod, normalizePeriods, parsePeriodText, periodText, removePeriod, sankeyLayers, validatePeriods, yearRange } from "../engine/areachart.js";
 
 const HINTS = {
   distance: "Click the map to start measuring. Double-click to finish. Drag a point to move it.",
@@ -42,7 +42,7 @@ export function toolAvailability(s) {
     query: s.layers.some((l) => l.queryable),
   };
 }
-export const hasSelectLayers = (s) => s.layers.some((l) => l.kind === "select");
+export const hasSelectLayers = (s) => s.layers.some((l) => isSelectLayer(l));
 
 // Transition periods in the url (the original's urlParams.transitionChartingYears).
 export const PERIODS_PARAM = "transitionChartingYears";
@@ -69,6 +69,28 @@ export function readShowAsParam(urlParams) {
   if (v === "Percentage") return "pct";
   if (v === "Acres" || v === "Hectares") return "area";
   return null;
+}
+
+// Chart area's Show as: areas or percents of the area. Vector layers
+// follow it as counts or percents of their features, so the labels name
+// what is charted: features only, rasters only, or both.
+const VECTOR_KINDS = ["geojson", "geojson.timelapse", "esri.feature"];
+export function showAsChoices(s) {
+  const charted = (s.layers || []).filter((l) => l.chartable && l.visible && l.kind !== "select");
+  const vectors = charted.filter((l) => VECTOR_KINDS.includes(l.kind)).length;
+  const unit = s.units === "imperial" ? "Acres" : "Hectares";
+  if (charted.length && vectors === charted.length) return [["area", "Features"], ["pct", "% of features"]];
+  if (vectors) return [["area", `${unit}, features`], ["pct", "%"]];
+  return [["area", unit], ["pct", "% of area"]];
+}
+
+// The units switch shows only where a length or an area is shown: the
+// measuring tools, Chart area with a raster charted (features are counted),
+// and the elevation readout when no tool is on. Query reports values.
+export function unitsApply(s) {
+  if (s.tool === "query") return false;
+  if (s.tool !== "chart") return true;
+  return chartJobs({ order: [], ...s }).some((j) => !VECTOR_KINDS.includes(j.layer.kind));
 }
 
 export function hintFor(tool, phone) {
@@ -179,9 +201,8 @@ export function mountTools(store, { optionsEl, unitsEl, toolsEl, chart, measure,
   if (showAsGiven) store.set({ showAs: showAsGiven }, "showAs-url");
 
   function renderUnits() {
-    const { units: u, tool } = store.get();
-    // Query reports values, never a length or an area
-    if (unitsEl) unitsEl.hidden = tool === "query";
+    const { units: u } = store.get();
+    if (unitsEl) unitsEl.hidden = !unitsApply(store.get());
     unitButtons.forEach((b) => {
       b.classList.toggle("on", b.dataset.u === u);
       b.setAttribute("aria-pressed", String(b.dataset.u === u));
@@ -193,7 +214,7 @@ export function mountTools(store, { optionsEl, unitsEl, toolsEl, chart, measure,
   function layerChoices(s) {
     const box = el("div", "cset-sec");
     box.appendChild(el("div", "cset-h", "Layers to chart"));
-    const layers = s.layers.filter((l) => l.chartable && l.kind !== "select");
+    const layers = chartChoiceLayers(s);
     if (!layers.length) box.appendChild(el("div", "val-code", "No layer can be charted. Add one with canAreaChart or Map.addAreaChartLayer."));
     const choices = s.chartChoices || {};
     layers.forEach((l) => {
@@ -403,7 +424,7 @@ export function mountTools(store, { optionsEl, unitsEl, toolsEl, chart, measure,
     // Select only when there is a select layer to pick from
     const sources = SOURCES.filter(([v]) => v !== "select" || hasSelectLayers(s));
     nodes.push(seg("src", "Area from", sources, s.areaFrom, (v) => store.set({ areaFrom: v }, "areaFrom")));
-    const show = seg("showas", "Show as", [["area", s.units === "imperial" ? "Acres" : "Hectares"], ["pct", "% of area"]], s.showAs, (v) => store.set({ showAs: v }, "showAs"));
+    const show = seg("showas", "Show as", showAsChoices(s), s.showAs, (v) => store.set({ showAs: v }, "showAs"));
     // transition years matter only when a layer charts as a Sankey
     const hasSankey = sankeyLayers(s).length > 0;
     const gear = el("button", "ib" + (settingsOpen ? " on" : ""));
@@ -485,6 +506,7 @@ export function mountTools(store, { optionsEl, unitsEl, toolsEl, chart, measure,
     if (reason !== "chart-periods") draft = null; // filled in from the layers' years
   });
   store.on("change", (s) => {
+    renderUnits();
     const sig = chartSig(s);
     if (sig === lastSig) return;
     lastSig = sig;
@@ -550,6 +572,8 @@ export function mountTools(store, { optionsEl, unitsEl, toolsEl, chart, measure,
     schedule();
   });
   store.on("change:layers", schedule);
+  // the settings list follows the Layers list when it is reordered
+  store.on("change:order", () => settingsOpen && renderOptions());
   gate();
 
   renderUnits();

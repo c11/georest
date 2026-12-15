@@ -18,8 +18,8 @@ Quick start::
     # Available portals
     portal.PORTALS.keys()   # iipp, agol, usgs, noaa, usfs, nasa
 
-    # Inspect any service
-    meta = portal.getServiceMetadata("https://.../ImageServer")
+    # Inspect a service it found
+    meta = portal.getServiceMetadata(results[0]["url"])
 
 Secured portals::
 
@@ -58,9 +58,14 @@ from ._http import build_params, esri_error, fetch_json
 PORTALS: dict[str, str] = {
     "iipp": "https://imagery.geoplatform.gov/iipp",
     "agol": "https://www.arcgis.com",
-    "usgs": "https://www.sciencebase.gov/sciencebase",
-    "noaa": "https://coastalatlas.noaa.gov",
-    "usfs": "https://data.fs.usda.gov/geodata",
+    # The agencies publish in their own ArcGIS Online organizations, and a
+    # search there is scoped to the organization's items (see org_scoped).
+    # Checked 2026-12-08; the earlier usgs (ScienceBase), noaa (the coastal
+    # atlas) and usfs (data.fs.usda.gov/geodata) entries were not portals and
+    # answered 404. ScienceBase has its own client: georest.usgs.sciencebase.
+    "usgs": "https://usgs.maps.arcgis.com",
+    "noaa": "https://noaa.maps.arcgis.com",
+    "usfs": "https://usfs.maps.arcgis.com",
     "nasa": "https://nasa.maps.arcgis.com",
 }
 """Module-level dict mapping short names to portal base URLs.
@@ -313,6 +318,12 @@ def _neutralize_free_text(text: str) -> str:
         return " ".join(re.sub(r'[()"]', " ", text).split())
 
 
+#: portal item types that are files (their data at .../content/items/<id>/data),
+#: with the extension georest reads each as
+FILE_TYPES = {"Shapefile": ".zip", "CSV": ".csv", "KML": ".kml", "GeoJson": ".geojson", "GeoPackage": ".gpkg",
+              "File Geodatabase": ".zip"}
+
+
 def searchPortal(
     query: str,
     portal: str = "iipp",
@@ -337,7 +348,8 @@ def searchPortal(
         portal (str, optional): Either a short name from :data:`PORTALS`
             (``"iipp"``, ``"agol"``, ``"usgs"``, ``"noaa"``, ``"usfs"``,
             ``"nasa"``) or a full portal base URL.  Defaults to ``"iipp"``.
-        limit (int, optional): Maximum results to return (1–100).
+        limit (int, optional): Maximum results to return; past 100 the
+            portal is read page by page.
             Defaults to 20.
         data_only (bool, optional): When ``True`` (default), appends a
             bundled exclusion list that filters out non-data items (styles,
@@ -354,8 +366,8 @@ def searchPortal(
 
             - ``None`` (default) - auto. Scopes only for a canonical
               ``<org>.maps.arcgis.com`` URL, and only when ``raw_q`` is not
-              supplied. That includes the built-in ``portal="nasa"``
-              (``nasa.maps.arcgis.com``), which searches only NASA's own
+              supplied. That includes the built-in ``"nasa"``, ``"usfs"``,
+              ``"usgs"`` and ``"noaa"``, which search only that agency's own
               items; pass ``False`` to search all of ArcGIS Online, as
               ``portal="nasa"`` did in 0.1.0. Global AGOL
               (``portal="agol"``), Enterprise portals, and custom vanity
@@ -392,6 +404,9 @@ def searchPortal(
         - ``created`` (int): Unix timestamp (ms) of item creation.
         - ``modified`` (int): Unix timestamp (ms) of last modification.
         - ``thumbnail`` (str or None): Thumbnail URL, or ``None`` if absent.
+        - ``data_url`` (str | None): For a file item (Shapefile, CSV, KML,
+          GeoJSON, GeoPackage, File Geodatabase), where its data is;
+          ``Map.addLayer`` and ``georest.vector`` take the result itself.
         - ``_raw`` (dict): Full raw portal item dict for advanced access.
 
         An empty list means the search genuinely matched nothing - a
@@ -489,28 +504,43 @@ def searchPortal(
 
     params: dict[str, Any] = dict(filters)
     params["q"] = q
-    params["num"] = min(max(1, limit), 100)
     params["f"] = "json"
     if token is not None:
         params["token"] = token
 
-    try:
-        data = fetch_json(search_url, params)
-    except RuntimeError as exc:
-        raise RuntimeError(
-            f"Could not reach portal at {search_url!r}: {exc}"
-        ) from exc
+    # A portal answers at most 100 items a request: read page after page
+    # (``start`` from the last page's ``nextStart``) until ``limit`` items or
+    # the portal has no more.
+    want = max(1, int(limit))
+    items: list[dict[str, Any]] = []
+    start = 1
+    while len(items) < want:
+        params["num"] = min(100, want - len(items))
+        if start > 1:
+            params["start"] = start
+        try:
+            data = fetch_json(search_url, params)
+        except RuntimeError as exc:
+            raise RuntimeError(
+                f"Could not reach portal at {search_url!r}: {exc}"
+            ) from exc
 
-    # A portal reports a rejected search with a 200 and an error object, not
-    # an HTTP status - an expired or invalid token comes back as code 498
-    # (verified against ArcGIS Online). Reading `results` straight off that
-    # body yields [], which is indistinguishable from a search that simply
-    # matched nothing, so a caller with a bad token is told "no data" rather
-    # than "your token is invalid". Surface it instead.
-    if "error" in data:
-        raise esri_error(f"Portal search at {search_url!r} returned an error", data["error"])
+        # A portal reports a rejected search with a 200 and an error object, not
+        # an HTTP status - an expired or invalid token comes back as code 498
+        # (verified against ArcGIS Online). Reading `results` straight off that
+        # body yields [], which is indistinguishable from a search that simply
+        # matched nothing, so a caller with a bad token is told "no data" rather
+        # than "your token is invalid". Surface it instead.
+        if "error" in data:
+            raise esri_error(f"Portal search at {search_url!r} returned an error", data["error"])
 
-    items = data.get("results", [])
+        page = data.get("results", [])
+        items.extend(page)
+        nxt = data.get("nextStart", -1)
+        if not page or not isinstance(nxt, int) or nxt <= start:
+            break
+        start = nxt
+    items = items[:want]
     parsed = []
     for item in items:
         thumb = item.get("thumbnail")
@@ -527,14 +557,137 @@ def searchPortal(
             "created": item.get("created"),
             "modified": item.get("modified"),
             "thumbnail": thumb,
+            # a file item (a shapefile, CSV, KML, GeoJSON, GeoPackage): where its data is
+            "data_url": (f"{base_url}/sharing/rest/content/items/{item.get('id', '')}/data"
+                         if item.get("type") in FILE_TYPES else None),
+            # the item itself, on its portal (its data, its description)
+            "item_url": f"{base_url}/sharing/rest/content/items/{item.get('id', '')}",
             "_raw": item,
         })
     return parsed
 
 
+#: Esri's World Imagery Wayback releases and their metadata services, by
+#: owner and title, as ArcGIS Online lists them
+_WAYBACK_Q = 'owner:esri_imagery title:"World Imagery (Wayback"'
+_WAYBACK_DATE = re.compile(r"Wayback (\d{4}-\d{2}-\d{2})")
+
+
+def wayback(start: str | None = None, end: str | None = None, token: str | None = None) -> list[dict[str, Any]]:
+    """Esri's World Imagery Wayback: every release of World Imagery since
+    2014 (a tile service each) and its metadata service (where each image in
+    it came from, when it was taken, its resolution and accuracy), as
+    :func:`searchPortal` results, in date order. ``start`` and ``end``
+    (``"YYYY-MM-DD"``, inclusive) keep the releases between them.
+
+    ``Map.addTimeLapse`` plays the releases, one frame each, and Query on it
+    charts the color under the click in every release and shows the
+    metadata of the release on the map::
+
+        import georest.esri as esri
+        from georest.view import Map
+
+        Map.addTimeLapse(esri.wayback(start="2018-01-01"), {"maxZoom": 18})
+    """
+    found = searchPortal("", portal="agol", limit=1000, raw_q=_WAYBACK_Q, token=token)
+    keep = []
+    for r in found:
+        m = _WAYBACK_DATE.search(r.get("title") or "")
+        if not m or (start and m.group(1) < str(start)) or (end and m.group(1) > str(end)):
+            continue
+        keep.append((m.group(1), r["title"], r))
+    return [r for _d, _t, r in sorted(keep, key=lambda k: (k[0], k[1]))]
+
+
+#: item types whose data can name their tile template
+_TILED_ITEM_TYPES = ("WMTS", "Web Tiled Layer")
+_TILE_TOKENS = (("{z}", "{x}", "{y}"), ("{level}", "{row}", "{col}"))
+
+
+def getTileTemplate(result: dict[str, Any], token: str | None = None) -> str | None:
+    """The tile template of a portal search result: its ``url`` when that is
+    a template already (``.../tile/{level}/{row}/{col}``), else, for a WMTS or
+    web tiled layer item that lists only its service's address, the template
+    its item data names (``templateUrl``). None for any other item.
+
+    Some items of one series are listed each way; Esri's World Imagery
+    Wayback releases, for one, list their newest releases by service
+    address only::
+
+        from georest.esri import portal
+        releases = portal.searchPortal("", portal="agol", limit=500,
+                                       raw_q='owner:esri_imagery title:"World Imagery (Wayback"')
+        templates = {r["title"]: portal.getTileTemplate(r) for r in releases if r["type"] == "WMTS"}
+    """
+    url = result.get("url") or ""
+    if any(all(t in url for t in tokens) for tokens in _TILE_TOKENS):
+        return url
+    if result.get("type") not in _TILED_ITEM_TYPES or not result.get("item_url"):
+        return None
+    params: dict[str, Any] = {"f": "json"}
+    if token is not None:
+        params["token"] = token
+    try:
+        data = fetch_json(result["item_url"] + "/data", params)
+    except RuntimeError as exc:
+        raise RuntimeError(f"Could not read the item {result.get('title')!r} for its tile template: {exc}") from exc
+    template = data.get("templateUrl") if isinstance(data, dict) else None
+    return template if isinstance(template, str) and template else None
+
+
 # ---------------------------------------------------------------------------
 # Service metadata
 # ---------------------------------------------------------------------------
+
+def getOwningPortal(url_or_result: str | dict, token: str | None = None) -> str:
+    """The ArcGIS portal a service belongs to, to search the rest of what
+    that organization publishes with :func:`searchPortal`.
+
+    A service found anywhere (a search hit, a link) names its portal: the
+    server's ``rest/info`` gives the portal it is federated with (an ArcGIS
+    Enterprise portal), or, for a service hosted on ArcGIS Online, the
+    organization it belongs to, whose own address
+    (``https://<org>.maps.arcgis.com``) is read from ArcGIS Online.
+
+    Args:
+        url_or_result (str or dict): A service URL (``.../rest/services/...``),
+            or a :func:`searchPortal` result (its ``url``).
+        token (str, optional): ArcGIS token for a secured server.
+
+    Returns:
+        str: The portal's base URL, ready for ``searchPortal(portal=...)``.
+
+    Raises:
+        ValueError: If the URL is not an ArcGIS REST service, or its server is
+            not federated with a portal (a standalone ArcGIS Server).
+
+    Example::
+
+        from georest.esri import portal
+
+        hit = portal.searchPortal("wildland fire perimeters", portal="agol")[0]
+        nifc = portal.getOwningPortal(hit)   # the organization that publishes it
+        portal.searchPortal("fire", portal=nifc)
+    """
+    url = url_or_result.get("url") if isinstance(url_or_result, dict) else url_or_result
+    cut = str(url or "").find("/rest/")
+    if cut < 0:
+        raise ValueError(f"{url!r} is not an ArcGIS REST service URL (one with /rest/ in it); a portal item "
+                         "without a service has no server to ask.")
+    params = build_params({"f": "json"}, token)
+    info = fetch_json(url[:cut] + "/rest/info", params)
+    owner = str(info.get("owningSystemUrl") or "").rstrip("/")
+    if not owner:
+        raise ValueError(f"The server at {url[:cut]} is not federated with a portal; it is a standalone "
+                         "ArcGIS Server, so search its services with services.getLayerInfo or pass your "
+                         "portal's URL to searchPortal yourself.")
+    tenant = info.get("owningTenant")
+    if tenant and re.match(r"^https?://(www\.)?arcgis\.com$", owner):
+        org = fetch_json(f"{owner}/sharing/rest/portals/{tenant}", params)
+        if org.get("urlKey") and org.get("customBaseUrl"):
+            return f"https://{org['urlKey']}.{org['customBaseUrl']}"
+    return owner
+
 
 def getServiceMetadata(url: str, token: str | None = None) -> dict[str, Any]:
     """Fetch and return the JSON metadata for any ArcGIS REST service.
@@ -575,16 +728,18 @@ def getServiceMetadata(url: str, token: str | None = None) -> dict[str, Any]:
 
         from georest.esri import portal
 
-        meta = portal.getServiceMetadata(
-            "https://imagery.geoplatform.gov/iipp/rest/services/Vegetation/"
-            "USFS_EDW_LCMS_AnnualChange_CONUS/ImageServer")
+        # LCMS annual change, found on the Interagency Imagery Portal (IIPP)
+        found = portal.searchPortal('LCMS annual change type:"Image Service"', portal="iipp", limit=100)
+        lcms = next(h["url"] for h in found if "AnnualChange" in h["title"] and h["title"].endswith("_CONUS"))
+        meta = portal.getServiceMetadata(lcms)
         print(meta["name"])
         print(meta["extent"])
 
-        # FeatureServer layer 0
-        meta = portal.getServiceMetadata(
-            "https://sampleserver6.arcgisonline.com/arcgis/rest/services/"
-            "Earthquakes_Since1970/FeatureServer/0")
+        # a layer: Esri's sample earthquakes, found on ArcGIS Online
+        found = portal.searchPortal("Earthquakes Since 1970", portal="agol")
+        quakes = next(h["url"] for h in found
+                      if h["title"] == "Earthquakes_Since1970" and h["type"] == "Map Service") + "/0"
+        meta = portal.getServiceMetadata(quakes)
         print([f["name"] for f in meta.get("fields", [])])
     """
     clean_url = url.rstrip("/")

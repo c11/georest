@@ -29,6 +29,20 @@ def test_the_module_has_a_map_like_geeviz():
     assert georest.view is view
 
 
+def test_addlayer_takes_every_feature_service_option_as_a_viz_key():
+    """addLayer needs no addEsriFeatureService for its options: bbox,
+    simplify and maxLayerMB are viz keys, as where and maxFeatures are."""
+    a, b = mapper(), mapper()
+    a.addLayer(FS, {"strokeColor": "d62728", "where": "year >= 2000", "bbox": [-109, 37, -102, 41],
+                    "maxFeatures": 2000, "simplify": False, "maxLayerMB": 32}, "Fires")
+    b.addEsriFeatureService(FS, {"strokeColor": "d62728"}, "Fires", where="year >= 2000", bbox=[-109, 37, -102, 41],
+                            max_features=2000, simplify=False, max_layer_mb=32)
+    la, lb = a.document()["layers"][0], b.document()["layers"][0]
+    assert la["source"] == lb["source"]
+    assert la["source"]["options"]["simplify"] is False and la["source"]["options"]["maxLayerMB"] == 32
+    assert not {"bbox", "simplify", "maxLayerMB"} & set(la["viz"])
+
+
 def test_each_add_method_makes_its_layer():
     m = mapper()
     m.addLayer(SQUARE, {"strokeColor": "ff0000"}, "Square")
@@ -101,6 +115,29 @@ def test_a_tile_time_lapse_from_labeled_templates_or_a_time_template():
     assert m.document()["layers"][2]["source"]["frames"][0]["label"] == "2003-01-01"
 
 
+WAYBACK = "https://wayback.example.com/arcgis/rest/services/World_Imagery/WMTS/1.0.0/default028mm/MapServer/tile/{n}/{level}/{row}/{col}"
+
+
+def test_arcgis_web_tiled_layers_level_row_col_are_tile_templates():
+    """ArcGIS portals list WMTS and web tiled layer items with templates in
+    ArcGIS's own tokens ({level}/{row}/{col}, as Esri's World Imagery Wayback
+    does); a portal search result for one goes on the map as any tile layer."""
+    m = mapper()
+    one = WAYBACK.replace("{n}", "1")
+    m.addLayer({"type": "WMTS", "title": "World Imagery (Wayback)", "url": one}, {"maxZoom": 17}, "Wayback")
+    m.addTileLayer(one, name="By template")
+    m.addTimeLapse({"2019": one, "2021": WAYBACK.replace("{n}", "2")}, {}, "Snapshots")
+    m.addTimeLapse({"2019": {"type": "WMTS", "url": one}}, {}, "From results")
+    L = validate(m.document())["layers"]
+    xyz = WAYBACK.replace("{n}", "1").replace("{level}/{row}/{col}", "{z}/{y}/{x}")
+    assert L[0]["type"] == "xyz" and L[0]["source"] == {"url": xyz, "maxZoom": 17}
+    assert L[1]["source"]["url"] == xyz
+    assert L[2]["type"] == "xyz.timelapse"
+    assert [f["url"] for f in L[2]["source"]["frames"]] == [
+        xyz, WAYBACK.replace("{n}", "2").replace("{level}/{row}/{col}", "{z}/{y}/{x}")]
+    assert L[3]["source"]["frames"] == [{"label": "2019", "url": xyz}]
+
+
 @pytest.mark.parametrize("args, match", [
     ((GIBS,), "times"),
     ((GIBS, {"times": []}), "times"),
@@ -168,9 +205,10 @@ def test_center_object_on_an_earth_engine_object_points_to_geeviz():
         mapper().centerObject(Fake())
 
 
-def test_select_layers_and_lists_say_not_yet():
-    with pytest.raises(NotImplementedError, match="not supported yet"):
-        mapper().addSelectLayer(SQUARE)
+def test_select_layers_take_geojson_and_lists_say_not_yet():
+    m = mapper()
+    m.addSelectLayer(SQUARE)
+    assert m._doc["layers"][-1]["viz"]["selectLayer"] is True
     with pytest.raises(NotImplementedError, match="time-enabled ArcGIS service"):
         mapper().addTimeLapse([SQUARE])
     with pytest.raises(ValueError, match="feature layer"):
@@ -246,6 +284,7 @@ def test_a_notebook_map_is_a_self_contained_page(monkeypatch):
     hosted notebooks and in saved output; no local server."""
     from georest.view import _map, _server
     shown = []
+    monkeypatch.setenv("GEOREST_VIEW_ASSETS", "cdn")  # as a published install does
     monkeypatch.setattr(_map, "_in_notebook", lambda: True)
     monkeypatch.setattr(_map, "_display_html", shown.append)
     monkeypatch.setattr(_server, "server", lambda: pytest.fail("a notebook map must not need the local server"))
@@ -310,6 +349,7 @@ def _spy_view(monkeypatch, notebook):
     """view() with the notebook check, the frames and the browser recorded."""
     from georest.view import _map
     seen = {"inline": [], "frame": [], "browser": []}
+    monkeypatch.setenv("GEOREST_VIEW_ASSETS", "cdn")  # as a published install does
     monkeypatch.setattr(_map, "_in_notebook", lambda: notebook)
     monkeypatch.setattr(_map, "_interactive", lambda: True)
     monkeypatch.setattr(_map, "_display_html", seen["inline"].append)
@@ -362,3 +402,102 @@ def test_an_inline_notebook_map_says_where_its_files_come_from(monkeypatch, caps
     m, seen = _spy_view(monkeypatch, notebook=True)
     m.view()
     assert f"geoView files from {cdn_base()}" in capsys.readouterr().out
+
+
+# ---- a development checkout shows its own viewer files ----
+
+def test_a_source_checkout_frames_notebook_maps_from_its_own_files(monkeypatch, capsys):
+    """Before a release the CDN has no files for this version: a checkout
+    (georest inside a git repository) serves its working tree instead."""
+    from georest.view import STATIC_DIR, _map
+    monkeypatch.delenv("GEOREST_VIEW_ASSETS", raising=False)
+    assert _map.view_assets() == "local"  # these tests run from a checkout
+    m, seen = _spy_view(monkeypatch, notebook=True)
+    monkeypatch.delenv("GEOREST_VIEW_ASSETS", raising=False)
+    url = m.view()
+    out = capsys.readouterr().out
+    assert seen["inline"] == [] and seen["frame"] == [url] and url.startswith("http://127.0.0.1:")
+    assert f"geoView is serving {STATIC_DIR}" in out and "this georest is a development copy" in out
+
+
+def test_the_choice_can_be_forced_either_way(monkeypatch):
+    from georest.view import _map
+    monkeypatch.setenv("GEOREST_VIEW_ASSETS", "cdn")
+    assert _map.view_assets() == "cdn"
+    monkeypatch.setenv("GEOREST_VIEW_ASSETS", "local")
+    assert _map.view_assets() == "local"
+    monkeypatch.setenv("GEOREST_VIEW_ASSETS", "sideways")
+    with pytest.raises(ValueError, match="GEOREST_VIEW_ASSETS"):
+        _map.view_assets()
+
+
+def test_an_installed_package_uses_the_cdn(monkeypatch, tmp_path):
+    from georest.view import _map
+    monkeypatch.delenv("GEOREST_VIEW_ASSETS", raising=False)
+    monkeypatch.setattr(_map, "_PACKAGE_DIR", tmp_path / "site-packages" / "georest")
+    assert _map.view_assets() == "cdn"
+
+
+def test_in_a_notebook_the_returned_url_is_not_shown_a_second_time(monkeypatch, capsys):
+    """view() prints the URL and shows the map; as a cell's last line its
+    return value would print the URL again. It is still the URL string."""
+    from georest.view import _map
+    monkeypatch.setattr(_map, "_in_notebook", lambda: True)
+    monkeypatch.setattr(_map, "_display_frame", lambda url, h: None)
+    m = mapper()
+    m.addEsriMapService("https://example.com/arcgis/rest/services/a/MapServer", token="T")
+    url = m.view()
+    printed = capsys.readouterr().out
+    assert isinstance(url, str) and url.startswith("http://127.0.0.1:") and url in printed
+    IPython = pytest.importorskip("IPython")
+    from IPython.core.displayhook import DisplayHook
+    from IPython.core.interactiveshell import InteractiveShell
+    shell = InteractiveShell.instance()
+    hook = DisplayHook(shell=shell)
+    shown = []
+    monkeypatch.setattr(hook, "write_format_data", lambda data, md=None: shown.append(data))
+    hook(url)  # what Jupyter does with a cell's last value
+    assert shown == []
+
+
+def test_a_map_shown_before_the_map_was_cleared_still_draws_its_vector_layers(tmp_path):
+    # a notebook's next cell clears the map, often before the browser has loaded the last one (Run All),
+    # and the maps above stay on the page: their layers keep answering
+    import geopandas as gpd
+    from shapely.geometry import Point
+
+    from georest import vector
+    from georest.view import _vectorroutes
+    from georest.view._map import mapper
+    pts = gpd.GeoDataFrame({"n": range(30)}, geometry=[Point(i * 0.01, 0) for i in range(30)], crs=4326)
+    path = str(tmp_path / "pts.fgb")
+    vector.write_vector(pts, path)
+    m = mapper()
+    m.addLayer(path, {"serve": True}, "points")
+    sid = m.document()["layers"][0]["source"]["id"]
+    m.clearMap()
+    m.addLayer(path, {"serve": True}, "points again")
+    status, body, _ctype, _h = _vectorroutes.handle("GET", f"/vector/{sid}/FeatureServer/0/query", "geometry=-1,-1,1,1&f=geojson")
+    assert status == 200
+    assert len(json.loads(body)["features"]) == 30
+
+
+SNOW = "https://gibs.example/wmts/epsg3857/best/Snow/default/{time}/GoogleMapsCompatible_Level6/{z}/{y}/{x}.png"
+SNOW_VALUES = [["f0f080", 1, 2], ["f08181", 50, 51], ["ff0000", 100, 101], ["00bfff", None]]
+
+
+def test_a_tile_layer_given_its_own_ramp_is_recolored_from_the_values_behind_its_colors():
+    """GIBS publishes each color's value (colorValues). Given palette, min and
+    max of your own, the viewer draws each pixel's value on your ramp: the
+    layer is marked recolor and keeps the values. Given the service's own
+    ramp (its published colors), nothing is recolored."""
+    mine = {"times": ["2021-01-01"], "colorValues": SNOW_VALUES, "palette": ["#08306b", "ffffff"], "min": 0, "max": 100}
+    m = mapper()
+    m.addTimeLapse(SNOW, dict(mine), "Snow, my ramp")
+    m.addLayer(SNOW.replace("{time}", "2021-01-01"), {k: v for k, v in mine.items() if k != "times"}, "One month")
+    m.addTimeLapse(SNOW, {**mine, "palette": ["f0f080", "f08181", "ff0000"]}, "Snow, NASA's ramp")
+    L = m.document()["layers"]
+    assert L[0]["viz"]["recolor"] is True and L[0]["viz"]["colorValues"] == SNOW_VALUES
+    assert L[0]["viz"]["palette"] == ["08306b", "ffffff"]
+    assert L[1]["viz"]["recolor"] is True
+    assert "recolor" not in L[2]["viz"]

@@ -112,6 +112,22 @@ class TransportTest(unittest.TestCase):
         self.assertEqual(len(self.requests), 3)
         self.assertIn("list index out of range", str(cm.exception))
 
+    def test_an_estimate_that_matched_no_data_is_not_retried_and_says_so(self):
+        """"Parameters resulted in no data being retrieved" is the request,
+        not an outage (seen live: a tree filter in strFilter on a ratio of
+        trees to forest area), so it is not retried, and the error says what
+        to change instead of blaming the server."""
+        page = ("<html><title>EVALIDator | Error Page</title>Error Type: Internal Server Error - Estimate Error: "
+                "Parameters resulted in no data being retrieved.</html>")
+        self.replies = [_Resp(page, content_type="text/html")] * 3
+        with self.assertRaises(_http.UpstreamError) as cm:
+            _http.get_json("https://h/p", retries=2)
+        self.assertEqual(len(self.requests), 1)
+        text = str(cm.exception)
+        self.assertIn("matched no data", text)
+        self.assertIn("num_filter", text)
+        self.assertNotIn("not a bad request", text)
+
     def test_an_lcms_parameter_error_under_200_raises(self):
         body = {"Result": {"ParameterError": "Invalid Summary Area",
                            "ProvidedParameters": {"county": "Nowhere"}}}

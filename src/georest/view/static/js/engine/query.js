@@ -13,7 +13,7 @@
 // The only DOM this module touches is through Google map objects (markers,
 // rectangles, Data layers and the InfoWindow, whose content the UI builds),
 // plus one keydown listener: Escape closes the InfoWindow.
-import { isChartOnly } from "../util.js";
+import { isChartOnly, isSelectLayer } from "../util.js";
 import { smartToFixed, tokenSource } from "../util.js";
 import { addColorHash } from "./viz.js";
 import { lazyEE } from "./ee.js";
@@ -23,6 +23,8 @@ import { pluginFor } from "../plugins/index.js";
 const DEFAULT_PLOT_RADIUS = 15;
 // port of 1variables.js clickBoundsColor
 const DEFAULT_BOX_COLOR = "#FF0";
+//: a queried vector feature's halo
+const SELECTED_HALO = "#00FFFF";
 // port of 1variables.js yLabelMaxTotalLines
 const Y_LABEL_MAX_TOTAL_LINES = 18;
 const VECTOR_TYPES = ["geeVectorImage", "geeVector"];
@@ -214,10 +216,26 @@ export function summarize(reducer, x, y) {
 // port of getCollectionValues: one trace per band over the collection's
 // images. `out` is {ids, labels, bands, values, hasTime} where values holds
 // the stacked image's reduceRegion answer keyed `${id}_${band}`.
+// The date format a collection's click query labels its images with: the
+// layer's queryDateFormat, else a time lapse's own dateFormat (what its
+// frames are labeled with, and what addWindTimeLapse already passes), else
+// the map-wide setQueryDateFormat, else days.
+export function seriesDateFormat(viz, mapDefault) {
+  viz = viz || {};
+  return viz.queryDateFormat || (viz.isTimeLapse && viz.dateFormat) || mapDefault || "YYYY-MM-dd";
+}
+
+// When labels collide (hourly images under a daily format), hours and
+// minutes tell them apart; otherwise every point lands on one date.
+export const FINE_DATE_FORMAT = "YYYY-MM-dd HH:mm";
+const collides = (a) => Array.isArray(a) && new Set(a).size < a.length;
+
 export function seriesResult(layer, viz, out, point, precision, dateFormat, units) {
   viz = viz || {};
   const ids = out.ids || [];
-  const x = out.hasTime ? out.labels || ids : ids;
+  const refine = out.hasTime && collides(out.labels) && Array.isArray(out.fine) && !collides(out.fine);
+  if (refine) dateFormat = FINE_DATE_FORMAT;
+  const x = out.hasTime ? (refine ? out.fine : out.labels || ids) : ids;
   const values = out.values || {};
   const palette = (viz.queryParams && viz.queryParams.palette) || [];
   const series = ids.length
@@ -403,7 +421,7 @@ export function queryEE(eeApi, target, layer, point, query, opts) {
     const source = eeApi.ImageCollection(target.item);
     const first = eeApi.Image(source.first());
     const hasTime = first.propertyNames().contains("system:time_start");
-    const fmt = viz.queryDateFormat || query.dateFormat || "YYYY-MM-dd";
+    const fmt = seriesDateFormat(viz, query.dateFormat);
     // Each image carries its own label, so ids and labels stay aligned even
     // when some images have no system:time_start.
     const c = eeApi
@@ -412,11 +430,15 @@ export function queryEE(eeApi, target, layer, point, query, opts) {
         img.set(
           "dz_label",
           eeApi.Algorithms.If(img.propertyNames().contains("system:time_start"), img.date().format(fmt), img.get("system:index"))
+        ).set(
+          "dz_fine",
+          eeApi.Algorithms.If(img.propertyNames().contains("system:time_start"), img.date().format(FINE_DATE_FORMAT), img.get("system:index"))
         )
       );
     const full = eeApi.Dictionary({
       ids: c.aggregate_array("system:index"),
       labels: c.aggregate_array("dz_label"),
+      fine: c.aggregate_array("dz_fine"),
       hasTime,
       bands: first.bandNames(),
       values: reduce(c.toBands()),
@@ -454,7 +476,7 @@ export function errorResult(layer, point, err) {
 // port of 4map-manager.js addSelectLayerToMap (viz.canQuery = false): select
 // layers are never point queried; their selections feed Chart area.
 export function queryableLayers(layers) {
-  return layers.filter((l) => l.visible && l.queryable && !isChartOnly(l) && l.kind !== "select" && canQuery(l.kind));
+  return layers.filter((l) => l.visible && l.queryable && !isChartOnly(l) && !isSelectLayer(l) && canQuery(l.kind));
 }
 
 // A layer kind the Query tool can ask: its plug-in has a query.
@@ -505,7 +527,52 @@ export function buildSelection(layer, viz, features) {
     name: names.join("-"),
     label: "Selected " + layer.name + " " + names.join("-").replace(/&/g, "-"),
     areaM2: areaKnown ? areaM2 : null,
+    // the picked outlines: the area Chart area charts layers drawn without Earth Engine over
+    features: features.filter((f) => f.geometry).map((f) => ({ type: "Feature", properties: {}, geometry: f.geometry })),
   };
+}
+
+// ---- GeoJSON select layers ----
+const EARTH_M = 6378137;
+const rad = (d) => (d * Math.PI) / 180;
+function ringArea(ring) {
+  // the area on the sphere of a ring of [lng, lat] (the formula Google's spherical.computeArea uses)
+  let a = 0;
+  for (let i = 0; i < ring.length - 1; i++) {
+    const [x1, y1] = ring[i];
+    const [x2, y2] = ring[i + 1];
+    a += rad(x2 - x1) * (2 + Math.sin(rad(y1)) + Math.sin(rad(y2)));
+  }
+  return Math.abs((a * EARTH_M * EARTH_M) / 2);
+}
+const polygonsOf = (g) => (!g ? [] : g.type === "Polygon" ? [g.coordinates] : g.type === "MultiPolygon" ? g.coordinates : []);
+
+// The area of a polygon or multipolygon, in square meters (holes left out).
+export function geodesicArea(geometry) {
+  return polygonsOf(geometry).reduce((a, p) => a + ringArea(p[0]) - p.slice(1).reduce((b, h) => b + ringArea(h), 0), 0);
+}
+function inRing(ring, x, y) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i];
+    const [xj, yj] = ring[j];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+// The polygons of a GeoJSON FeatureCollection under a point, as selections
+// take them: {id (its position), properties (with dz_area_m2), geometry}.
+export function pickGeoJSON(fc, point) {
+  const feats = (fc && fc.features) || [];
+  const out = [];
+  feats.forEach((f, i) => {
+    const hit = polygonsOf(f && f.geometry).some((p) => inRing(p[0], point.lng, point.lat) && !p.slice(1).some((h) => inRing(h, point.lng, point.lat)));
+    if (!hit) return;
+    out.push({ id: String(f.id !== undefined && f.id !== null ? f.id : i),
+      properties: { ...(f.properties || {}), dz_area_m2: geodesicArea(f.geometry) }, geometry: f.geometry });
+  });
+  return out;
 }
 
 // Query every visible queryable layer at latLng. All requests are issued at
@@ -572,9 +639,12 @@ export function createQueryTool(engine, store, opts = {}) {
   let pin = null;
   let box = null;
   let lastPoint = null;
-  // port of 4map-manager.js queryGeoJSON (yellow outline of queried features)
+  // port of 4map-manager.js queryGeoJSON: the queried features, marked by a
+  // cyan halo (an outline; a ring around a point, which Google would
+  // otherwise mark with its default pin beside the query's own marker)
   const queried = new g.Data({ map: gmap });
-  queried.setStyle({ strokeColor: DEFAULT_BOX_COLOR, fillOpacity: 0, strokeWeight: 2, clickable: false, zIndex: 3000 });
+  queried.setStyle({ strokeColor: SELECTED_HALO, fillOpacity: 0, strokeWeight: 3, clickable: false, zIndex: 3000,
+    icon: { path: g.SymbolPath.CIRCLE, scale: 8, fillOpacity: 0, strokeColor: SELECTED_HALO, strokeWeight: 3 } });
   const info = new g.InfoWindow({ maxWidth: 350 });
 
   function clearMarks() {
@@ -583,10 +653,24 @@ export function createQueryTool(engine, store, opts = {}) {
     pin = box = null;
     queried.forEach((f) => queried.remove(f));
     info.close();
+    if (store.get().queryMark) store.set({ queryMark: null }, "query-mark");
   }
 
-  // port of addClickMarker: the query box is the point buffered by plotRadius, bounded.
-  function drawMarks(point, query) {
+  // The circle every queried layer reads, when each one's plug-in says
+  // (lidar's column): the widest of them, in meters; else null.
+  function markCircle(layers, point) {
+    const targets = queryableLayers(layers);
+    if (!targets.length) return null;
+    const radii = targets.map((l) => {
+      const pl = pluginFor(l.kind);
+      return pl && typeof pl.markRadius === "function" ? pl.markRadius(l, point, gmap.getZoom()) : null;
+    });
+    return radii.every((r) => Number.isFinite(r) && r > 0) ? Math.max(...radii) : null;
+  }
+
+  // port of addClickMarker: the query box is the point buffered by plotRadius,
+  // bounded; a circle instead when the layers read one (lidar's column).
+  function drawMarks(point, query, layers) {
     clearMarks();
     const c = colors();
     pin = new g.Marker({
@@ -596,10 +680,13 @@ export function createQueryTool(engine, store, opts = {}) {
       zIndex: 4000,
       icon: { path: g.SymbolPath.CIRCLE, scale: 7, fillColor: c.pin, fillOpacity: 1, strokeColor: c.pinEdge, strokeWeight: 3 },
     });
-    const r = plotRadius(query);
+    const circle = markCircle(layers || [], point);
+    const r = circle || plotRadius(query);
     const dLat = r / 111320;
     const dLng = r / (111320 * Math.cos((point.lat * Math.PI) / 180));
-    box = new g.Rectangle({
+    const style = { map: gmap, clickable: false, strokeColor: query.boxColor || DEFAULT_BOX_COLOR, strokeWeight: 2, fillOpacity: 0, zIndex: 3500 };
+    if (circle) box = new g.Circle({ ...style, center: { lat: point.lat, lng: point.lng }, radius: r });
+    else box = new g.Rectangle({
       map: gmap,
       clickable: false,
       bounds: { north: point.lat + dLat, south: point.lat - dLat, east: point.lng + dLng, west: point.lng - dLng },
@@ -608,6 +695,8 @@ export function createQueryTool(engine, store, opts = {}) {
       fillOpacity: 0,
       zIndex: 3500,
     });
+    // the same mark for views other than this map (lidar's 3D view draws it)
+    store.set({ queryMark: { lat: point.lat, lng: point.lng, radius: r, shape: circle ? "circle" : "box", boxColor: query.boxColor || DEFAULT_BOX_COLOR, pin: c.pin, pinEdge: c.pinEdge } }, "query-mark");
   }
 
   function orderedLayers(s) {
@@ -621,8 +710,8 @@ export function createQueryTool(engine, store, opts = {}) {
     const point = toPoint(latLng);
     lastPoint = point;
     const s = store.get();
-    drawMarks(point, s.query);
     const layers = orderedLayers(s);
+    drawMarks(point, s.query, layers);
     const rank = new Map(layers.map((l, i) => [l.id, i]));
     store.set({ results: [], where: formatPoint(point), querying: true }, "query-start");
     if (!queryableLayers(layers).length) {
@@ -661,10 +750,15 @@ export function createQueryTool(engine, store, opts = {}) {
   async function selectAt(latLng) {
     const point = toPoint(latLng);
     const s = store.get();
-    const layers = s.layers.filter((l) => l.kind === "select" && l.visible);
+    const layers = s.layers.filter((l) => isSelectLayer(l) && l.visible);
+    // GeoJSON select layers: picked here, from the features they drew
+    layers.filter((l) => l.kind !== "select").forEach((layer) => {
+      const gj = layer.item && (layer.item.type === "FeatureCollection" ? layer.item : layer.item.type === "Feature" ? { type: "FeatureCollection", features: [layer.item] } : null);
+      if (gj) addSelection(layer, layer.viz || {}, pickGeoJSON(gj, point));
+    });
     const tol = metersPerPixel(point.lat, gmap.getZoom() || 10);
     await Promise.all(
-      layers.map(async (layer) => {
+      layers.filter((l) => l.kind === "select").map(async (layer) => {
         try {
           const t = await engine.layers.queryTarget(layer.id);
           if (!t) return;
@@ -709,6 +803,13 @@ export function createQueryTool(engine, store, opts = {}) {
     sel.forEach((x) => byLayer.set(x.layerId, (byLayer.get(x.layerId) || []).concat(x.ids)));
     const parts = [];
     for (const [layerId, ids] of byLayer) {
+      const layer = store.get().layers.find((l) => l.id === layerId);
+      if (layer && layer.kind !== "select") {
+        // a GeoJSON select layer: its picked outlines
+        const feats = sel.filter((x) => x.layerId === layerId).flatMap((x) => x.features || []);
+        parts.push(eeApi.FeatureCollection(feats.map((f) => eeApi.Feature(f.geometry))));
+        continue;
+      }
       const t = await engine.layers.queryTarget(layerId);
       if (t) parts.push(eeApi.FeatureCollection(t.item).filter(eeApi.Filter.inList("system:index", ids)));
     }
@@ -723,7 +824,7 @@ export function createQueryTool(engine, store, opts = {}) {
   gmap.addListener("click", (ev) => {
     if (!ev.latLng || picking()) return;
     const s = store.get();
-    if (selecting(s) && s.layers.some((l) => l.kind === "select" && l.visible)) selectAt(ev.latLng);
+    if (selecting(s) && s.layers.some((l) => isSelectLayer(l) && l.visible)) selectAt(ev.latLng);
     // a click (a tap on phones) queries at once: double-click does not zoom
     if (s.tool === "query") run(ev.latLng);
   });

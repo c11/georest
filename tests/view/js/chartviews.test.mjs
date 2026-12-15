@@ -143,15 +143,15 @@ test("sankeyGraph: classes per column come from the class values (charts.py offs
   assert.equal(g.nodes[0].color, "#333333");
 });
 
-test("saved image: titled with the card title, then area, years, unit and grid", () => {
+test("saved image: titled with the card title, then area, years and grid (the unit is on the y axis)", () => {
   const theme = { ink: "#111", mute: "#777", font: "Roboto" };
   const r = { title: "LCMS <Land> over time", data: { isCollection: true, rows: [{ x: "2015" }, { x: "2016" }, { x: "2023" }], areaLabel: "Map view", yLabel: "% Area", nominalScale: 30 } };
   const t = pngTitle(r, theme);
   assert.ok(t.text.startsWith("LCMS &lt;Land&gt; over time<br>"), t.text); // names are text
-  assert.match(t.text, /Map view, 2015-2023, % Area, 30 m grid<\/span>$/);
+  assert.match(t.text, /Map view, 2015-2023, 30 m grid<\/span>$/);
   // a single date has no year span
   const one = pngTitle({ title: "NLCD", data: { isCollection: false, rows: [{ x: "Trees" }], areaLabel: "a", yLabel: "ha", nominalScale: 30 } }, theme);
-  assert.match(one.text, /a, ha, 30 m grid/);
+  assert.match(one.text, /<span[^>]*>a, 30 m grid<\/span>$/);
   assert.equal(pngTitle({ data: {} }, theme), null);
 });
 
@@ -193,4 +193,82 @@ test("a saved Sankey is drawn at the line and bar charts' width, its type sized 
   // a node too short for its label hides it, at either size
   assert.equal(nodeLabelShown({ col: 0, y0: 0, y1: 11 }, 3, big.minLabel), false);
   assert.equal(nodeLabelShown({ col: 0, y0: 0, y1: 14 }, 3, big.minLabel), true);
+});
+
+// ---- saved as HTML ----
+import { plotlyHtml } from "../../../src/georest/view/static/js/charts/plotly.js";
+import { sankeyHtml } from "../../../src/georest/view/static/js/charts/sankey.js";
+
+test("a chart as HTML: a page that draws it with the same Plotly version, data safe inside the script", () => {
+  const html = plotlyHtml({ data: [{ x: [1, 2], y: [3, 4], name: "</script><b>x</b>" }], layout: { title: { text: "A & B" }, width: 900, height: 600 } },
+    { title: "LCMS <over> time", version: "2.35.2", solid: "#faf8f6" });
+  assert.match(html, /^<!doctype html>/);
+  assert.match(html, /<title>LCMS &lt;over&gt; time<\/title>/);
+  assert.match(html, /<script src="https:\/\/cdn\.plot\.ly\/plotly-2\.35\.2\.min\.js"><\/script>/);
+  assert.equal((html.match(/<\/script>/g) || []).length, 2); // the trace name cannot close the script
+  assert.match(html, /\u003c\/script>/);
+  const json = JSON.parse(/const figure = (.*);\n/.exec(html)[1]);
+  assert.equal(json.data[0].name, "</script><b>x</b>");
+  // the page sizes the chart to the window
+  assert.equal(json.layout.width, undefined);
+  assert.equal(json.layout.autosize, true);
+  assert.match(html, /background:#faf8f6/);
+});
+
+test("a Sankey chart as HTML: its drawing inside a titled page", () => {
+  const html = sankeyHtml('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>', { title: "Land & cover", solid: "#111111" });
+  assert.match(html, /^<!doctype html>/);
+  assert.match(html, /<title>Land &amp; cover<\/title>/);
+  assert.match(html, /<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="10" height="10"><\/svg>/);
+  assert.match(html, /background:#111111/);
+});
+
+import { legendClick } from "../../../src/georest/view/static/js/charts/plotly.js";
+
+test("an area chart's legend: a click toggles one line", () => {
+  const names = ["Trees", "Grass", "Water"];
+  let hidden = legendClick(new Set(), names, "Grass", false);
+  assert.deepEqual([...hidden], ["Grass"]);
+  hidden = legendClick(hidden, names, "Grass", false);
+  assert.deepEqual([...hidden], []);
+});
+
+test("an area chart's legend: a double click shows only that line, and again shows them all", () => {
+  const names = ["Trees", "Grass", "Water"];
+  let hidden = legendClick(new Set(["Trees"]), names, "Water", true);
+  assert.deepEqual([...hidden].sort(), ["Grass", "Trees"]);
+  hidden = legendClick(hidden, names, "Water", true);
+  assert.deepEqual([...hidden], []);
+});
+
+test("an area chart draws its hidden lines as legend-only", () => {
+  const r = { data: { isCollection: true, columns: ["Trees", "Grass"], colors: ["#0a0", "#cc0"], rows: [{ x: "2020", values: [1, 2] }],
+                      precision: {}, settings: { chartType: "line", chartLabelMaxLength: 100, chartLabelMaxWidth: 40, showGrid: true, hovermode: "x" } } };
+  const theme = { series: ["#111"], mute: "#888", line: "#ddd", ink: "#000", solid: "#fff", font: "sans" };
+  const { traces } = chartFigure(r, theme, {}, { hidden: new Set(["Grass"]) });
+  assert.deepEqual(traces.map((t) => t.visible), [true, "legendonly"]);
+});
+
+import { savedLayout, SAVED_MARGIN, tipText } from "../../../src/georest/view/static/js/charts/sankey.js";
+
+test("a saved Sankey has a margin left and right, and its title starts where the diagram does", () => {
+  assert.equal(SAVED_MARGIN, 32); // 2rem
+  const L = savedLayout(900, 600, { titleLines: 1, subLines: 1 });
+  assert.equal(L.width, 900 + 2 * 32);
+  assert.equal(L.chartX, 32);
+  assert.equal(L.titleX, L.chartX);
+  assert.equal(L.textWidth, 900); // the title wraps to the diagram's width
+  assert.ok(L.head > 0 && L.height === 600 + L.head);
+  const untitled = savedLayout(900, 600, { titleLines: 0, subLines: 0 });
+  assert.equal(untitled.head, 0);
+  assert.equal(untitled.width, 964);
+});
+
+test("a saved Sankey's hover text is the live chart's tooltip, one line each", () => {
+  assert.equal(tipText(["Forest (2001) → Pasture (2012)", "12.5 % Area"]), "Forest (2001) → Pasture (2012)\n12.5 % Area");
+});
+
+test("a Sankey page brightens the flow under the pointer, as the live chart does", () => {
+  const html = sankeyHtml('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>', { title: "x" });
+  assert.match(html, /path\.link:hover\{stroke-opacity:0?\.9\}/);
 });

@@ -17,6 +17,9 @@ fema
 noaa
     NOAA APIs: NWS alerts, forecasts and observations, river forecast
     gauges (NWPS), tides (CO-OPS) and active hurricanes (NHC).
+cloud
+    Cloud-native catalogs: STAC catalogs and collections for imagery and
+    gridded data, returned as links rather than pixels.
 
 Quick start::
 
@@ -25,8 +28,10 @@ Quick start::
     from georest.usgs import waterdata
 
     hits = edw.search_edw_services("fire")
-    meta = portal.getServiceMetadata("https://.../ImageServer")
-    tiles = services.getImageServiceTileUrl("https://.../ImageServer")
+    found = portal.searchPortal("World Imagery", portal="agol")
+    imagery = next(h["url"] for h in found if h["owner"] == "esri" and h["title"] == "World Imagery")
+    meta = portal.getServiceMetadata(imagery)
+    tiles = services.getImageServiceTileUrl(imagery)
     flow = waterdata.get_daily_values("USGS-09380000", "00060", start="2024-01-01")
 
 The public provider modules are also re-exported here for convenience. They
@@ -55,14 +60,16 @@ from __future__ import annotations
 import importlib
 from typing import TYPE_CHECKING
 
-__version__ = "0.6.3"
+__version__ = "0.7.0"
 
 __all__ = ["esri", "edw", "portal", "services", "usgs", "waterdata",
            "usfs", "fia", "lcms", "fema", "nfhl", "noaa", "nws", "nwps", "coops",
-           "nhc", "view", "to_frame", "__version__"]
+           "nhc", "view", "cloud", "stac", "weather", "lidar", "palettes", "to_frame",
+           "__version__"]
 
 if TYPE_CHECKING:  # so IDEs, mypy and pyright resolve the re-exports statically
-    from . import esri, fema, noaa, usfs, usgs, view
+    from . import cloud, esri, fema, lidar, noaa, palettes, usfs, usgs, view, weather
+    from .cloud import stac
     from .esri import portal, services
     from .fema import nfhl
     from .noaa import coops, nhc, nwps, nws
@@ -92,6 +99,11 @@ _LAZY = {
     "coops": ".noaa.coops",
     "nhc": ".noaa.nhc",
     "view": ".view",
+    "cloud": ".cloud",
+    "stac": ".cloud.stac",
+    "weather": ".weather",
+    "lidar": ".lidar",
+    "palettes": ".palettes",
     # Pre-0.5 names, kept importable (with a DeprecationWarning); not in __all__.
     "restesri": ".restesri",
     "restusgs": ".restusgs",

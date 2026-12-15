@@ -51,9 +51,12 @@ from typing import Any, Optional
 # tests/test_mcp_server.py holds the tools to it.
 import pandas as pd
 from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp.resources import TextResource
 from mcp.types import ToolAnnotations
 
 import georest
+from georest import skills as georest_skills
+from georest.cloud import sourcecoop, stac
 from georest.esri import portal as esri_portal
 from georest.esri import services
 from georest.usfs import edw, fia, lcms
@@ -82,9 +85,35 @@ Rules for FIA (fia_estimate):
 LCMS areas are from a classified map; FIA areas are from a sample. Report
 them separately and say which is which; do not equate them.
 
+Imagery and gridded data (STAC): stac_collections finds a catalog's
+collections (leave catalog blank to list the catalogs), stac_search finds the
+scenes over a place and a time, and stac_assets lists one scene's files.
+These return links and metadata, never pixels; a worker that can read
+rasters opens the links. To find imagery over a fire, give stac_search the
+same service, layer and where you used with edw_query (perimeter_service,
+perimeter_layer, perimeter_where); it fetches the shape itself, so do not
+look for one. Anywhere else, give a bbox. If truncated is true there were
+more scenes than max_items. An empty result usually means a wrong collection
+id, a too-narrow date range or too strict a max_cloud_cover: check ids with
+stac_collections. Each file has an access value: "open" links can be read
+as is; "sign" links need georest.cloud.stac.sign in the worker that reads
+them; "earthdata" and "requester-pays" links need that worker's own
+credentials. Never ask a user for a token.
+
+source_coop_search finds open datasets hosted on Source Cooperative (source.coop)
+by words and an optional bbox. It returns whole datasets with a data_url
+folder, not scenes, so stac_search does not apply to them.
+
 Tools return every row as JSON. When a result is too large, narrow the query
 (a smaller area, a shorter time window, fewer parameters) rather than asking
-for less detail afterwards."""
+for less detail afterwards.
+
+Skills: tested Python workflows with georest, for when you can run Python
+(a notebook, a shell, a code tool). When a request matches one, call
+load_skill(name) and follow it; the functions it shows need no lookup.
+
+<!--SKILLS_INDEX-->"""
+INSTRUCTIONS = INSTRUCTIONS.replace("<!--SKILLS_INDEX-->", georest_skills.index_markdown())
 
 _READ_ONLY = ToolAnnotations(readOnlyHint=True, openWorldHint=True)
 
@@ -640,6 +669,211 @@ def feature_service_query(url: str, where: str = "1=1", bbox: Optional[list[floa
     fc = services.queryFeatureService(public_https_url(url), where=where, geometry=geometry,
                                       out_fields=out_fields, max_features=max_features)
     return answer(records(georest.to_frame(fc)))
+
+
+# ── Cloud-native data: STAC discovery ──────────────────────────────────
+# Links and metadata only. Reading the pixels is for the caller's own
+# rasterio, odc-stac or zarr; signing is not offered, because a signed link
+# carries a live read token.
+
+_MAX_SCENES = 500  # a scene row is ~400 bytes; this keeps one reply in the tens of KB
+_MAX_PERIMETER_FEATURES = 20
+
+
+def _stac_catalog(catalog: str) -> str:
+    """A registry name as is; a STAC root URL only if it is public https."""
+    catalog = (catalog or "").strip()
+    if catalog.lower().startswith(("http://", "https://")):
+        return public_https_url(catalog)
+    return catalog
+
+
+@tool
+def stac_collections(catalog: str = "", query: str = "", max_items: int = 200) -> str:
+    """Find STAC catalogs, or the collections (datasets) in one.
+
+    Leave catalog blank to list the catalogs georest knows (Earth Search,
+    Planetary Computer, USGS LandsatLook, NASA), with how their files are
+    read. Name a catalog to list its collections, those that matter for
+    forest and land work first. Use the ids it returns in stac_search.
+
+    Args:
+        catalog: A catalog name from the blank-catalog listing, or the root
+            https URL of any STAC API. Blank lists the catalogs.
+        query: Words to filter collections by ("landsat", "canopy").
+        max_items: The most collections to return.
+
+    Returns:
+        JSON rows. For collections: catalog, id, title, summary, license,
+        start, end and more; truncated=true says there were more.
+    """
+
+    if not (catalog or "").strip():
+        return answer(records(stac.catalogs()))
+    df = stac.collections(_stac_catalog(catalog), query, max_items=int(max_items))
+    return answer(records(df), truncated=bool(df.attrs.get("truncated")),
+                  catalog=df.attrs.get("catalog", catalog))
+
+
+@tool
+def stac_search(catalog: str, collections: list[str], bbox: Optional[list[float]] = None,
+                perimeter_service: str = "", perimeter_layer: Optional[int] = None,
+                perimeter_where: str = "1=1", datetime: str = "",
+                max_cloud_cover: Optional[float] = None, max_items: int = 50) -> str:
+    """Find satellite or aerial scenes (STAC items) over a place and a time.
+
+    Returns links and metadata, never pixels: one row per scene, newest
+    first. Use stac_assets for a scene's files.
+
+    Give the place as a bbox, or as a perimeter in an EDW layer (the same
+    service, layer and where you would use with edw_query, such as a fire
+    from EDW_MTBS_01); the shape is fetched here, simplified, and the
+    search covers it. Not both. A where matching no feature, or more than
+    20, is refused: narrow it.
+
+    An empty result usually means a wrong collection id, a too-narrow
+    datetime or too strict a max_cloud_cover; check ids with
+    stac_collections.
+
+    Args:
+        catalog: A name from stac_collections ("earth-search",
+            "planetary-computer"), or the root https URL of a STAC API.
+        collections: Collection ids, e.g. ["sentinel-2-l2a"].
+        bbox: [west, south, east, north] in decimal degrees.
+        perimeter_service: EDW service_name, e.g. "EDW_MTBS_01".
+        perimeter_layer: The layer id from edw_layers.
+        perimeter_where: SQL filter selecting the perimeter, e.g.
+            "fire_name = 'CAMERON PEAK'".
+        datetime: When captured: "2024-06-01/2024-09-30", or one day
+            "2024-07-15". Blank for any time.
+        max_cloud_cover: Most cloud cover to accept, percent.
+        max_items: The most scenes to return (at most 500).
+
+    Returns:
+        JSON rows: catalog, collection, id, datetime, cloud_cover, platform,
+        assets (how files are read), thumbnail, bbox. truncated=true says
+        there were more scenes than max_items; matched is how many the
+        server counted, when it says.
+    """
+
+    has_shape = bool(perimeter_service) or perimeter_layer is not None
+    if bbox is not None and has_shape:
+        raise ValueError("give a bbox or a perimeter (perimeter_service, perimeter_layer, "
+                         "perimeter_where), not both")
+    if bbox is None and not has_shape:
+        raise ValueError("give a bbox, or a perimeter (perimeter_service and perimeter_layer)")
+    if not isinstance(collections, (list, tuple)) or not collections:
+        raise ValueError('collections is a list of collection ids, e.g. ["sentinel-2-l2a"]; '
+                         "find ids with stac_collections")
+    place: dict[str, Any] = {}
+    meta: dict[str, Any] = {}
+    if bbox is not None:
+        place["bbox"] = _bbox(bbox)
+    else:
+        if not perimeter_service or perimeter_layer is None:
+            raise ValueError("a perimeter needs both perimeter_service and perimeter_layer")
+        fc = edw.query_features(perimeter_service, int(perimeter_layer),
+                                where=perimeter_where or "1=1", out_fields="objectid",
+                                max_features=_MAX_PERIMETER_FEATURES, max_allowable_offset=0.001)
+        found = len(fc.get("features") or [])
+        if found == 0:
+            raise ValueError(f"perimeter_where matched no feature in {perimeter_service} layer "
+                             f"{perimeter_layer}; check the filter with edw_query")
+        if found >= _MAX_PERIMETER_FEATURES or fc.get("exceededTransferLimit"):
+            raise ValueError(f"perimeter_where matched {_MAX_PERIMETER_FEATURES} or more "
+                             f"features; use a narrower perimeter_where (one fire, one year)")
+        place["intersects"] = fc
+        meta["perimeter_features"] = found
+    limit = max(1, int(max_items))
+    if limit > _MAX_SCENES:
+        meta["note"] = f"max_items was lowered from {limit} to {_MAX_SCENES}; narrow the search instead"
+        limit = _MAX_SCENES
+    df = stac.search(_stac_catalog(catalog), list(collections), datetime=datetime or None,
+                     max_cloud_cover=max_cloud_cover, max_items=limit, **place)
+    attrs = dict(df.attrs)
+    rows = records(df.drop(columns=["geometry"], errors="ignore"))
+    if not rows:
+        meta["hint"] = ("No scenes. Check the collection ids with stac_collections, widen the "
+                        "datetime, or raise max_cloud_cover.")
+    return answer(rows, truncated=bool(attrs.get("truncated")), matched=attrs.get("matched"),
+                  catalog=attrs.get("catalog", catalog), **meta)
+
+
+@tool
+def stac_assets(catalog: str, collection: str, item: str) -> str:
+    """The files of one scene: bands, previews, metadata, with links.
+
+    Links are returned unsigned. Check each file's access: "open" can be
+    read as is; "sign" needs georest.cloud.stac.sign in the worker that
+    reads it; "earthdata" and "requester-pays" need that worker's own
+    credentials.
+
+    Args:
+        catalog: The catalog, as given to stac_search.
+        collection: The scene's collection (a stac_search row's collection).
+        item: The scene's id (a stac_search row's id).
+
+    Returns:
+        JSON rows: key (e.g. "B04", "visual"), title, type, roles, access, href.
+    """
+
+    return answer(records(stac.assets(_stac_catalog(catalog), collection, item, sign=False)),
+                  collection=collection, item=item)
+
+
+@tool
+def source_coop_search(query: str = "", bbox: Optional[list[float]] = None,
+                       max_items: int = 25) -> str:
+    """Find open datasets hosted on Source Cooperative (source.coop).
+
+    Source Cooperative is a public host of large open datasets (rasters,
+    Parquet tables, Zarr stores). It has no STAC search API, so this searches
+    its published catalog of datasets by words and, optionally, a place. A hit
+    is a whole dataset, not a scene: open its data_url folder with a worker
+    that reads rasters or tables.
+
+    Args:
+        query: Words that must all appear in a dataset's id, title,
+            description or keywords ("canopy height", "parcels").
+        bbox: Optional [west, south, east, north] in decimal degrees; keeps
+            datasets whose bounding box overlaps it.
+        max_items: The most datasets to return.
+
+    Returns:
+        JSON rows: id, title, summary, keywords, license, bounding box,
+        format, files, size_mb, url and data_url; total is the number of
+        matches before max_items.
+    """
+
+    limit = max(1, min(int(max_items), _MAX_SCENES))
+    df = sourcecoop.search(query, bbox=bbox, max_items=limit)
+    return answer(records(df), total=df.attrs.get("total"))
+
+
+@tool
+def load_skill(name: str) -> str:
+    """Load a skill: the tested georest workflow for one kind of request.
+
+    The instructions list every skill in one line (its name and when to use
+    it). Load the one a request matches before working on it, and follow
+    it: its calls and signatures are current, so they need no lookup.
+
+    Args:
+        name: The skill's name, as listed (for example "weather").
+
+    Returns:
+        The skill's instructions (markdown).
+    """
+    return georest_skills.load_skill(name)
+
+
+# Each skill is also a resource, skill://<name>/SKILL.md: where the Skills
+# extension (SEP-2640, MCP Python SDK 2.x) looks for them, so a client that
+# reads skills as resources finds the same files load_skill serves.
+for _skill in georest_skills.list_skills().values():
+    mcp.add_resource(TextResource(uri=f"skill://{_skill['name']}/SKILL.md", name=f"{_skill['name']}/SKILL.md",
+                                  description=_skill["description"], mime_type="text/markdown",
+                                  text=georest_skills.read_skill(_skill["name"])))
 
 
 def main() -> None:

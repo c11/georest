@@ -209,3 +209,13 @@ test("a frame label's year", () => {
   assert.equal(yearOf("Jan 2024"), 2024);
   assert.equal(yearOf("spring"), null);
 });
+
+test("a continuous classifier reads a published color as its value range's middle", () => {
+  const viz = { palette: ["000000", "ffffff"], min: 0, max: 10, colorValues: [["808080", 2, 4], ["010101", null]] };
+  const c = classifier(viz);
+  assert.equal(c.classify(128, 128, 128), 3);
+  // a published no-data color is no value, though it lies on the ramp
+  assert.equal(c.classify(1, 1, 1), null);
+  // other colors still read along the ramp
+  assert.ok(Math.abs(c.classify(255, 255, 255) - 10) < 1e-9);
+});

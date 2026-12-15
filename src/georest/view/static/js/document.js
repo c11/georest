@@ -1,3 +1,5 @@
+import { templateUrl } from "./engine/tileframes.js";
+
 // The map document (georest.view._document): a map as plain data, applied
 // through the Map API, so every layer kind the viewer draws works the same
 // from a document as from a map script. Nothing in a document runs as code:
@@ -38,7 +40,31 @@ export function documentUrl(search, pageUrl) {
 
 const withOpacity = (viz, layer) => (typeof layer.opacity === "number" ? { ...viz, opacity: layer.opacity } : viz);
 
-function addOne(api, layer) {
+// A COG layer's tile URL: the view server's tiles for a source id.
+const cogUrl = (base, id) => `${base}/cog/${encodeURIComponent(id)}/{z}/{x}/{y}.png`;
+// A tile an exported page did not bake (it was empty): one transparent pixel.
+export const NO_TILE = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+// A COG frame's tiles: baked inline ({"z/x/y": data URI}), baked in a folder
+// (a template), or the view server's.
+function cogFrameUrl(f, base) {
+  const b = f.baked;
+  if (b && b.tiles) return (c, z) => b.tiles[`${z}/${c.x}/${c.y}`] || NO_TILE;
+  if (b && b.url) return String(b.url);
+  if (base && f.id) return cogUrl(base, f.id);
+  throw new Error("This COG layer's tiles come from georest's view server, which this page cannot reach.");
+}
+const fillTemplate = templateUrl;
+// A tile archive's tiles (PMTiles, MBTiles): baked inline, baked in a folder,
+// or the view server's.
+function archiveUrl(src, base) {
+  const b = src.baked;
+  if (b && b.tiles) return (c, z) => b.tiles[`${z}/${c.x}/${c.y}`] || NO_TILE;
+  if (b && b.url) return templateUrl(String(b.url));
+  if (base && src.id) return templateUrl(`${base}/pmtiles/${encodeURIComponent(src.id)}/{z}/{x}/{y}`);
+  throw new Error("This tile archive's tiles come from georest's view server, which this page cannot reach.");
+}
+
+function addOne(api, layer, doc) {
   const viz = withOpacity({ ...(layer.viz || {}) }, layer);
   const src = layer.source || {};
   const name = layer.name;
@@ -54,14 +80,54 @@ function addOne(api, layer) {
     if (!item) throw new Error("A GeoJSON layer needs geojson or url in its source.");
     return api.addLayer(item, { ...viz, layerType: "geoJSONVector" }, name, visible);
   }
+  if (t === "geojson.timelapse") {
+    if (!Array.isArray(src.frames) || !src.frames.length) throw new Error("A GeoJSON time lapse needs frames in its source.");
+    return api.addGeoJsonTimeLapse(src.frames, viz, name, visible);
+  }
   if (t === "xyz") {
-    const tmpl = String(src.url);
-    const urlFor = (c, z) => tmpl.replace("{x}", c.x).replace("{y}", c.y).replace("{z}", z);
+    // {z}/{x}/{y}, or a tile's box ({bbox-epsg-3857}: a WMS GetMap per tile)
+    const urlFor = templateUrl(String(src.url));
     return api.addLayer(urlFor, { ...viz, layerType: "tileMapService", maxZoom: src.maxZoom === undefined ? viz.maxZoom : src.maxZoom }, name, visible);
   }
   if (t === "xyz.timelapse") {
     if (!Array.isArray(src.frames) || !src.frames.length) throw new Error("A tile time lapse needs frames in its source.");
     return api.addTileTimeLapse(src.frames, { ...viz, maxZoom: src.maxZoom === undefined ? viz.maxZoom : src.maxZoom }, name, visible);
+  }
+  if (t === "cog" || t === "cog.timelapse") {
+    // tiles from the view server (cog.base), or baked into an exported page
+    const base = doc && doc.cog && doc.cog.base ? String(doc.cog.base).replace(/\/$/, "") : null;
+    const frames = t === "cog" ? [{ label: name, id: src.id, baked: src.baked }] : src.frames || [];
+    if (!frames.length) throw new Error("A COG time lapse needs frames in its source.");
+    const urls = frames.map((f) => cogFrameUrl(f, base));
+    const cog = { base, ids: frames.map((f) => f.id), labels: frames.map((f) => String(f.label)) };
+    // baked tiles stop at the zoom baked; past it they are drawn scaled up
+    const baked = frames[0].baked;
+    const maxZoom = baked && baked.maxZoom !== undefined ? baked.maxZoom : src.maxZoom === undefined ? viz.maxZoom : src.maxZoom;
+    if (t === "cog") {
+      const urlFor = typeof urls[0] === "function" ? urls[0] : fillTemplate(urls[0]);
+      return api.addLayer(urlFor, { ...viz, layerType: "tileMapService", maxZoom, cog }, name, visible);
+    }
+    return api.addTileTimeLapse(frames.map((f, i) => ({ label: String(f.label), url: urls[i] })), { ...viz, maxZoom, cog }, name, visible);
+  }
+  if (t === "tilearchive") {
+    // a raster PMTiles or MBTiles archive: a tile layer whose Query and Chart
+    // area read the tile colors, as for any tile layer
+    const base = doc && doc.cog && doc.cog.base ? String(doc.cog.base).replace(/\/$/, "") : null;
+    const urlFor = archiveUrl(src, base);
+    const baked = src.baked;
+    const maxZoom = baked && baked.maxZoom !== undefined ? baked.maxZoom : src.maxZoom === undefined ? viz.maxZoom : src.maxZoom;
+    return api.addLayer(urlFor, { ...viz, layerType: "tileMapService", maxZoom }, name, visible);
+  }
+  if (t === "lidar.points") {
+    // each view's points from the view server (cog.base), drawn by deck.gl
+    const base = doc && doc.cog && doc.cog.base ? String(doc.cog.base).replace(/\/$/, "") : null;
+    return api.addLayer({ lidar: { base, id: src.id, bounds: src.bounds } }, { ...viz, layerType: "lidarPoints", canAreaChart: viz.canAreaChart !== false }, name, visible);
+  }
+  if (t === "vector") {
+    // a vector file served by the view server as a feature layer (one view at a time)
+    const base = doc && doc.cog && doc.cog.base ? String(doc.cog.base).replace(/\/$/, "") : "";
+    if (!src.id) throw new Error("A vector layer needs its id in its source.");
+    return api.addEsriLayer(`${base}/vector/${src.id}/FeatureServer/0`, { ...viz, esriKind: "esri.feature", esri: { ...(viz.esri || {}) } }, name, visible);
   }
   if (t.startsWith("esri.")) {
     return api.addEsriLayer(src.url, { ...viz, esriKind: t === "esri.timelapse" ? viz.esriKind : t, esri: { ...(src.options || {}), ...(viz.esri || {}) }, timelapse: t === "esri.timelapse" }, name, visible);
@@ -102,7 +168,7 @@ export function applyDocument(target, doc, opts = {}) {
   }
   (doc.layers || []).forEach((layer) => {
     try {
-      addOne(api, layer);
+      addOne(api, layer, doc);
       layers++;
     } catch (e) {
       skipped++;

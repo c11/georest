@@ -97,7 +97,20 @@ test("outside the layer's scale range nothing is fetched", async () => {
   const src = createFeatureSource(STATES, info, {}, { fetch, onStatus: (s) => status.push(s) });
   assert.deepEqual(await src.partsFor({ x: 0, y: 0 }, 1), []);
   assert.equal(fetch.calls.length, 0);
-  assert.equal(status[0].outOfScale, true);
+  assert.equal(status[0].outOfScale, "in"); // too far out for it: zoom in
+  // a layer with a maximum scale (a national extent that hands off to a regional one) is out of
+  // scale when zoomed in past it: zoom out
+  const close = [];
+  const national = createFeatureSource(STATES, { ...info, minScale: 0, maxScale: 4622325 }, {}, { fetch, onStatus: (s) => close.push(s) });
+  assert.deepEqual(await national.partsFor({ x: 0, y: 0 }, 10), []);
+  assert.equal(close[0].outOfScale, "out");
+});
+
+test("a layer out of scale says which way to zoom", async () => {
+  const { noteFor } = await import("../../../src/georest/view/static/js/plugins/esri.js");
+  const st = (outOfScale) => ({ key: "7/1/1", zoom: 7, capped: false, shown: 0, outOfScale });
+  assert.equal(noteFor([st("in")]), "Zoom in to see this layer.");
+  assert.equal(noteFor([st("out")]), "Zoom out to see this layer.");
 });
 
 test("Esri JSON answers become parts keyed by the object id; where and time are sent", async () => {
@@ -218,4 +231,16 @@ test("the world shown twice (low zoom): releasing one copy does not fail the oth
   await new Promise((r) => setTimeout(r, 0));
   ov.releaseTile(left);
   assert.equal(aborted, 0, "the copy still shown keeps its request");
+});
+
+test("a scale range's ends are in it, as ArcGIS has them: a layer handing off at a zoom's scale draws at that zoom", async () => {
+  // EDW's forest boundaries: the national layer to 4,622,325, the regional one from 4,622,324.434309, zoom 7's
+  // scale; computed, zoom 7 comes out a hair past that, and neither layer drew there
+  const fetch = fakeFetch([[STATES + "/query", pageRoute]]);
+  const status = [];
+  const info = { ...response("states_info"), minScale: 4622324.434309, maxScale: 0 };
+  const src = createFeatureSource(STATES, info, {}, { fetch, onStatus: (s) => status.push(s) });
+  await src.partsFor({ x: 20, y: 46 }, 7);
+  assert.equal(status[0].outOfScale, false);
+  assert.ok(fetch.calls.length > 0);
 });

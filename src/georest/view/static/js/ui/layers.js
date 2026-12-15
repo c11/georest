@@ -196,6 +196,7 @@ export function mountLayers(store, mountEl, opts = {}) {
     legendEl.classList.toggle("ramped", !!legend && legend.type === "ramp");
     const sw = swatchColors(legend);
     swatch.replaceChildren();
+    swatch.classList.remove("imgs", "many");
     // A vector's legend is its symbol, shown in place of the toggle: one glyph
     // per geometry type, drawn as the map draws it.
     const symbol = isSymbolLegend(legend);
@@ -226,11 +227,13 @@ export function mountLayers(store, mountEl, opts = {}) {
       i.style.boxShadow = `inset 0 0 0 2px ${sw.colors[0]}`;
       swatch.appendChild(i);
     } else if (sw.kind === "images") {
-      // a service legend's own swatch images
+      // a service legend's own swatch images, each whole in a square of its
+      // own (side by side, or two by two for three or four), not cut into strips
+      swatch.classList.add("imgs");
+      swatch.classList.toggle("many", sw.srcs.length > 2);
       sw.srcs.forEach((src) => {
         const i = document.createElement("i");
         i.style.backgroundImage = `url("${src}")`;
-        i.style.backgroundSize = "cover";
         swatch.appendChild(i);
       });
     } else {

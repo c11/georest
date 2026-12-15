@@ -168,3 +168,59 @@ test("view: the map resting before Earth Engine is ready charts once it is, with
   assert.match(charted[0][1], /^Map view/);
   assert.ok(sources);
 });
+
+test("view: while the map rests before re-charting, charting is underway (a spinner, not 'nothing to chart')", async () => {
+  const store = createStore();
+  const f = fakes();
+  let bounds = { west: -112, south: 40, east: -111, north: 41 };
+  f.gmap.getBounds = () => ({ toJSON: () => bounds });
+  f.google.LatLng = class {
+    constructor(lat, lng) { this.lat = lat; this.lng = lng; }
+  };
+  const charted = [];
+  const charter = {
+    chartArea: (g, label) => (charted.push(label), Promise.resolve()),
+    cancel: () => store.set({ charting: false }, "chart-cancel"),
+    needsEE: () => false,
+  };
+  const listeners = {};
+  const add = f.gmap.addListener;
+  f.gmap.addListener = (ev, fn) => ((listeners[ev] = fn), add(ev, fn));
+  createAreaSources({ gmap: f.gmap }, store, charter, { google: f.google, ee: f.ee, idleDelay: 50 });
+  const layer = { id: "a", name: "Parcels", kind: "geojson", chartable: true, visible: true, viz: {} };
+  store.set({ layers: [layer], order: ["a"], tool: "chart", areaFrom: "view" });
+  await new Promise((r) => setTimeout(r, 20));
+  bounds = { west: -110, south: 40, east: -109, north: 41 };
+  listeners.idle();
+  assert.deepEqual(store.get().results, []);
+  assert.equal(store.get().charting, true);
+  // with nothing to chart, it is not
+  store.set({ layers: [{ ...layer, visible: false }] });
+  bounds = { west: -108, south: 40, east: -107, north: 41 };
+  listeners.idle();
+  assert.equal(store.get().charting, false);
+});
+
+test("view: when Earth Engine fails to load, the re-chart's spinner stops", async () => {
+  const store = createStore();
+  const f = fakes();
+  let bounds = { west: -112, south: 40, east: -111, north: 41 };
+  f.gmap.getBounds = () => ({ toJSON: () => bounds });
+  f.google.LatLng = class {
+    constructor(lat, lng) { this.lat = lat; this.lng = lng; }
+  };
+  const listeners = {};
+  const add = f.gmap.addListener;
+  f.gmap.addListener = (ev, fn) => ((listeners[ev] = fn), add(ev, fn));
+  const charter = { chartArea: () => Promise.resolve(), cancel: () => {}, needsEE: () => true };
+  const failed = Promise.reject(new Error("sign-in failed"));
+  failed.catch(() => {});
+  createAreaSources({ gmap: f.gmap }, store, charter, { google: f.google, ee: f.ee, ready: () => failed, idleDelay: 0 });
+  store.set({ layers: [{ id: "a", name: "LCMS", kind: "ee", chartable: true, visible: true, viz: {} }], order: ["a"], tool: "chart", areaFrom: "view" });
+  await new Promise((r) => setTimeout(r, 20));
+  bounds = { west: -110, south: 40, east: -109, north: 41 };
+  listeners.idle();
+  assert.equal(store.get().charting, true);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(store.get().charting, false);
+});

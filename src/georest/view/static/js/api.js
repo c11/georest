@@ -8,7 +8,7 @@
 // hideSpinner, populateChartLayerSelect, ...). Missing hooks are ignored.
 
 import { particleOpacityFor } from "./engine/viz.js";
-import { isTimelapseKind, isChartOnly } from "./util.js";
+import { isTimelapseKind, isChartOnly, isSelectLayer } from "./util.js";
 
 const UNSUPPORTED = ["addExport", "addPlot", "addFeatureView", "addREST", "addMBSankey", "addSelectLayerGroup"];
 
@@ -22,6 +22,7 @@ function isPinned(layer, canReorder) {
 
 function kindFor(item, viz) {
   const t = viz && viz.layerType;
+  if (t === "lidarPoints") return "lidar";
   if (t === "geoJSONVector") return "geojson";
   if (t === "dynamicMapService") return "dynamic";
   if (t === "tileMapService" || typeof item === "function") return "tile";
@@ -57,9 +58,11 @@ export function createMapApi(store, engine = {}) {
       kind,
       item,
       viz,
-      // port of 4map-manager.js addTimeLapseToMap: "Force time lapses to be
-      // turned off on load to speed up loading" (visible = false).
-      visible: isTimelapseKind(kind) ? false : visible === undefined || visible === null ? true : !!visible,
+      // A timelapse takes visible as any layer does (the original forced
+      // timelapses off on load). One on shows its first frame once every
+      // frame has its service (engine/timelapse.js), and only one shows at
+      // a time (push).
+      visible: visible === undefined || visible === null ? true : !!visible,
       opacity: typeof viz.opacity === "number" ? viz.opacity : 1,
       legendOpen: false,
       pinned: false,
@@ -71,18 +74,21 @@ export function createMapApi(store, engine = {}) {
       // a grouped wind layer's second slider (see particleOpacityFor)
       ...(particleOpacityFor(viz) === undefined ? {} : { particleOpacity: particleOpacityFor(viz) }),
       // port of 4map-manager.js addSelectLayerToMap: select layers set canQuery = false
-      queryable: viz.canQuery !== false && kind !== "areaChartOnly" && !viz.chartOnly && kind !== "select",
+      queryable: viz.canQuery !== false && kind !== "areaChartOnly" && !viz.chartOnly && kind !== "select" && !viz.selectLayer,
       ...extra,
     };
     layer.pinned = isPinned(layer, store.get().canReorder);
     return layer;
   }
 
+  // A visible timelapse added turns the others off, as turning one on does
+  // (engine/timelapse.js turnOffOtherTimelapses): the last added shows.
   function push(layer) {
+    const only = isTimelapseKind(layer.kind) && layer.visible;
     store.update(
       (s) => ({
         ...s,
-        layers: [...s.layers, layer],
+        layers: [...(only ? s.layers.map((l) => (isTimelapseKind(l.kind) && l.visible ? { ...l, visible: false } : l)) : s.layers), layer],
         order: isChartOnly(layer) ? s.order : [layer.id, ...s.order],
       }),
       "addLayer"
@@ -127,7 +133,12 @@ export function createMapApi(store, engine = {}) {
   // Tile templates played frame by frame: frames is [{label, url}], each url
   // an XYZ template (Map.addTimeLapse with tile templates in georest).
   api.addTileTimeLapse = (frames, viz, name, visible) => {
-    push(makeLayer("tile.timelapse", (frames || []).map((f) => ({ label: String(f.label), url: f.url })), viz || {}, name, visible));
+    push(makeLayer("tile.timelapse", (frames || []).map((f) => ({ label: String(f.label), url: f.url, ...(f.service ? { service: String(f.service) } : {}) })), viz || {}, name, visible));
+  };
+  // Vectors played frame by frame: frames is [{label, geojson}]
+  // (Map.addTimeLapse with {label: GeoJSON} in georest).
+  api.addGeoJsonTimeLapse = (frames, viz, name, visible) => {
+    push(makeLayer("geojson.timelapse", { frames: (frames || []).map((f) => ({ label: String(f.label), geojson: f.geojson })) }, viz || {}, name, visible));
   };
   api.addSerializedTimeLapse = (item, viz, name, visible) => {
     viz = serialize(viz);
@@ -197,7 +208,7 @@ export function createMapApi(store, engine = {}) {
   // Every layer in the layer list on or off (not select or area-chart-only layers).
   const setAllVisible = (visible, reason) =>
     store.update(
-      (s) => ({ ...s, layers: s.layers.map((l) => (l.kind === "select" || isChartOnly(l) ? l : { ...l, visible })) }),
+      (s) => ({ ...s, layers: s.layers.map((l) => (isSelectLayer(l) || isChartOnly(l) ? l : { ...l, visible })) }),
       reason
     );
   api.turnOffAllLayers = () => setAllVisible(false, "turnOffAllLayers");

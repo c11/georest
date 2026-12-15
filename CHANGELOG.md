@@ -6,6 +6,187 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- A wind layer in an exported page (`export_html`, or a notebook map saved with baked tiles) drew no wind
+  past the zoom it was baked to. The particles asked for u/v tiles as deep as `windMaxTileZoom`, which had
+  not been baked. They now ask for the deepest zoom baked, scaled up. A wind layer is also baked no deeper
+  than `windMaxTileZoom`, so the tile budget is no longer spent on tiles that are never asked for.
+
+## [0.7.0] - 2026-12-14
+
+### Added
+
+- `discover.search`, `stac.search` with no catalog and `stac.find_collections` show a status bar while they
+  run: which sources are still working, how many STAC catalogs' lists are read and which are being read,
+  which collections are being searched and how many scenes are in. `verbose=None` (the default) shows it in a
+  notebook only, `True` everywhere, `False` never; library calls outside a notebook stay quiet.
+- `workers=` on the same three caps the requests made at once, for hosts that limit how fast they may be
+  asked: the STAC catalogs whose lists are read together (`discover.search`, default 12), the catalogs read
+  and collections searched together (`stac.search`, default 16), the catalogs asked together
+  (`find_collections`, default all).
+- `georest.esri.portal.getOwningPortal(service_or_hit)` gives the portal a found service belongs to (its
+  federated ArcGIS Enterprise portal, or its ArcGIS Online organization's `https://<org>.maps.arcgis.com`),
+  to search the rest of what that organization publishes with `searchPortal(portal=url)`.
+- Raster layer colors take transparency: a `palette` or `classLegendDict` color may be 8-digit
+  (`"ff000080"`) or 4-digit (`"f008"`) hex, its last two digits (or one) the alpha. A palette
+  blends alpha along its ramp as it does color, so `"ffffff00,d7191c"` fades in from transparent;
+  the legend shows the same transparency.
+- `georest.cloud.sourcecoop.search(query, bbox=...)` finds open datasets on Source Cooperative
+  (source.coop), which has no STAC search API, by searching its published catalog of datasets
+  by word and bounding box. The MCP server gains `source_coop_search`.
+- `georest.cloud`, a provider for cloud-native catalogs (standard library plus pandas), with
+  `stac`: `catalogs()` lists the STAC catalogs georest knows (Earth Search, Planetary
+  Computer, USGS LandsatLook, NASA CMR-STAC) and how each one's files are read, and
+  `collections(catalog, query)` lists a catalog's collections, with the forest and land
+  ones first.
+- `stac.search(catalog, collections, ...)` finds scenes over a bounding box or a GeoJSON
+  shape (such as an EDW fire perimeter) and a date range, one row per scene, newest first.
+  `df.attrs["truncated"]` says when `max_items` stopped the fetch and `df.attrs["matched"]`
+  how many the server found. Paging follows both POST and GET next links, cloud cover is
+  checked again here for servers that ignore the filter, and an `intersects` that is
+  projected or too detailed is refused with the fix. Repeated vertices are removed, and a
+  polygon that simplification collapsed to a point is dropped rather than sent (Earth Search
+  rejects it).
+- `stac.assets(catalog, collection, item)` lists one scene's files, `stac.footprints(scenes)`
+  returns the scenes' outlines as GeoJSON, and `stac.sign(href, collection)` adds Planetary
+  Computer's short-lived read token to a file link.
+- The MCP server gains `stac_collections`, `stac_search` and `stac_assets`, for finding
+  imagery and gridded data over a place. They return links and metadata, never pixels, and
+  never a signed link. `stac_search` takes a `bbox`, or the EDW service, layer and filter of
+  a fire perimeter, which it fetches and simplifies itself so no shape passes through the
+  model; a filter matching no feature, or 20 or more, is refused with what to change.
+- `examples/guide_fire_imagery.ipynb`, "What imagery exists over this fire?": finds the
+  Sentinel-2 scenes over the 2020 Cameron Peak fire with `stac`, charts when they were taken,
+  maps their footprints, and hands one image file to `rasterio` to read. `rasterio` joins the
+  `examples` extra.
+- COG layers: any Cloud Optimized GeoTIFF, local or remote (`https://`,
+  `s3://`, `gs://`, `/vsi`), is a map layer with `Map.addLayer`,
+  `addTimeLapse`, `addWindLayer` and `addWindTimeLapse`. The local view
+  server draws the tiles (rio-tiler) and answers Query and Chart area from the
+  file's values: a value series over a time lapse, class areas or the mean, and
+  class transitions for a Sankey. Classes and colors stored in a file draw with
+  their legend. Needs the new `cog` extra (`pip install "georest[cog]"`).
+- COG checks: a local file that is not a COG is converted once into a cache;
+  a remote one is served with a warning up to 50 MB and refused above, naming
+  `georest.cog.to_cog` as the fix.
+- `georest.sources`: one interface for every kind of geo data (describe,
+  render, read, values at points, statistics, class transitions), which the
+  map and the analysis helpers are written against; ArcGIS and other sources
+  join it next.
+- `georest.cog`: `COGSource`, `open_cog`, `point_values`, `zonal_stats`,
+  `write_cog` (with class metadata as Earth Engine images carry it), `to_cog`,
+  and `make_test_cogs`, seeded example COGs that need no download.
+- The view server's `/cog` routes (tiles, points, statistics, transitions)
+  serve sources registered under unguessable ids, to any origin, so maps work
+  in Colab (through its port proxy) and remote Jupyter.
+- `export_html` bakes COG layers' tiles beside the page, or inline with
+  `inline=True`; such a page's Query and Chart area read tile colors and say so.
+- `georest.cloud` grows past finding links: static and Portolan catalogs are walked behind
+  `stac.collections`, `stac.search` and `stac.assets` (a broken child link is skipped with a
+  warning); `stac.assets(catalog, collection)` lists a collection's own files; every file row says
+  what georest opens it as (`opens_as`); `stac.catalogs(index=True)` adds STAC Index's public
+  catalogs; `stac.find_collections` searches several catalogs at once, listing any that fail.
+- `georest.cloud.open_asset` opens a found file as a georest source (with the `cog` extra): one
+  file, or several stacked as bands (`StackSource`); Planetary Computer links are signed and
+  renewed before they expire, NASA's read with `EARTHDATA_TOKEN`, public S3 files read unsigned;
+  STAC class metadata becomes the legend. `georest.cloud.to_collection` makes scenes a time series,
+  one mosaic per date, least cloudy first (`MosaicSource`). `Map.addLayer` and `Map.addTimeLapse`
+  take search rows and DataFrames directly; three stacked assets draw as red, green and blue.
+  A catalog's links are followed and opened only when they are public web or bucket links (never
+  local files or internal addresses; `georest.cloud.open.ALLOW_LOCAL_FILES` opts in).
+- Radar: the viz key `db` draws backscatter stored as linear power in decibels (`min` and `max` in dB);
+  Query answers in dB, and Chart area averages power before converting.
+- A multi-band file found with `georest.cloud` takes its band names from STAC (`eo:bands`, or STAC
+  1.1 `bands`): NAIP opens as `red`, `green`, `blue` and `nir`. `to_collection` opens its files
+  side by side and fetches the collection once (NAIP's 84 files over a town: 195 s to 26 s).
+- `georest.weather.hrrr` and `georest.weather.windninja`, moved from geeViz without Earth Engine (`georest[hrrr]`):
+  `getHRRR` writes NOAA's HRRR as one COG per hour for a region and window (byte-range downloads,
+  winds rotated to true north, resampled onto WGS84, cached by name, to a folder or `gs://`) and
+  returns `{valid time: file}` with a table of each hour's run and source; `getWindNinja` runs
+  WindNinja per hour from HRRR's wind over USGS 3DEP elevation. File names match geeViz's, whose
+  `getHRRR` / `getWindNinja` now wrap these. `examples/hrrr_examples.ipynb`.
+- `georest.weather.downscale`: geeViz.weather's MicroMet terrain downscaling, run locally on HRRR
+  and 3DEP with numpy and rasterio: `downscaleWind` (or `method="windninja"`), `downscaleTemperature`,
+  `downscaleDewpoint` and `downscalePrecipitation`, one COG per hour, plus array forms.
+  Terrain-only options: Winstral's shelter index, roughness from Esri's 10 m land cover (log wind profile),
+  and sun on slopes for temperature.
+- `georest.weather.gfs.getGFS`: NOAA's GFS as one COG per hour, by byte range like HRRR.
+- `georest.weather.learn.trainDownscaler`: a regression or random forest that learns HRRR from GFS
+  (analysis pairs), scored on held-out dates; `predict` makes HRRR-like files from GFS.
+- `examples/weather_examples.ipynb` (was `hrrr_examples.ipynb`): resampling compared, every downscaling
+  method with a strengths and weaknesses table, GFS beside HRRR, the learned models, other models.
+- The viz key `resample` (`"nearest"` or `"near"`, the default; `"bilinear"`, wind's default; `"bicubic"` or `"cubic"`) draws a
+  layer smoothly between cells, for tiles, renders and exported pages; class layers refuse it, and
+  Query and Chart area still read the cells' own values. The HRRR examples use bilinear.
+- `georest.palettes`: Gena's ee-palettes and the weather ramps, moved from geeViz (which
+  re-exports them). The viz key `maskBelow` leaves small values undrawn (display only).
+- Query charts of several bands name their lines (geoView's stylesheet hid Plotly's legend) and
+  lead with the band the layer draws.
+- Wind particles that reach the edge of the data end there, instead of piling up at the
+  edge.
+- `getWindNinja` shows the same progress bar and status as `getHRRR`; both say how to raise
+  `max_hours`.
+- In a notebook, `Map.view()` prints the map's URL once: its return value (still the URL) no
+  longer shows it again as the cell's output.
+- `services.exportImage(..., interpolation=None)` leaves the parameter to the server (3DEP's
+  ImageServer answers 502 to some requests that name it).
+- `stac.coverage(scenes, area, by="day")`: the share of an area each date's scenes cover, from their
+  footprints; `to_collection(..., cover=area)` keeps only the dates that cover all of it and warns
+  about the rest.
+- COG tiles a file cannot reach are answered without opening it, so a mosaic of many files draws
+  quickly.
+- `write_cog` writes every band as data: a 4th byte band (near infrared) was tagged as alpha.
+- `georest.sample_data.paths()`: small real clips west of Fort Collins (Impact Observatory land
+  cover 2017 to 2023, monthly 2024 Sentinel-2 NDVI and July natural color, the Copernicus DEM,
+  HRRR wind for the Marshall Fire), found with `georest.cloud` (sources and licenses in
+  `examples/data/SOURCES.md`).
+- `examples/cloud_native_examples.ipynb`: finding data in STAC and Portolan catalogs, then COG
+  layers, time lapses, charts and analysis on the real clips; the test suite runs it.
+
+- An Earth Engine vector layer can be colored by one of its properties:
+  `classProperty` with `class_values`, `class_names` and `class_palette`
+  lists in its viz. Each class is drawn in its color (by `style`, with
+  `styleParams` for point size and width) and the layer gets a class legend
+  built from the lists, with no extra Earth Engine request. Lists that do not
+  line up are refused with a message naming the mismatch.
+
+### Changed
+
+- `pip install georest` now includes numpy, rasterio, rio-tiler, rio-cogeo, google-cloud-storage and
+  scikit-learn; the `cog` and `hrrr` extras remain, empty. `georest.hrrr` and `georest.windninja` are
+  `georest.weather.hrrr` and `georest.weather.windninja`.
+
+- The wind layers' viz builders moved here from geeViz (`georest.view._wind`),
+  shared by geeViz's Earth Engine wind and georest's COG wind. A unit alias
+  (`units="mph"`) no longer breaks the wind legend label.
+
+### Fixed
+
+- A saved map bakes a time lapse tile by tile, every frame of a tile in turn, so the frames' shared Zarr
+  chunks are read once while in the chunk cache. NOAA's GFS analysis over the globe (24 hours) baked in
+  6.5 minutes, where it took more than 30, downloading each tile's chunks again for every frame.
+- Query on an ArcGIS image service whose legend names its classes but not their values (the Forest Service's
+  RAVG: six legend items for values 1 to 9) gives the class's swatch and name with the value, as a class map with
+  numbered classes does: the legend swatch whose color the service draws at the clicked point, looked up once per
+  value. A lookup the service does not answer within 8 seconds is cancelled and the value shown alone.
+- An ArcGIS image or map service's legend is asked once per service and drawing, shared by every layer that
+  draws it, and asked again when it fails. A slow `/legend` (RAVG's) timed out for one of two layers on the
+  service, which then showed no legend and no class names in Query or Chart area; Query and Chart area also
+  ask for the legend themselves when a layer has none.
+- An image service's legend is asked with the layer's `bandIds`, so a color infrared NAIP layer's legend names
+  the bands it draws (Red: Band_4, Green: Band_1, Blue: Band_2), not 1, 2 and 3.
+- Saved Sankey charts (PNG, SVG, HTML) have a 32 px margin left and right, and the title starts where the
+  diagram does. The SVG and HTML files show each flow's and class's hover text (as SVG titles; they carry no
+  script), and the HTML page brightens the flow under the pointer.
+
+- Clicking an hourly image collection or time lapse charted every hour on
+  one date: images were labeled with the day-only default query format, so
+  all six hours of an afternoon read "2026-08-07" and stacked into a
+  vertical line. A time lapse's query now uses its own `dateFormat` (as
+  wind time lapses already did) unless a `queryDateFormat` is set, and any
+  collection whose labels collide is labeled to the minute instead.
+
 ## [0.6.3] - 2026-11-28
 
 ### Changed
@@ -519,7 +700,8 @@ on `sys.path`.
 - All five `sys.path.insert(...)` bootstraps (two CLIs, three notebooks), made
   unnecessary by the `src/` layout plus an editable install.
 
-[Unreleased]: https://github.com/redcastle-resources/georest/compare/v0.6.3...HEAD
+[Unreleased]: https://github.com/redcastle-resources/georest/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/redcastle-resources/georest/compare/v0.6.3...v0.7.0
 [0.6.3]: https://github.com/redcastle-resources/georest/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/redcastle-resources/georest/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/redcastle-resources/georest/compare/v0.6.0...v0.6.1

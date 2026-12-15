@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fakeFetch, fixture, response } from "./esrifake.mjs";
-import { imageChart, featureChart, histogramCounts } from "../../../src/georest/view/static/js/esri/charts.js";
+import { imageChart, featureChart, histogramCounts, COMPOSITE_YEARS } from "../../../src/georest/view/static/js/esri/charts.js";
 import { chartParams } from "../../../src/georest/view/static/js/engine/areachart.js";
 
 const LCMS = fixture("lcms_info").request.url;
@@ -120,6 +120,12 @@ test("features counted by a field within the area, colored as drawn", async () =
   const want = response("mtbs63_outstatistics").features.find((f) => f.attributes.fire_type === r.data.columns[0]).attributes.v;
   assert.equal(r.data.rows[0].values[0], want);
   assert.equal(r.data.yLabel, "Features");
+  // Show as %: a percent of the features
+  const [pct] = entry.results({ ...CTX, showAs: "pct" });
+  const sum = r.data.rows[0].values.reduce((x, y) => x + y, 0);
+  assert.ok(Math.abs(pct.data.rows[0].values.reduce((x, y) => x + y, 0) - 100) < 1e-9);
+  assert.ok(Math.abs(pct.data.rows[0].values[0] - (100 * want) / sum) < 1e-9);
+  assert.equal(pct.data.yLabel, "% of features");
 });
 
 test("a timelapse's histograms go a few at a time, and a refused one is asked again", async () => {
@@ -167,4 +173,248 @@ test("charting before the layer's legend has arrived still names the classes", a
   const entry = await esriPlugin.chart(layer, { geojson: SQUARE }, { fetch, zoom: 12, kind: "line", params: chartParams(layer) });
   const [r] = entry.results(CTX);
   assert.ok(r.data.columns.includes("Stable"), r.data.columns.join(","));
+});
+
+// ---- request efficiency: a synthetic yearly image service at its own URL ----
+// 41 catalog images, one per year 1985-2025 (object id 100 + year index),
+// each with its own histogram, so a histogram in the wrong year shows.
+const YEARS41 = Array.from({ length: 41 }, (_, i) => 1985 + i);
+const oidOf = (y) => 100 + (y - 1985);
+const histOf = (oid) => ({ size: 17, min: -0.5, max: 16.5, counts: Array.from({ length: 17 }, (_, c) => (c ? (oid * 7 + c * 3) % 11 : 0)) });
+function yearlyService(name, { composite = true, catalog = null, cutShort = false, oneBand = false } = {}) {
+  const url = `https://example.com/arcgis/rest/services/${name}/ImageServer`;
+  const info = {
+    timeInfo: { startTimeField: "start_time", endTimeField: "end_time", timeExtent: [Date.UTC(1985, 0, 1), Date.UTC(2025, 11, 31)] },
+    fields: [{ name: "objectid", type: "esriFieldTypeOID" }, { name: "year", type: "esriFieldTypeSmallInteger" }],
+    objectIdField: "objectid",
+    maxValues: [16],
+    pixelSizeX: 30,
+    pixelType: "U8",
+    spatialReference: { wkid: 102100, latestWkid: 3857 },
+  };
+  const items = catalog || YEARS41.map((y) => ({ objectid: oidOf(y), year: y }));
+  let inFlight = 0;
+  const seen = { most: 0 };
+  const fake = fakeFetch([
+    [url, info],
+    [(r) => r.base === url + "/query" && r.params.returnDistinctValues === "true", { features: [...new Set(items.map((i) => i.year))].map((year) => ({ attributes: { year } })) }],
+    [(r) => r.base === url + "/query", (r) => {
+      const m = /year = (\d+)/.exec(r.params.where || "");
+      const rows = m ? items.filter((i) => i.year === Number(m[1])) : items;
+      if (cutShort && !m) return { objectIdFieldName: "objectid", exceededTransferLimit: true, features: rows.slice(0, 3).map((attributes) => ({ attributes })) };
+      return { objectIdFieldName: "objectid", features: rows.map((attributes) => ({ attributes })) };
+    }],
+    [url + "/computeHistograms", (r) => {
+      const rule = r.params.renderingRule ? JSON.parse(r.params.renderingRule) : null;
+      if (rule && rule.rasterFunction === "CompositeBand") {
+        if (!composite) return { error: { code: 400, message: "Unable to complete operation.", details: [] } };
+        const hs = rule.rasterFunctionArguments.Rasters.map((s) => histOf(Number(String(s).slice(1))));
+        return { histograms: oneBand ? hs.slice(0, 1) : hs };
+      }
+      if (rule && rule.rasterFunction === "Arithmetic") {
+        const a = Number(rule.rasterFunctionArguments.Raster.rasterFunctionArguments.Raster.slice(1));
+        const b = Number(rule.rasterFunctionArguments.Raster2.slice(1));
+        const v = ((a % 16) + 1) * 17 + (b % 16) + 1;
+        return { histograms: [{ size: 1, min: v - 0.5, max: v + 0.5, counts: [a + b] }] };
+      }
+      const t = Number(String(r.params.time).split(",")[0]);
+      const y = new Date(t).getUTCFullYear();
+      const it = items.find((i) => i.year === y);
+      return { histograms: [histOf(it ? it.objectid : 0)] };
+    }],
+  ]);
+  const fetch = async (u, init) => {
+    inFlight++;
+    seen.most = Math.max(seen.most, inFlight);
+    await new Promise((r) => setTimeout(r, 2));
+    try {
+      return await fake(u, init);
+    } finally {
+      inFlight--;
+    }
+  };
+  fetch.calls = fake.calls;
+  return { url, fetch, seen, layer: { id: name, name, kind: "esri.timelapse", item: url, legend: LEGEND, viz: { timelapse: true } } };
+}
+const histCalls = (fetch) => fetch.calls.filter((c) => c.base.endsWith("/computeHistograms"));
+// the chart's rows, as a value per class per year
+const rowsOf = (entry) => entry.results(CTX)[0].data.rows.map((r) => [r.label, r.values]);
+const expectedRows = async (name) => {
+  const s = yearlyService(name, { composite: false });
+  return rowsOf(await imageChart(s.layer, { geojson: SQUARE }, { fetch: s.fetch, zoom: 12, kind: "line", params: chartParams(s.layer), retryDelay: 1 }));
+};
+
+test("a timelapse's yearly histograms come several years per request (CompositeBand of catalog images), a few requests at a time", async () => {
+  const s = yearlyService("composite");
+  const entry = await imageChart(s.layer, { geojson: SQUARE }, { fetch: s.fetch, zoom: 12, kind: "line", params: chartParams(s.layer) });
+  const calls = histCalls(s.fetch);
+  assert.equal(calls.length, Math.ceil(41 / COMPOSITE_YEARS), `${calls.length} histogram requests for 41 years`);
+  const rasters = calls.map((c) => JSON.parse(c.params.renderingRule)).map((r) => (assert.equal(r.rasterFunction, "CompositeBand"), r.rasterFunctionArguments.Rasters));
+  assert.deepEqual(rasters.flat(), YEARS41.map((y) => `$${oidOf(y)}`), "every year's image once, in year order");
+  assert.ok(calls.every((c) => c.params.time === undefined));
+  assert.ok(s.seen.most <= 4, `at most 4 requests at once, saw ${s.seen.most}`);
+  // the years and their images from one catalog query
+  assert.equal(s.fetch.calls.filter((c) => c.base.endsWith("/query")).length, 1);
+  assert.deepEqual(rowsOf(entry), await expectedRows("composite-check"), "the same chart as one histogram per year");
+});
+
+test("a service that refuses CompositeBand is asked one year at a time, with the same chart", async () => {
+  const s = yearlyService("nocomposite", { composite: false });
+  const entry = await imageChart(s.layer, { geojson: SQUARE }, { fetch: s.fetch, zoom: 12, kind: "line", params: chartParams(s.layer), retryDelay: 1 });
+  const perYear = histCalls(s.fetch).filter((c) => c.params.time !== undefined);
+  assert.equal(perYear.length, 41);
+  assert.equal(rowsOf(entry).length, 41);
+  assert.ok(s.seen.most <= 5, `a few at a time, saw ${s.seen.most}`);
+});
+
+test("a service that answers CompositeBand with one histogram, not one per year, is asked a year at a time", async () => {
+  const s = yearlyService("oneband", { oneBand: true });
+  const entry = await imageChart(s.layer, { geojson: SQUARE }, { fetch: s.fetch, zoom: 12, kind: "line", params: chartParams(s.layer) });
+  assert.deepEqual(rowsOf(entry), await expectedRows("oneband-check"));
+});
+
+test("a catalog year with two images, or a layer drawn with its own rule, is charted one year at a time", async () => {
+  const two = YEARS41.map((y) => ({ objectid: oidOf(y), year: y })).concat([{ objectid: 999, year: 1990 }]);
+  const s = yearlyService("twoimages", { catalog: two });
+  await imageChart(s.layer, { geojson: SQUARE }, { fetch: s.fetch, zoom: 12, kind: "line", params: chartParams(s.layer) });
+  assert.ok(histCalls(s.fetch).every((c) => c.params.time !== undefined && !c.params.renderingRule));
+  const r = yearlyService("ownrule");
+  r.layer.viz.esri = { renderingRule: { rasterFunction: "Remap" } };
+  await imageChart(r.layer, { geojson: SQUARE }, { fetch: r.fetch, zoom: 12, kind: "line", params: chartParams(r.layer) });
+  const calls = histCalls(r.fetch);
+  assert.equal(calls.length, 41);
+  assert.ok(calls.every((c) => JSON.parse(c.params.renderingRule).rasterFunction === "Remap" && c.params.time !== undefined));
+});
+
+test("a Sankey looks the catalog up once and asks for its period pairs together", async () => {
+  const periods = [1985, 1990, 1995, 2000, 2005, 2010, 2015, 2020, 2025].map((y) => [y, y]);
+  const s = yearlyService("sankeyfast");
+  const entry = await imageChart(s.layer, { geojson: SQUARE }, { fetch: s.fetch, zoom: 12, kind: "sankey", params: chartParams(s.layer), periods });
+  const queries = s.fetch.calls.filter((c) => c.base.endsWith("/query"));
+  assert.equal(queries.length, 1, queries.map((q) => q.params.where).join(" | "));
+  const calls = histCalls(s.fetch);
+  assert.equal(calls.length, periods.length - 1);
+  const pairs = calls.map((c) => JSON.parse(c.params.renderingRule)).map((r) => [r.rasterFunctionArguments.Raster.rasterFunctionArguments.Raster, r.rasterFunctionArguments.Raster2]);
+  assert.deepEqual(pairs.sort(), periods.slice(0, -1).map((p, i) => [`$${oidOf(p[0])}`, `$${oidOf(periods[i + 1][0])}`]).sort());
+  assert.ok(s.seen.most > 1 && s.seen.most <= 4, `pairs asked together, a few at a time: ${s.seen.most} at once`);
+  const [r] = entry.results(CTX);
+  assert.equal(r.kind, "sankey");
+  // the same Sankey as a catalog cut short at its record limit, asked year by year
+  const slow = yearlyService("sankeyslow", { cutShort: true });
+  const want = await imageChart(slow.layer, { geojson: SQUARE }, { fetch: slow.fetch, zoom: 12, kind: "sankey", params: chartParams(slow.layer), periods });
+  assert.ok(r.data.links.length > 0);
+  assert.deepEqual({ ...r.data, layerName: null }, { ...want.results(CTX)[0].data, layerName: null });
+});
+
+test("a Sankey period with no catalog image is named", async () => {
+  const s = yearlyService("sankeygap", { catalog: YEARS41.filter((y) => y !== 1995).map((y) => ({ objectid: oidOf(y), year: y })) });
+  await assert.rejects(
+    imageChart(s.layer, { geojson: SQUARE }, { fetch: s.fetch, zoom: 12, kind: "sankey", params: chartParams(s.layer), periods: [[1990, 1990], [1995, 1995], [2000, 2000]] }),
+    /sankeygap has no image for 1995\./
+  );
+});
+
+test("a catalog cut short at the service's record limit is looked up year by year, as before", async () => {
+  const s = yearlyService("cutshort", { cutShort: true });
+  const periods = [[1985, 1985], [2000, 2000], [2020, 2020]];
+  await imageChart(s.layer, { geojson: SQUARE }, { fetch: s.fetch, zoom: 12, kind: "sankey", params: chartParams(s.layer), periods });
+  const wheres = s.fetch.calls.filter((c) => c.base.endsWith("/query")).map((c) => c.params.where);
+  assert.deepEqual(wheres.filter((w) => w !== "1=1").sort(), ["year = 2000", "year = 2020"], "1985 came with the first page");
+});
+
+// ---- a feature layer drawn with class breaks ----
+const FEATURE_VALUES = [-5, 0, 0.5, 1, 2, 2.5, 3, 3, 10, 50, 99, 100, 150, null];
+function breaksLayer(name, { sqlExpressions = true, refuseExpressions = false } = {}) {
+  const url = `https://example.com/arcgis/rest/services/${name}/FeatureServer/0`;
+  const info = {
+    type: "Feature Layer",
+    objectIdField: "OBJECTID",
+    advancedQueryCapabilities: { supportsStatistics: true, supportsSqlExpression: sqlExpressions },
+    drawingInfo: {
+      renderer: {
+        type: "classBreaks",
+        field: "pop",
+        minValue: 0,
+        classBreakInfos: [100, 1, 3, 2, 10].map((m) => ({ classMaxValue: m, label: `to ${m}`, symbol: { type: "esriSFS", color: [m, 0, 0, 255] } })),
+      },
+    },
+  };
+  // pop > 2 AND pop <= 3, as the queries say it
+  const test1 = (cond, v) => {
+    const m = /^pop (>=|>) (\S+) AND pop <= (\S+)$/.exec(cond.trim());
+    if (!m) throw new Error("unexpected condition " + cond);
+    const lo = Number(m[2]);
+    return v !== null && (m[1] === ">=" ? v >= lo : v > lo) && v <= Number(m[3]);
+  };
+  const of = (cond, then) => FEATURE_VALUES.reduce((s, v) => s + (test1(cond, v) ? (then === "1" ? 1 : v) : 0), 0);
+  let inFlight = 0;
+  const seen = { most: 0 };
+  const fake = fakeFetch([
+    [url, info],
+    [url + "/query", (r) => {
+      const stats = JSON.parse(r.params.outStatistics);
+      if (stats.some((s) => /CASE/.test(s.onStatisticField))) {
+        if (refuseExpressions) return { error: { code: 400, message: "Unable to perform query.", details: [] } };
+        const attributes = {};
+        stats.forEach((s) => {
+          const m = /^CASE WHEN (.*) THEN (\S+) ELSE 0 END$/.exec(s.onStatisticField);
+          attributes[s.outStatisticFieldName] = of(m[1], m[2]);
+        });
+        return { features: [{ attributes }] };
+      }
+      const cond = /^\(1=1\) AND (.*)$/.exec(r.params.where)[1];
+      return { features: [{ attributes: { v: of(cond, stats[0].statisticType === "count" ? "1" : "pop") } }] };
+    }],
+  ]);
+  const fetch = async (u, init) => {
+    inFlight++;
+    seen.most = Math.max(seen.most, inFlight);
+    await new Promise((r) => setTimeout(r, 2));
+    try {
+      return await fake(u, init);
+    } finally {
+      inFlight--;
+    }
+  };
+  fetch.calls = fake.calls;
+  return { fetch, seen, layer: { id: name, name, kind: "esri.feature", item: url, viz: {} } };
+}
+const barOf = async (b) => (await featureChart(b.layer, { geojson: SQUARE }, { fetch: b.fetch, kind: "line", params: chartParams(b.layer) })).results(CTX)[0].data;
+const queryCalls = (b) => b.fetch.calls.filter((c) => c.base.endsWith("/query"));
+
+test("class breaks are counted in one request where the layer takes SQL expressions", async () => {
+  const one = breaksLayer("breaksone");
+  const got = await barOf(one);
+  assert.equal(queryCalls(one).length, 1);
+  const each = breaksLayer("breakseach", { sqlExpressions: false });
+  const want = await barOf(each);
+  assert.equal(queryCalls(each).length, 5);
+  assert.deepEqual(got.rows, want.rows);
+  assert.deepEqual(got.columns, want.columns);
+  // 0, 0.5, 1 | 2 | 2.5, 3, 3 | 10 | 50, 99, 100
+  assert.deepEqual(got.rows[0].values, [3, 1, 3, 1, 3]);
+});
+
+test("class breaks without SQL expressions go a few requests at a time", async () => {
+  const b = breaksLayer("breakscap", { sqlExpressions: false });
+  await barOf(b);
+  assert.ok(b.seen.most <= 4, `at most 4 at once, saw ${b.seen.most}`);
+});
+
+test("a layer that refuses the expressions is counted a break at a time, with the same chart", async () => {
+  const b = breaksLayer("breaksrefused", { refuseExpressions: true });
+  const got = await barOf(b);
+  assert.equal(queryCalls(b).length, 6);
+  assert.deepEqual(got.rows[0].values, [3, 1, 3, 1, 3]);
+});
+
+test("class breaks summed by a value field in one request", async () => {
+  const one = breaksLayer("breakssum");
+  one.layer.viz = { chartStatistic: "sum", chartValueField: "pop" };
+  const each = breaksLayer("breakssumeach", { sqlExpressions: false });
+  each.layer.viz = { chartStatistic: "sum", chartValueField: "pop" };
+  const [got, want] = [await barOf(one), await barOf(each)];
+  assert.equal(queryCalls(one).length, 1);
+  assert.deepEqual(got.rows, want.rows);
+  assert.deepEqual(got.rows[0].values, [1.5, 2, 8.5, 10, 249]);
 });

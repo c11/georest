@@ -1,0 +1,416 @@
+{
+ "conformsTo": [
+  "https://api.stacspec.org/v1.0.0/core",
+  "https://api.stacspec.org/v1.0.0/item-search",
+  "https://api.stacspec.org/v1.0.0/ogcapi-features",
+  "https://api.stacspec.org/v1.0.0/item-search#fields",
+  "https://api.stacspec.org/v1.0.0/item-search#features",
+  "https://api.stacspec.org/v1.0.0/item-search#query",
+  "https://api.stacspec.org/v1.0.0/item-search#sort",
+  "https://api.stacspec.org/v1.0.0/item-search#context",
+  "http://www.opengis.net/spec/ogcapi-features-1/1.0/conf/core",
+  "http://www.opengis.net/spec/ogcapi-features-1/1.0/conf/oas30",
+  "http://www.opengis.net/spec/ogcapi-features-1/1.0/conf/geojson",
+  "https://api.stacspec.org/v1.0.0/collection-search",
+  "https://api.stacspec.org/v1.0.0/collection-search#free-text",
+  "https://api.stacspec.org/v1.0.0/collection-search#sort",
+  "http://www.opengis.net/spec/ogcapi-common-1/1.0/conf/simple-query"
+ ],
+ "description": "This is the landing page for CMR-STAC. Each provider link contains a STAC endpoint.",
+ "id": "CMR-STAC",
+ "links": [
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac",
+   "rel": "self",
+   "title": "NASA CMR-STAC Root Catalog",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac",
+   "rel": "root",
+   "title": "NASA CMR-STAC Root Catalog",
+   "type": "application/json"
+  },
+  {
+   "href": "https://api.stacspec.org/v1.0.0-beta.1/openapi.yaml",
+   "rel": "service-desc",
+   "title": "OpenAPI Documentation",
+   "type": "application/yaml"
+  },
+  {
+   "href": "https://wiki.earthdata.nasa.gov/display/ED/CMR+SpatioTemporal+Asset+Catalog+%28CMR-STAC%29+Documentation",
+   "rel": "service-doc",
+   "title": "NASA CMR-STAC Documentation",
+   "type": "text/html"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/ESA",
+   "rel": "child",
+   "title": "ESA",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/GHRC",
+   "rel": "child",
+   "title": "GHRC",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/ECHO",
+   "rel": "child",
+   "title": "ECHO",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/ISRO",
+   "rel": "child",
+   "title": "ISRO",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/EDF_DEV04",
+   "rel": "child",
+   "title": "EDF_DEV04",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/ASF",
+   "rel": "child",
+   "title": "ASF",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/EUMETSAT",
+   "rel": "child",
+   "title": "EUMETSAT",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/CDDIS",
+   "rel": "child",
+   "title": "CDDIS",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/JAXA",
+   "rel": "child",
+   "title": "JAXA",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/AU_AADC",
+   "rel": "child",
+   "title": "AU_AADC",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/ECHO10_OPS",
+   "rel": "child",
+   "title": "ECHO10_OPS",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/LANCEAMSR2",
+   "rel": "child",
+   "title": "LANCEAMSR2",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/GESDISCCLD",
+   "rel": "child",
+   "title": "GESDISCCLD",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/GHRSSTCWIC",
+   "rel": "child",
+   "title": "GHRSSTCWIC",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/LARC_CLOUD",
+   "rel": "child",
+   "title": "LARC_CLOUD",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/LANCEMODIS",
+   "rel": "child",
+   "title": "LANCEMODIS",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/NSIDCV0",
+   "rel": "child",
+   "title": "NSIDCV0",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/NSIDC_ECS",
+   "rel": "child",
+   "title": "NSIDC_ECS",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/NCCS",
+   "rel": "child",
+   "title": "NCCS",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/OBPG",
+   "rel": "child",
+   "title": "OBPG",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/OMINRT",
+   "rel": "child",
+   "title": "OMINRT",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/USGS_LTA",
+   "rel": "child",
+   "title": "USGS_LTA",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/ASIPS",
+   "rel": "child",
+   "title": "ASIPS",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/NSIDC_CPRD",
+   "rel": "child",
+   "title": "NSIDC_CPRD",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/ORNL_CLOUD",
+   "rel": "child",
+   "title": "ORNL_CLOUD",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/FEDEO",
+   "rel": "child",
+   "title": "FEDEO",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/MLHUB",
+   "rel": "child",
+   "title": "MLHUB",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/LAADS",
+   "rel": "child",
+   "title": "LAADS",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/LARC_ASDC",
+   "rel": "child",
+   "title": "LARC_ASDC",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/LPDAAC_ECS",
+   "rel": "child",
+   "title": "LPDAAC_ECS",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/NOAA_NCEI",
+   "rel": "child",
+   "title": "NOAA_NCEI",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/OB_DAAC",
+   "rel": "child",
+   "title": "OB_DAAC",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/XYZ_PROV",
+   "rel": "child",
+   "title": "XYZ_PROV",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/GHRC_DAAC",
+   "rel": "child",
+   "title": "GHRC_DAAC",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/CSDA",
+   "rel": "child",
+   "title": "CSDA",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/NRSCC",
+   "rel": "child",
+   "title": "NRSCC",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/CEOS_EXTRA",
+   "rel": "child",
+   "title": "CEOS_EXTRA",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/AMD_KOPRI",
+   "rel": "child",
+   "title": "AMD_KOPRI",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/AMD_USAPDC",
+   "rel": "child",
+   "title": "AMD_USAPDC",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/LARC",
+   "rel": "child",
+   "title": "LARC",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/SCIOPS",
+   "rel": "child",
+   "title": "SCIOPS",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/USGS_EROS",
+   "rel": "child",
+   "title": "USGS_EROS",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/LPCUMULUS",
+   "rel": "child",
+   "title": "LPCUMULUS",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/MOPITT",
+   "rel": "child",
+   "title": "MOPITT",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/GHRC_CLOUD",
+   "rel": "child",
+   "title": "GHRC_CLOUD",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/LPCLOUD",
+   "rel": "child",
+   "title": "LPCLOUD",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/ORNL_DAAC",
+   "rel": "child",
+   "title": "ORNL_DAAC",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/CCMEO",
+   "rel": "child",
+   "title": "CCMEO",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/POCLOUD",
+   "rel": "child",
+   "title": "POCLOUD",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/PODAAC",
+   "rel": "child",
+   "title": "PODAAC",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/SEDAC",
+   "rel": "child",
+   "title": "SEDAC",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/GES_DISC",
+   "rel": "child",
+   "title": "GES_DISC",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/LM_FIRMS",
+   "rel": "child",
+   "title": "LM_FIRMS",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/ENVIDAT",
+   "rel": "child",
+   "title": "ENVIDAT",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/JM_PROV1",
+   "rel": "child",
+   "title": "JM_PROV1",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/TROPICSDPC",
+   "rel": "child",
+   "title": "TROPICSDPC",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/INPE",
+   "rel": "child",
+   "title": "INPE",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/ESDIS",
+   "rel": "child",
+   "title": "ESDIS",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/OB_CLOUD",
+   "rel": "child",
+   "title": "OB_CLOUD",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/USGS",
+   "rel": "child",
+   "title": "USGS",
+   "type": "application/json"
+  },
+  {
+   "href": "https://cmr.earthdata.nasa.gov/stac/ALL",
+   "rel": "child",
+   "title": "ALL",
+   "type": "application/json"
+  }
+ ],
+ "stac_version": "1.0.0",
+ "title": "NASA Common Metadata Repository CMR-STAC API",
+ "type": "Catalog"
+}

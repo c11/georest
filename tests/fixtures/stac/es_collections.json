@@ -1,0 +1,5846 @@
+{
+ "collections": [
+  {
+   "description": "Sentinel-2 Pre-Collection 1 Level-2A (baseline < 05.00), with data and metadata matching collection sentinel-2-c1-l2a",
+   "extent": {
+    "spatial": {
+     "bbox": [
+      [
+       -180,
+       -90,
+       180,
+       90
+      ]
+     ]
+    },
+    "temporal": {
+     "interval": [
+      [
+       "2015-06-27T10:25:31.456000Z",
+       null
+      ]
+     ]
+    }
+   },
+   "id": "sentinel-2-pre-c1-l2a",
+   "item_assets": {
+    "aot": {
+     "gsd": 20,
+     "proj:shape": [
+      5490,
+      5490
+     ],
+     "proj:transform": [
+      20,
+      0,
+      600000,
+      0,
+      -20,
+      4000000
+     ],
+     "raster:bands": [
+      {
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 0,
+       "scale": 0.001,
+       "spatial_resolution": 20
+      }
+     ],
+     "roles": [
+      "data"
+     ],
+     "title": "Aerosol optical thickness (AOT)",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "blue": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.49,
+       "common_name": "blue",
+       "full_width_half_max": 0.098,
+       "name": "B02"
+      }
+     ],
+     "gsd": 10,
+     "proj:shape": [
+      10980,
+      10980
+     ],
+     "proj:transform": [
+      10,
+      0,
+      600000,
+      0,
+      -10,
+      4000000
+     ],
+     "raster:bands": [
+      {
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": -0.1,
+       "scale": 0.0001,
+       "spatial_resolution": 10
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "Blue - 10m",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "cloud": {
+     "gsd": 20,
+     "proj:shape": [
+      5490,
+      5490
+     ],
+     "proj:transform": [
+      20,
+      0,
+      600000,
+      0,
+      -20,
+      4000000
+     ],
+     "raster:bands": [
+      {
+       "data_type": "uint8",
+       "nodata": 0,
+       "spatial_resolution": 20
+      }
+     ],
+     "roles": [
+      "data",
+      "cloud"
+     ],
+     "title": "Cloud Probabilities",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "coastal": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.443,
+       "common_name": "coastal",
+       "full_width_half_max": 0.027,
+       "name": "B01"
+      }
+     ],
+     "gsd": 60,
+     "proj:shape": [
+      1830,
+      1830
+     ],
+     "proj:transform": [
+      60,
+      0,
+      600000,
+      0,
+      -60,
+      4000000
+     ],
+     "raster:bands": [
+      {
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": -0.1,
+       "scale": 0.0001,
+       "spatial_resolution": 60
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "Coastal - 60m",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "granule_metadata": {
+     "roles": [
+      "metadata"
+     ],
+     "type": "application/xml"
+    },
+    "green": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.56,
+       "common_name": "green",
+       "full_width_half_max": 0.045,
+       "name": "B03"
+      }
+     ],
+     "gsd": 10,
+     "proj:shape": [
+      10980,
+      10980
+     ],
+     "proj:transform": [
+      10,
+      0,
+      600000,
+      0,
+      -10,
+      4000000
+     ],
+     "raster:bands": [
+      {
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": -0.1,
+       "scale": 0.0001,
+       "spatial_resolution": 10
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "Green - 10m",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "nir": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.842,
+       "common_name": "nir",
+       "full_width_half_max": 0.145,
+       "name": "B08"
+      }
+     ],
+     "gsd": 10,
+     "proj:shape": [
+      10980,
+      10980
+     ],
+     "proj:transform": [
+      10,
+      0,
+      600000,
+      0,
+      -10,
+      4000000
+     ],
+     "raster:bands": [
+      {
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": -0.1,
+       "scale": 0.0001,
+       "spatial_resolution": 10
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "NIR 1 - 10m",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "nir08": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.865,
+       "common_name": "nir08",
+       "full_width_half_max": 0.033,
+       "name": "B8A"
+      }
+     ],
+     "gsd": 20,
+     "proj:shape": [
+      5490,
+      5490
+     ],
+     "proj:transform": [
+      20,
+      0,
+      600000,
+      0,
+      -20,
+      4000000
+     ],
+     "raster:bands": [
+      {
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": -0.1,
+       "scale": 0.0001,
+       "spatial_resolution": 20
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "NIR 2 - 20m",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "nir09": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.945,
+       "common_name": "nir09",
+       "full_width_half_max": 0.026,
+       "name": "B09"
+      }
+     ],
+     "gsd": 60,
+     "proj:shape": [
+      1830,
+      1830
+     ],
+     "proj:transform": [
+      60,
+      0,
+      600000,
+      0,
+      -60,
+      4000000
+     ],
+     "raster:bands": [
+      {
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": -0.1,
+       "scale": 0.0001,
+       "spatial_resolution": 60
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "NIR 3 - 60m",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "preview": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.665,
+       "common_name": "red",
+       "full_width_half_max": 0.038,
+       "name": "B04"
+      },
+      {
+       "center_wavelength": 0.56,
+       "common_name": "green",
+       "full_width_half_max": 0.045,
+       "name": "B03"
+      },
+      {
+       "center_wavelength": 0.49,
+       "common_name": "blue",
+       "full_width_half_max": 0.098,
+       "name": "B02"
+      }
+     ],
+     "roles": [
+      "overview"
+     ],
+     "title": "True color preview",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "product_metadata": {
+     "roles": [
+      "metadata"
+     ],
+     "type": "application/xml"
+    },
+    "red": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.665,
+       "common_name": "red",
+       "full_width_half_max": 0.038,
+       "name": "B04"
+      }
+     ],
+     "gsd": 10,
+     "proj:shape": [
+      10980,
+      10980
+     ],
+     "proj:transform": [
+      10,
+      0,
+      600000,
+      0,
+      -10,
+      4000000
+     ],
+     "raster:bands": [
+      {
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": -0.1,
+       "scale": 0.0001,
+       "spatial_resolution": 10
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "Red - 10m",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "rededge1": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.704,
+       "common_name": "rededge",
+       "full_width_half_max": 0.019,
+       "name": "B05"
+      }
+     ],
+     "gsd": 20,
+     "proj:shape": [
+      5490,
+      5490
+     ],
+     "proj:transform": [
+      20,
+      0,
+      600000,
+      0,
+      -20,
+      4000000
+     ],
+     "raster:bands": [
+      {
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": -0.1,
+       "scale": 0.0001,
+       "spatial_resolution": 20
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "Red Edge 1 - 20m",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "rededge2": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.74,
+       "common_name": "rededge",
+       "full_width_half_max": 0.018,
+       "name": "B06"
+      }
+     ],
+     "gsd": 20,
+     "proj:shape": [
+      5490,
+      5490
+     ],
+     "proj:transform": [
+      20,
+      0,
+      600000,
+      0,
+      -20,
+      4000000
+     ],
+     "raster:bands": [
+      {
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": -0.1,
+       "scale": 0.0001,
+       "spatial_resolution": 20
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "Red Edge 2 - 20m",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "rededge3": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.783,
+       "common_name": "rededge",
+       "full_width_half_max": 0.028,
+       "name": "B07"
+      }
+     ],
+     "gsd": 20,
+     "proj:shape": [
+      5490,
+      5490
+     ],
+     "proj:transform": [
+      20,
+      0,
+      600000,
+      0,
+      -20,
+      4000000
+     ],
+     "raster:bands": [
+      {
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": -0.1,
+       "scale": 0.0001,
+       "spatial_resolution": 20
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "Red Edge 3 - 20m",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "scl": {
+     "gsd": 20,
+     "proj:shape": [
+      5490,
+      5490
+     ],
+     "proj:transform": [
+      20,
+      0,
+      600000,
+      0,
+      -20,
+      4000000
+     ],
+     "raster:bands": [
+      {
+       "data_type": "uint8",
+       "nodata": 0,
+       "spatial_resolution": 20
+      }
+     ],
+     "roles": [
+      "data"
+     ],
+     "title": "Scene classification map (SCL)",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "snow": {
+     "proj:shape": [
+      5490,
+      5490
+     ],
+     "proj:transform": [
+      20,
+      0,
+      600000,
+      0,
+      -20,
+      4000000
+     ],
+     "raster:bands": [
+      {
+       "data_type": "uint8",
+       "nodata": 0,
+       "spatial_resolution": 20
+      }
+     ],
+     "roles": [
+      "data",
+      "snow-ice"
+     ],
+     "title": "Snow Probabilities",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "swir16": {
+     "eo:bands": [
+      {
+       "center_wavelength": 1.61,
+       "common_name": "swir16",
+       "full_width_half_max": 0.143,
+       "name": "B11"
+      }
+     ],
+     "gsd": 20,
+     "proj:shape": [
+      5490,
+      5490
+     ],
+     "proj:transform": [
+      20,
+      0,
+      600000,
+      0,
+      -20,
+      4000000
+     ],
+     "raster:bands": [
+      {
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": -0.1,
+       "scale": 0.0001,
+       "spatial_resolution": 20
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "SWIR 1.6\u03bcm - 20m",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "swir22": {
+     "eo:bands": [
+      {
+       "center_wavelength": 2.19,
+       "common_name": "swir22",
+       "full_width_half_max": 0.242,
+       "name": "B12"
+      }
+     ],
+     "gsd": 20,
+     "proj:shape": [
+      5490,
+      5490
+     ],
+     "proj:transform": [
+      20,
+      0,
+      600000,
+      0,
+      -20,
+      4000000
+     ],
+     "raster:bands": [
+      {
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": -0.1,
+       "scale": 0.0001,
+       "spatial_resolution": 20
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "SWIR 2.2\u03bcm - 20m",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "thumbnail": {
+     "roles": [
+      "thumbnail"
+     ],
+     "title": "Thumbnail of preview image",
+     "type": "image/jpeg"
+    },
+    "tileinfo_metadata": {
+     "roles": [
+      "metadata"
+     ],
+     "type": "application/json"
+    },
+    "visual": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.665,
+       "common_name": "red",
+       "full_width_half_max": 0.038,
+       "name": "B04"
+      },
+      {
+       "center_wavelength": 0.56,
+       "common_name": "green",
+       "full_width_half_max": 0.045,
+       "name": "B03"
+      },
+      {
+       "center_wavelength": 0.49,
+       "common_name": "blue",
+       "full_width_half_max": 0.098,
+       "name": "B02"
+      }
+     ],
+     "gsd": 10,
+     "proj:shape": [
+      10980,
+      10980
+     ],
+     "proj:transform": [
+      10,
+      0,
+      600000,
+      0,
+      -10,
+      4000000
+     ],
+     "raster:bands": [
+      {
+       "data_type": "uint8",
+       "nodata": 0,
+       "spatial_resolution": 10
+      },
+      {
+       "data_type": "uint8",
+       "nodata": 0,
+       "spatial_resolution": 10
+      },
+      {
+       "data_type": "uint8",
+       "nodata": 0,
+       "spatial_resolution": 10
+      }
+     ],
+     "roles": [
+      "visual"
+     ],
+     "title": "True color image",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "wvp": {
+     "gsd": 20,
+     "proj:shape": [
+      5490,
+      5490
+     ],
+     "proj:transform": [
+      20,
+      0,
+      600000,
+      0,
+      -20,
+      4000000
+     ],
+     "raster:bands": [
+      {
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 0,
+       "scale": 0.001,
+       "spatial_resolution": 20,
+       "unit": "cm"
+      }
+     ],
+     "roles": [
+      "data"
+     ],
+     "title": "Water Vapour (WVP)",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    }
+   },
+   "keywords": [
+    "sentinel",
+    "earth observation",
+    "esa"
+   ],
+   "license": "proprietary",
+   "links": [
+    {
+     "href": "https://earth-search.aws.element84.com/v1/collections/sentinel-2-pre-c1-l2a",
+     "rel": "self",
+     "type": "application/json"
+    },
+    {
+     "href": "https://doi.org/10.5270/S2_-742ikth",
+     "rel": "cite-as",
+     "title": "Copernicus Sentinel-2 MSI Level-2A (L2A) Bottom-of-Atmosphere Radiance"
+    },
+    {
+     "href": "https://sentinel.esa.int/documents/247904/690755/Sentinel_Data_Legal_Notice",
+     "rel": "license",
+     "title": "proprietary"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1",
+     "rel": "parent",
+     "type": "application/json"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1",
+     "rel": "root",
+     "type": "application/json"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1/collections/sentinel-2-pre-c1-l2a/items",
+     "rel": "items",
+     "type": "application/geo+json"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1/collections/sentinel-2-pre-c1-l2a/queryables",
+     "rel": "http://www.opengis.net/def/rel/ogc/1.0/queryables",
+     "type": "application/schema+json"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1/collections/sentinel-2-pre-c1-l2a/aggregate",
+     "method": "GET",
+     "rel": "aggregate",
+     "type": "application/json"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1/collections/sentinel-2-pre-c1-l2a/aggregations",
+     "rel": "aggregations",
+     "type": "application/json"
+    }
+   ],
+   "providers": [
+    {
+     "name": "ESA",
+     "roles": [
+      "producer"
+     ],
+     "url": "https://earth.esa.int/web/guest/home"
+    },
+    {
+     "name": "Sinergise",
+     "roles": [
+      "processor"
+     ],
+     "url": "https://registry.opendata.aws/sentinel-2/"
+    },
+    {
+     "name": "AWS",
+     "roles": [
+      "host"
+     ],
+     "url": "http://sentinel-pds.s3-website.eu-central-1.amazonaws.com/"
+    },
+    {
+     "name": "Element 84",
+     "roles": [
+      "processor"
+     ],
+     "url": "https://element84.com"
+    }
+   ],
+   "stac_extensions": [
+    "https://stac-extensions.github.io/item-assets/v1.0.0/schema.json",
+    "https://stac-extensions.github.io/view/v1.0.0/schema.json",
+    "https://stac-extensions.github.io/scientific/v1.0.0/schema.json",
+    "https://stac-extensions.github.io/raster/v1.1.0/schema.json",
+    "https://stac-extensions.github.io/eo/v1.0.0/schema.json"
+   ],
+   "stac_version": "1.0.0",
+   "summaries": {
+    "constellation": [
+     "sentinel-2"
+    ],
+    "eo:bands": [
+     {
+      "center_wavelength": 0.443,
+      "common_name": "coastal",
+      "description": "Coastal aerosol (band 1)",
+      "full_width_half_max": 0.027,
+      "name": "coastal"
+     },
+     {
+      "center_wavelength": 0.49,
+      "common_name": "blue",
+      "description": "Blue (band 2)",
+      "full_width_half_max": 0.098,
+      "name": "blue"
+     },
+     {
+      "center_wavelength": 0.56,
+      "common_name": "green",
+      "description": "Green (band 3)",
+      "full_width_half_max": 0.045,
+      "name": "green"
+     },
+     {
+      "center_wavelength": 0.665,
+      "common_name": "red",
+      "description": "Red (band 4)",
+      "full_width_half_max": 0.038,
+      "name": "red"
+     },
+     {
+      "center_wavelength": 0.704,
+      "common_name": "rededge",
+      "description": "Red edge 1 (band 5)",
+      "full_width_half_max": 0.019,
+      "name": "rededge1"
+     },
+     {
+      "center_wavelength": 0.74,
+      "common_name": "rededge",
+      "description": "Red edge 2 (band 6)",
+      "full_width_half_max": 0.018,
+      "name": "rededge2"
+     },
+     {
+      "center_wavelength": 0.783,
+      "common_name": "rededge",
+      "description": "Red edge 3 (band 7)",
+      "full_width_half_max": 0.028,
+      "name": "rededge3"
+     },
+     {
+      "center_wavelength": 0.842,
+      "common_name": "nir",
+      "description": "NIR 1 (band 8)",
+      "full_width_half_max": 0.145,
+      "name": "nir"
+     },
+     {
+      "center_wavelength": 0.865,
+      "common_name": "nir08",
+      "description": "NIR 2 (band 8A)",
+      "full_width_half_max": 0.033,
+      "name": "nir08"
+     },
+     {
+      "center_wavelength": 0.945,
+      "common_name": "nir09",
+      "description": "NIR 3 (band 9)",
+      "full_width_half_max": 0.026,
+      "name": "nir09"
+     },
+     {
+      "center_wavelength": 1.3735,
+      "common_name": "cirrus",
+      "description": "Cirrus (band 10)",
+      "full_width_half_max": 0.075,
+      "name": "cirrus"
+     },
+     {
+      "center_wavelength": 1.61,
+      "common_name": "swir16",
+      "description": "SWIR 1 (band 11)",
+      "full_width_half_max": 0.143,
+      "name": "swir16"
+     },
+     {
+      "center_wavelength": 2.19,
+      "common_name": "swir22",
+      "description": "SWIR 2 (band 12)",
+      "full_width_half_max": 0.242,
+      "name": "swir22"
+     }
+    ],
+    "gsd": [
+     10,
+     20,
+     60
+    ],
+    "instruments": [
+     "msi"
+    ],
+    "platform": [
+     "sentinel-2a",
+     "sentinel-2b"
+    ],
+    "sci:doi": [
+     "10.5270/s2_-znk9xsj"
+    ],
+    "view:off_nadir": [
+     0
+    ]
+   },
+   "title": "Sentinel-2 Pre-Collection 1 Level-2A ",
+   "type": "Collection"
+  },
+  {
+   "description": "The Copernicus DEM is a Digital Surface Model (DSM) which represents the surface of the Earth including buildings, infrastructure and vegetation. GLO-30 Public provides limited worldwide coverage at 30 meters because a small subset of tiles covering specific countries are not yet released to the public by the Copernicus Programme.",
+   "extent": {
+    "spatial": {
+     "bbox": [
+      [
+       -180,
+       -90,
+       180,
+       90
+      ]
+     ]
+    },
+    "temporal": {
+     "interval": [
+      [
+       "2021-04-22T00:00:00Z",
+       "2021-04-22T00:00:00Z"
+      ]
+     ]
+    }
+   },
+   "id": "cop-dem-glo-30",
+   "item_assets": {
+    "data": {
+     "raster:bands": [
+      {
+       "data_type": "float32",
+       "sampling": "point",
+       "spatial_resolution": 30,
+       "unit": "meter"
+      }
+     ],
+     "roles": [
+      "data"
+     ],
+     "title": "Data",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    }
+   },
+   "keywords": [
+    "Copernicus",
+    "DEM",
+    "DSM",
+    "Elevation"
+   ],
+   "license": "proprietary",
+   "links": [
+    {
+     "href": "https://earth-search.aws.element84.com/v1/collections/cop-dem-glo-30",
+     "rel": "self",
+     "type": "application/json"
+    },
+    {
+     "href": "https://spacedata.copernicus.eu/documents/20126/0/CSCDA_ESA_Mission-specific+Annex.pdf",
+     "rel": "license",
+     "title": "Copernicus DEM License"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1",
+     "rel": "parent",
+     "type": "application/json"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1",
+     "rel": "root",
+     "type": "application/json"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1/collections/cop-dem-glo-30/items",
+     "rel": "items",
+     "type": "application/geo+json"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1/collections/cop-dem-glo-30/queryables",
+     "rel": "http://www.opengis.net/def/rel/ogc/1.0/queryables",
+     "type": "application/schema+json"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1/collections/cop-dem-glo-30/aggregate",
+     "method": "GET",
+     "rel": "aggregate",
+     "type": "application/json"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1/collections/cop-dem-glo-30/aggregations",
+     "rel": "aggregations",
+     "type": "application/json"
+    }
+   ],
+   "providers": [
+    {
+     "name": "European Space Agency",
+     "roles": [
+      "licensor"
+     ],
+     "url": "https://spacedata.copernicus.eu/documents/20123/121286/CSCDA_ESA_Mission-specific+Annex_31_Oct_22.pdf"
+    },
+    {
+     "name": "Sinergise",
+     "roles": [
+      "producer",
+      "processor"
+     ],
+     "url": "https://registry.opendata.aws/copernicus-dem/"
+    },
+    {
+     "name": "OpenTopography",
+     "roles": [
+      "host"
+     ],
+     "url": "https://doi.org/10.5069/G9028PQB"
+    },
+    {
+     "name": "AWS",
+     "roles": [
+      "host"
+     ],
+     "url": "https://registry.opendata.aws/sentinel-1"
+    },
+    {
+     "name": "Element 84",
+     "roles": [
+      "processor"
+     ],
+     "url": "https://element84.com"
+    }
+   ],
+   "stac_extensions": [
+    "https://stac-extensions.github.io/item-assets/v1.0.0/schema.json"
+   ],
+   "stac_version": "1.0.0",
+   "summaries": {
+    "gsd": [
+     30
+    ],
+    "platform": [
+     "tandem-x"
+    ],
+    "proj:epsg": [
+     4326
+    ],
+    "storage:platform": [
+     "AWS"
+    ],
+    "storage:region": [
+     "eu-central-1"
+    ],
+    "storage:requester_pays": [
+     false
+    ]
+   },
+   "title": "Copernicus DEM GLO-30",
+   "type": "Collection"
+  },
+  {
+   "description": "The [National Agriculture Imagery Program](https://www.fsa.usda.gov/programs-and-services/aerial-photography/imagery-programs/naip-imagery/) (NAIP) provides U.S.-wide, high-resolution aerial imagery, with four spectral bands (R, G, B, IR).  NAIP is administered by the [Aerial Field Photography Office](https://www.fsa.usda.gov/programs-and-services/aerial-photography/) (AFPO) within the [US Department of Agriculture](https://www.usda.gov/) (USDA).  Data are captured at least once every three years for each state.  This dataset represents NAIP data from 2010-present, in [cloud-optimized GeoTIFF](https://www.cogeo.org/) format.\n",
+   "extent": {
+    "spatial": {
+     "bbox": [
+      [
+       -160,
+       17,
+       -67,
+       50
+      ]
+     ]
+    },
+    "temporal": {
+     "interval": [
+      [
+       "2010-01-01T00:00:00Z",
+       "2022-12-31T00:00:00Z"
+      ]
+     ]
+    }
+   },
+   "id": "naip",
+   "item_assets": {
+    "image": {
+     "eo:bands": [
+      {
+       "common_name": "red",
+       "name": "Red"
+      },
+      {
+       "common_name": "green",
+       "name": "Green"
+      },
+      {
+       "common_name": "blue",
+       "name": "Blue"
+      },
+      {
+       "common_name": "nir",
+       "description": "near-infrared",
+       "name": "NIR"
+      }
+     ],
+     "roles": [
+      "data"
+     ],
+     "title": "RGBIR COG tile",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "metadata": {
+     "roles": [
+      "metadata"
+     ],
+     "title": "FGDC Metdata",
+     "type": "text/plain"
+    }
+   },
+   "keywords": [
+    "NAIP",
+    "Aerial",
+    "Imagery",
+    "USDA",
+    "AFPO",
+    "Agriculture",
+    "United States"
+   ],
+   "license": "proprietary",
+   "links": [
+    {
+     "href": "https://earth-search.aws.element84.com/v1/collections/naip",
+     "rel": "self",
+     "type": "application/json"
+    },
+    {
+     "href": "https://www.fsa.usda.gov/help/policies-and-links/",
+     "rel": "license",
+     "title": "Public Domain",
+     "type": "text/html"
+    },
+    {
+     "href": "https://doi.org/10.5066/F7QN651G",
+     "rel": "cite-as",
+     "title": "NAIP Overview",
+     "type": "text/html"
+    },
+    {
+     "href": "https://doi.org/10.14358/PERS.83.10.737",
+     "rel": "cite-as",
+     "title": "Publication",
+     "type": "text/html"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1",
+     "rel": "parent",
+     "type": "application/json"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1",
+     "rel": "root",
+     "type": "application/json"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1/collections/naip/items",
+     "rel": "items",
+     "type": "application/geo+json"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1/collections/naip/queryables",
+     "rel": "http://www.opengis.net/def/rel/ogc/1.0/queryables",
+     "type": "application/schema+json"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1/collections/naip/aggregate",
+     "method": "GET",
+     "rel": "aggregate",
+     "type": "application/json"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1/collections/naip/aggregations",
+     "rel": "aggregations",
+     "type": "application/json"
+    }
+   ],
+   "providers": [
+    {
+     "name": "USDA Farm Service Agency",
+     "roles": [
+      "producer",
+      "licensor"
+     ],
+     "url": "https://www.fsa.usda.gov/programs-and-services/aerial-photography/imagery-programs/naip-imagery/"
+    },
+    {
+     "name": "Esri",
+     "roles": [
+      "processor"
+     ],
+     "url": "https://www.esri.com"
+    },
+    {
+     "name": "AWS",
+     "roles": [
+      "host"
+     ],
+     "url": "https://registry.opendata.aws/naip"
+    },
+    {
+     "name": "Element 84",
+     "roles": [
+      "processor"
+     ],
+     "url": "https://element84.com"
+    }
+   ],
+   "sci:doi": "10.5066/F7QN651G",
+   "sci:publications": [
+    {
+     "citation": "Maxwell, A. E., Warner, T. A., Vanderbilt, B. C., &amp; Ramezan, C. A. (2017). Land cover classification and feature extraction from National Agriculture Imagery Program (NAIP) orthoimagery: A Review. Photogrammetric Engineering &amp; Remote Sensing, 83(11), 737-747. https://doi.org/10.14358/pers.83.10.737",
+     "doi": "10.14358/PERS.83.10.737"
+    }
+   ],
+   "stac_extensions": [
+    "https://stac-extensions.github.io/item-assets/v1.0.0/schema.json",
+    "https://stac-extensions.github.io/scientific/v1.0.0/schema.json"
+   ],
+   "stac_version": "1.0.0",
+   "summaries": {
+    "eo:bands": [
+     {
+      "common_name": "red",
+      "description": "visible red",
+      "name": "Red"
+     },
+     {
+      "common_name": "green",
+      "description": "visible green",
+      "name": "Green"
+     },
+     {
+      "common_name": "blue",
+      "description": "visible blue",
+      "name": "Blue"
+     },
+     {
+      "common_name": "nir",
+      "description": "near-infrared",
+      "name": "NIR"
+     }
+    ],
+    "gsd": [
+     0.6,
+     1
+    ]
+   },
+   "title": "NAIP: National Agriculture Imagery Program",
+   "type": "Collection"
+  },
+  {
+   "description": "The Copernicus DEM is a Digital Surface Model (DSM) which represents the surface of the Earth including buildings, infrastructure and vegetation. GLO-90 provides worldwide coverage at 90 meters.",
+   "extent": {
+    "spatial": {
+     "bbox": [
+      [
+       -180,
+       -90,
+       180,
+       90
+      ]
+     ]
+    },
+    "temporal": {
+     "interval": [
+      [
+       "2021-04-22T00:00:00Z",
+       "2021-04-22T00:00:00Z"
+      ]
+     ]
+    }
+   },
+   "id": "cop-dem-glo-90",
+   "item_assets": {
+    "data": {
+     "raster:bands": [
+      {
+       "data_type": "float32",
+       "sampling": "point",
+       "spatial_resolution": 30,
+       "unit": "meter"
+      }
+     ],
+     "roles": [
+      "data"
+     ],
+     "title": "Data",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    }
+   },
+   "keywords": [
+    "Copernicus",
+    "DEM",
+    "Elevation"
+   ],
+   "license": "proprietary",
+   "links": [
+    {
+     "href": "https://earth-search.aws.element84.com/v1/collections/cop-dem-glo-90",
+     "rel": "self",
+     "type": "application/json"
+    },
+    {
+     "href": "https://spacedata.copernicus.eu/documents/20123/121286/CSCDA_ESA_Mission-specific+Annex_31_Oct_22.pdf",
+     "rel": "license",
+     "title": "Copernicus DEM License"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1",
+     "rel": "parent",
+     "type": "application/json"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1",
+     "rel": "root",
+     "type": "application/json"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1/collections/cop-dem-glo-90/items",
+     "rel": "items",
+     "type": "application/geo+json"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1/collections/cop-dem-glo-90/queryables",
+     "rel": "http://www.opengis.net/def/rel/ogc/1.0/queryables",
+     "type": "application/schema+json"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1/collections/cop-dem-glo-90/aggregate",
+     "method": "GET",
+     "rel": "aggregate",
+     "type": "application/json"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1/collections/cop-dem-glo-90/aggregations",
+     "rel": "aggregations",
+     "type": "application/json"
+    }
+   ],
+   "providers": [
+    {
+     "name": "European Space Agency",
+     "roles": [
+      "licensor"
+     ],
+     "url": "https://spacedata.copernicus.eu/documents/20126/0/CSCDA_ESA_Mission-specific+Annex.pdf"
+    },
+    {
+     "name": "Sinergise",
+     "roles": [
+      "producer",
+      "processor"
+     ],
+     "url": "https://registry.opendata.aws/copernicus-dem/"
+    },
+    {
+     "name": "OpenTopography",
+     "roles": [
+      "host"
+     ],
+     "url": "https://doi.org/10.5069/G9028PQB"
+    },
+    {
+     "name": "AWS",
+     "roles": [
+      "host"
+     ],
+     "url": "https://registry.opendata.aws/sentinel-1"
+    },
+    {
+     "name": "Element 84",
+     "roles": [
+      "processor"
+     ],
+     "url": "https://element84.com"
+    }
+   ],
+   "stac_extensions": [
+    "https://stac-extensions.github.io/item-assets/v1.0.0/schema.json"
+   ],
+   "stac_version": "1.0.0",
+   "summaries": {
+    "gsd": [
+     90
+    ],
+    "platform": [
+     "tandem-x"
+    ],
+    "proj:epsg": [
+     4326
+    ],
+    "storage:platform": [
+     "AWS"
+    ],
+    "storage:region": [
+     "eu-central-1"
+    ],
+    "storage:requester_pays": [
+     false
+    ]
+   },
+   "title": "Copernicus DEM GLO-90",
+   "type": "Collection"
+  },
+  {
+   "description": "Atmospherically corrected global Landsat Collection 2 Level-2 data from the Thematic Mapper (TM) onboard Landsat 4 and 5, the Enhanced Thematic Mapper Plus (ETM+) onboard Landsat 7, and the Operational Land Imager (OLI) and Thermal Infrared Sensor (TIRS) onboard Landsat 8 and 9.",
+   "extent": {
+    "spatial": {
+     "bbox": [
+      [
+       -180,
+       -90,
+       180,
+       90
+      ]
+     ]
+    },
+    "temporal": {
+     "interval": [
+      [
+       "1982-08-22T00:00:00Z",
+       null
+      ]
+     ]
+    }
+   },
+   "id": "landsat-c2-l2",
+   "item_assets": {
+    "ang": {
+     "description": "Collection 2 Level-1 Angle Coefficients File",
+     "roles": [
+      "metadata"
+     ],
+     "title": "Angle Coefficients File",
+     "type": "text/plain"
+    },
+    "atmos_opacity": {
+     "description": "Collection 2 Level-2 Atmospheric Opacity Band Surface Reflectance Product",
+     "raster:bands": [
+      {
+       "data_type": "int16",
+       "nodata": -9999,
+       "scale": 0.001,
+       "spatial_resolution": 30
+      }
+     ],
+     "roles": [
+      "data"
+     ],
+     "title": "Atmospheric Opacity Band",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "atran": {
+     "description": "Collection 2 Level-2 Atmospheric Transmittance Band Surface Temperature Product",
+     "raster:bands": [
+      {
+       "data_type": "int16",
+       "nodata": -9999,
+       "scale": 0.0001,
+       "spatial_resolution": 30
+      }
+     ],
+     "roles": [
+      "data"
+     ],
+     "title": "Atmospheric Transmittance Band",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "blue": {
+     "description": "Collection 2 Level-2 Blue Band Surface Reflectance",
+     "raster:bands": [
+      {
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": -0.2,
+       "scale": 2.75e-05,
+       "spatial_resolution": 30
+      }
+     ],
+     "roles": [
+      "reflectance"
+     ],
+     "title": "Blue Band",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "cdist": {
+     "description": "Collection 2 Level-2 Cloud Distance Band Surface Temperature Product",
+     "raster:bands": [
+      {
+       "data_type": "int16",
+       "nodata": -9999,
+       "scale": 0.01,
+       "spatial_resolution": 30,
+       "unit": "kilometer"
+      }
+     ],
+     "roles": [
+      "data"
+     ],
+     "title": "Cloud Distance Band",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "cloud_qa": {
+     "description": "Collection 2 Level-2 Cloud Quality Assessment Band Surface Reflectance Product",
+     "raster:bands": [
+      {
+       "data_type": "uint8",
+       "spatial_resolution": 30,
+       "unit": "bit index"
+      }
+     ],
+     "roles": [
+      "cloud",
+      "cloud-shadow",
+      "snow-ice",
+      "water-mask"
+     ],
+     "title": "Cloud Quality Assessment Band",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "coastal": {
+     "description": "Collection 2 Level-2 Coastal/Aerosol Band Surface Reflectance",
+     "raster:bands": [
+      {
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": -0.2,
+       "scale": 2.75e-05,
+       "spatial_resolution": 30
+      }
+     ],
+     "roles": [
+      "reflectance"
+     ],
+     "title": "Coastal/Aerosol Band",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "drad": {
+     "description": "Collection 2 Level-2 Downwelled Radiance Band Surface Temperature Product",
+     "raster:bands": [
+      {
+       "data_type": "int16",
+       "nodata": -9999,
+       "scale": 0.001,
+       "spatial_resolution": 30,
+       "unit": "watt/steradian/square_meter/micrometer"
+      }
+     ],
+     "roles": [
+      "data"
+     ],
+     "title": "Downwelled Radiance Band",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "emis": {
+     "description": "Collection 2 Level-2 Emissivity Band Surface Temperature Product",
+     "raster:bands": [
+      {
+       "data_type": "int16",
+       "nodata": -9999,
+       "scale": 0.0001,
+       "spatial_resolution": 30
+      }
+     ],
+     "roles": [
+      "data",
+      "emissivity"
+     ],
+     "title": "Emissivity Band",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "emsd": {
+     "description": "Collection 2 Level-2 Emissivity Standard Deviation Band Surface Temperature Product",
+     "raster:bands": [
+      {
+       "data_type": "int16",
+       "nodata": -9999,
+       "scale": 0.0001,
+       "spatial_resolution": 30
+      }
+     ],
+     "roles": [
+      "data",
+      "emissivity"
+     ],
+     "title": "Emissivity Standard Deviation Band",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "green": {
+     "description": "Collection 2 Level-2 Green Band Surface Reflectance",
+     "raster:bands": [
+      {
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": -0.2,
+       "scale": 2.75e-05,
+       "spatial_resolution": 30
+      }
+     ],
+     "roles": [
+      "reflectance"
+     ],
+     "title": "Green Band",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "lwir": {
+     "description": "Collection 2 Level-2 Thermal Infrared Band Surface Temperature",
+     "raster:bands": [
+      {
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 149,
+       "scale": 0.00341802,
+       "spatial_resolution": 30,
+       "unit": "kelvin"
+      }
+     ],
+     "roles": [
+      "temperature"
+     ],
+     "title": "Surface Temperature Band",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "lwir11": {
+     "description": "Collection 2 Level-2 Thermal Infrared Band Surface Temperature",
+     "raster:bands": [
+      {
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 149,
+       "scale": 0.00341802,
+       "spatial_resolution": 30,
+       "unit": "kelvin"
+      }
+     ],
+     "roles": [
+      "temperature"
+     ],
+     "title": "Surface Temperature Band",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "mtl.json": {
+     "description": "Collection 2 Level-2 Product Metadata File (json)",
+     "roles": [
+      "metadata"
+     ],
+     "title": "Product Metadata File (json)",
+     "type": "application/json"
+    },
+    "mtl.txt": {
+     "description": "Collection 2 Level-2 Product Metadata File (txt)",
+     "roles": [
+      "metadata"
+     ],
+     "title": "Product Metadata File (txt)",
+     "type": "text/plain"
+    },
+    "mtl.xml": {
+     "description": "Collection 2 Level-2 Product Metadata File (xml)",
+     "roles": [
+      "metadata"
+     ],
+     "title": "Product Metadata File (xml)",
+     "type": "application/xml"
+    },
+    "nir08": {
+     "description": "Collection 2 Level-2 Near Infrared Band 0.8 Surface Reflectance",
+     "raster:bands": [
+      {
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": -0.2,
+       "scale": 2.75e-05,
+       "spatial_resolution": 30
+      }
+     ],
+     "roles": [
+      "reflectance"
+     ],
+     "title": "Near Infrared Band 0.8",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "qa": {
+     "description": "Collection 2 Level-2 Quality Assessment Band Surface Temperature Product",
+     "raster:bands": [
+      {
+       "data_type": "int16",
+       "nodata": -9999,
+       "scale": 0.01,
+       "spatial_resolution": 30,
+       "unit": "kelvin"
+      }
+     ],
+     "roles": [
+      "data"
+     ],
+     "title": "Surface Temperature Quality Assessment Band",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "qa_aerosol": {
+     "description": "Collection 2 Level-2 Aerosol Quality Assessment Band Surface Reflectance Product",
+     "raster:bands": [
+      {
+       "data_type": "uint8",
+       "nodata": 1,
+       "spatial_resolution": 30,
+       "unit": "bit index"
+      }
+     ],
+     "roles": [
+      "data-mask",
+      "water-mask"
+     ],
+     "title": "Aerosol Quality Assessment Band",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "qa_pixel": {
+     "description": "Collection 2 Level-1 Pixel Quality Assessment Band",
+     "raster:bands": [
+      {
+       "data_type": "uint16",
+       "nodata": 1,
+       "spatial_resolution": 30,
+       "unit": "bit index"
+      }
+     ],
+     "roles": [
+      "cloud",
+      "cloud-shadow",
+      "snow-ice",
+      "water-mask"
+     ],
+     "title": "Pixel Quality Assessment Band",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "qa_radsat": {
+     "description": "Collection 2 Level-1 Radiometric Saturation Quality Assessment Band",
+     "raster:bands": [
+      {
+       "data_type": "uint16",
+       "spatial_resolution": 30,
+       "unit": "bit index"
+      }
+     ],
+     "roles": [
+      "saturation"
+     ],
+     "title": "Radiometric Saturation Quality Assessment Band",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "red": {
+     "description": "Collection 2 Level-2 Red Band Surface Reflectance",
+     "raster:bands": [
+      {
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": -0.2,
+       "scale": 2.75e-05,
+       "spatial_resolution": 30
+      }
+     ],
+     "roles": [
+      "reflectance"
+     ],
+     "title": "Red Band",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "reduced_resolution_browse": {
+     "roles": [
+      "overview"
+     ],
+     "title": "Reduced resolution browse image",
+     "type": "image/jpeg"
+    },
+    "swir16": {
+     "description": "Collection 2 Level-2 Short-wave Infrared Band 1.6 Surface Reflectance",
+     "raster:bands": [
+      {
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": -0.2,
+       "scale": 2.75e-05,
+       "spatial_resolution": 30
+      }
+     ],
+     "roles": [
+      "reflectance"
+     ],
+     "title": "Short-wave Infrared Band 1.6",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "swir22": {
+     "description": "Collection 2 Level-2 Short-wave Infrared Band 2.2 Surface Reflectance",
+     "raster:bands": [
+      {
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": -0.2,
+       "scale": 2.75e-05,
+       "spatial_resolution": 30
+      }
+     ],
+     "roles": [
+      "reflectance"
+     ],
+     "title": "Short-wave Infrared Band 2.2",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "thumbnail": {
+     "roles": [
+      "thumbnail"
+     ],
+     "title": "Thumbnail image",
+     "type": "image/jpeg"
+    },
+    "trad": {
+     "description": "Collection 2 Level-2 Thermal Radiance Band Surface Temperature Product",
+     "raster:bands": [
+      {
+       "data_type": "int16",
+       "nodata": -9999,
+       "scale": 0.001,
+       "spatial_resolution": 30,
+       "unit": "watt/steradian/square_meter/micrometer"
+      }
+     ],
+     "roles": [
+      "data"
+     ],
+     "title": "Thermal Radiance Band",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "urad": {
+     "description": "Collection 2 Level-2 Upwelled Radiance Band Surface Temperature Product",
+     "raster:bands": [
+      {
+       "data_type": "int16",
+       "nodata": -9999,
+       "scale": 0.001,
+       "spatial_resolution": 30,
+       "unit": "watt/steradian/square_meter/micrometer"
+      }
+     ],
+     "roles": [
+      "data"
+     ],
+     "title": "Upwelled Radiance Band",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    }
+   },
+   "keywords": [
+    "Landsat",
+    "USGS",
+    "NASA",
+    "Satellite",
+    "Global",
+    "Imagery",
+    "Reflectance",
+    "Temperature"
+   ],
+   "license": "proprietary",
+   "links": [
+    {
+     "href": "https://earth-search.aws.element84.com/v1/collections/landsat-c2-l2",
+     "rel": "self",
+     "type": "application/json"
+    },
+    {
+     "href": "https://doi.org/10.5066/P9IAXOVV",
+     "rel": "cite-as",
+     "title": "Landsat 4-5 TM Collection 2 Level-2"
+    },
+    {
+     "href": "https://doi.org/10.5066/P9C7I13B",
+     "rel": "cite-as",
+     "title": "Landsat 7 ETM+ Collection 2 Level-2"
+    },
+    {
+     "href": "https://doi.org/10.5066/P9OGBGM6",
+     "rel": "cite-as",
+     "title": "Landsat 8-9 OLI/TIRS Collection 2 Level-2"
+    },
+    {
+     "href": "https://www.usgs.gov/core-science-systems/hdds/data-policy",
+     "rel": "license",
+     "title": "Public Domain"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1",
+     "rel": "parent",
+     "type": "application/json"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1",
+     "rel": "root",
+     "type": "application/json"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1/collections/landsat-c2-l2/items",
+     "rel": "items",
+     "type": "application/geo+json"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1/collections/landsat-c2-l2/queryables",
+     "rel": "http://www.opengis.net/def/rel/ogc/1.0/queryables",
+     "type": "application/schema+json"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1/collections/landsat-c2-l2/aggregate",
+     "method": "GET",
+     "rel": "aggregate",
+     "type": "application/json"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1/collections/landsat-c2-l2/aggregations",
+     "rel": "aggregations",
+     "type": "application/json"
+    }
+   ],
+   "providers": [
+    {
+     "name": "NASA",
+     "roles": [
+      "producer",
+      "licensor"
+     ],
+     "url": "https://landsat.gsfc.nasa.gov/"
+    },
+    {
+     "name": "USGS",
+     "roles": [
+      "producer",
+      "processor",
+      "licensor"
+     ],
+     "url": "https://www.usgs.gov/landsat-missions/landsat-collection-2-level-2-science-products"
+    },
+    {
+     "name": "AWS",
+     "roles": [
+      "host"
+     ],
+     "url": "http://sentinel-pds.s3-website.eu-central-1.amazonaws.com/"
+    },
+    {
+     "name": "Element 84",
+     "roles": [
+      "processor"
+     ],
+     "url": "https://element84.com"
+    }
+   ],
+   "stac_extensions": [
+    "https://stac-extensions.github.io/item-assets/v1.0.0/schema.json",
+    "https://stac-extensions.github.io/view/v1.0.0/schema.json",
+    "https://stac-extensions.github.io/scientific/v1.0.0/schema.json",
+    "https://stac-extensions.github.io/raster/v1.1.0/schema.json",
+    "https://stac-extensions.github.io/eo/v1.0.0/schema.json"
+   ],
+   "stac_version": "1.0.0",
+   "summaries": {
+    "eo:bands": [
+     {
+      "center_wavelength": 0.49,
+      "common_name": "blue",
+      "description": "Visible blue (Thematic Mapper)",
+      "full_width_half_max": 0.07,
+      "name": "TM_B1"
+     },
+     {
+      "center_wavelength": 0.56,
+      "common_name": "green",
+      "description": "Visible green (Thematic Mapper)",
+      "full_width_half_max": 0.08,
+      "name": "TM_B2"
+     },
+     {
+      "center_wavelength": 0.66,
+      "common_name": "red",
+      "description": "Visible red (Thematic Mapper)",
+      "full_width_half_max": 0.06,
+      "name": "TM_B3"
+     },
+     {
+      "center_wavelength": 0.83,
+      "common_name": "nir08",
+      "description": "Near infrared (Thematic Mapper)",
+      "full_width_half_max": 0.14,
+      "name": "TM_B4"
+     },
+     {
+      "center_wavelength": 1.65,
+      "common_name": "swir16",
+      "description": "Short-wave infrared (Thematic Mapper)",
+      "full_width_half_max": 0.2,
+      "name": "TM_B5"
+     },
+     {
+      "center_wavelength": 11.45,
+      "common_name": "lwir",
+      "description": "Long-wave infrared (Thematic Mapper)",
+      "full_width_half_max": 2.1,
+      "name": "TM_B6"
+     },
+     {
+      "center_wavelength": 2.22,
+      "common_name": "swir22",
+      "description": "Short-wave infrared (Thematic Mapper)",
+      "full_width_half_max": 0.27,
+      "name": "TM_B7"
+     },
+     {
+      "center_wavelength": 0.48,
+      "common_name": "blue",
+      "description": "Visible blue (Enhanced Thematic Mapper Plus)",
+      "full_width_half_max": 0.07,
+      "name": "ETM_B1"
+     },
+     {
+      "center_wavelength": 0.56,
+      "common_name": "green",
+      "description": "Visible green (Enhanced Thematic Mapper Plus)",
+      "full_width_half_max": 0.08,
+      "name": "ETM_B2"
+     },
+     {
+      "center_wavelength": 0.66,
+      "common_name": "red",
+      "description": "Visible red (Enhanced Thematic Mapper Plus)",
+      "full_width_half_max": 0.06,
+      "name": "ETM_B3"
+     },
+     {
+      "center_wavelength": 0.84,
+      "common_name": "nir08",
+      "description": "Near infrared (Enhanced Thematic Mapper Plus)",
+      "full_width_half_max": 0.13,
+      "name": "ETM_B4"
+     },
+     {
+      "center_wavelength": 1.65,
+      "common_name": "swir16",
+      "description": "Short-wave infrared (Enhanced Thematic Mapper Plus)",
+      "full_width_half_max": 0.2,
+      "name": "ETM_B5"
+     },
+     {
+      "center_wavelength": 11.34,
+      "common_name": "lwir",
+      "description": "Long-wave infrared (Enhanced Thematic Mapper Plus)",
+      "full_width_half_max": 2.05,
+      "name": "ETM_B6"
+     },
+     {
+      "center_wavelength": 2.2,
+      "common_name": "swir22",
+      "description": "Short-wave infrared (Enhanced Thematic Mapper Plus)",
+      "full_width_half_max": 0.28,
+      "name": "ETM_B7"
+     },
+     {
+      "center_wavelength": 0.44,
+      "common_name": "coastal",
+      "description": "Coastal/Aerosol (Operational Land Imager)",
+      "full_width_half_max": 0.02,
+      "name": "OLI_B1"
+     },
+     {
+      "center_wavelength": 0.48,
+      "common_name": "blue",
+      "description": "Visible blue (Operational Land Imager)",
+      "full_width_half_max": 0.06,
+      "name": "OLI_B2"
+     },
+     {
+      "center_wavelength": 0.56,
+      "common_name": "green",
+      "description": "Visible green (Operational Land Imager)",
+      "full_width_half_max": 0.06,
+      "name": "OLI_B3"
+     },
+     {
+      "center_wavelength": 0.65,
+      "common_name": "red",
+      "description": "Visible red (Operational Land Imager)",
+      "full_width_half_max": 0.04,
+      "name": "OLI_B4"
+     },
+     {
+      "center_wavelength": 0.87,
+      "common_name": "nir08",
+      "description": "Near infrared (Operational Land Imager)",
+      "full_width_half_max": 0.03,
+      "name": "OLI_B5"
+     },
+     {
+      "center_wavelength": 1.61,
+      "common_name": "swir16",
+      "description": "Short-wave infrared (Operational Land Imager)",
+      "full_width_half_max": 0.09,
+      "name": "OLI_B6"
+     },
+     {
+      "center_wavelength": 2.2,
+      "common_name": "swir22",
+      "description": "Short-wave infrared (Operational Land Imager)",
+      "full_width_half_max": 0.19,
+      "name": "OLI_B7"
+     },
+     {
+      "center_wavelength": 10.9,
+      "common_name": "lwir11",
+      "description": "Long-wave infrared (Thermal Infrared Sensor)",
+      "full_width_half_max": 0.59,
+      "name": "TIRS_B10"
+     }
+    ],
+    "gsd": [
+     30,
+     60,
+     100,
+     120
+    ],
+    "instruments": [
+     "tm",
+     "etm+",
+     "oli",
+     "tirs"
+    ],
+    "platform": [
+     "landsat-4",
+     "landsat-5",
+     "landsat-7",
+     "landsat-8",
+     "landsat-9"
+    ],
+    "sci:doi": [
+     "10.5066/P9IAXOVV",
+     "10.5066/P9C7I13B",
+     "10.5066/P9OGBGM6"
+    ]
+   },
+   "title": "Landsat Collection 2 Level-2",
+   "type": "Collection"
+  },
+  {
+   "description": "Global Sentinel-2 data from the Multispectral Instrument (MSI) onboard Sentinel-2",
+   "extent": {
+    "spatial": {
+     "bbox": [
+      [
+       -180,
+       -90,
+       180,
+       90
+      ]
+     ]
+    },
+    "temporal": {
+     "interval": [
+      [
+       "2015-06-27T10:25:31.456000Z",
+       null
+      ]
+     ]
+    }
+   },
+   "id": "sentinel-2-l2a",
+   "item_assets": {
+    "aot": {
+     "proj:shape": [
+      5490,
+      5490
+     ],
+     "proj:transform": [
+      20,
+      0,
+      399960,
+      0,
+      -20,
+      4900020
+     ],
+     "raster:bands": [
+      {
+       "bits_per_sample": 15,
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 0,
+       "scale": 0.001,
+       "spatial_resolution": 20
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "Aerosol optical thickness (AOT)",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "aot-jp2": {
+     "proj:shape": [
+      5490,
+      5490
+     ],
+     "proj:transform": [
+      20,
+      0,
+      399960,
+      0,
+      -20,
+      4900020
+     ],
+     "raster:bands": [
+      {
+       "bits_per_sample": 15,
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 0,
+       "scale": 0.001,
+       "spatial_resolution": 20
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "Aerosol optical thickness (AOT)",
+     "type": "image/jp2"
+    },
+    "blue": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.49,
+       "common_name": "blue",
+       "description": "Blue (band 2)",
+       "full_width_half_max": 0.098,
+       "name": "blue"
+      }
+     ],
+     "gsd": 10,
+     "proj:shape": [
+      10980,
+      10980
+     ],
+     "proj:transform": [
+      10,
+      0,
+      399960,
+      0,
+      -10,
+      4900020
+     ],
+     "raster:bands": [
+      {
+       "bits_per_sample": 15,
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 0,
+       "scale": 0.0001,
+       "spatial_resolution": 10
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "Blue (band 2) - 10m",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "blue-jp2": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.49,
+       "common_name": "blue",
+       "description": "Blue (band 2)",
+       "full_width_half_max": 0.098,
+       "name": "blue"
+      }
+     ],
+     "gsd": 10,
+     "proj:shape": [
+      10980,
+      10980
+     ],
+     "proj:transform": [
+      10,
+      0,
+      399960,
+      0,
+      -10,
+      4900020
+     ],
+     "raster:bands": [
+      {
+       "bits_per_sample": 15,
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 0,
+       "scale": 0.0001,
+       "spatial_resolution": 10
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "Blue (band 2) - 10m",
+     "type": "image/jp2"
+    },
+    "coastal": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.443,
+       "common_name": "coastal",
+       "description": "Coastal aerosol (band 1)",
+       "full_width_half_max": 0.027,
+       "name": "coastal"
+      }
+     ],
+     "gsd": 60,
+     "proj:shape": [
+      1830,
+      1830
+     ],
+     "proj:transform": [
+      60,
+      0,
+      399960,
+      0,
+      -60,
+      4900020
+     ],
+     "raster:bands": [
+      {
+       "bits_per_sample": 15,
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 0,
+       "scale": 0.0001,
+       "spatial_resolution": 60
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "Coastal aerosol (band 1) - 60m",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "coastal-jp2": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.443,
+       "common_name": "coastal",
+       "description": "Coastal aerosol (band 1)",
+       "full_width_half_max": 0.027,
+       "name": "coastal"
+      }
+     ],
+     "gsd": 60,
+     "proj:shape": [
+      1830,
+      1830
+     ],
+     "proj:transform": [
+      60,
+      0,
+      399960,
+      0,
+      -60,
+      4900020
+     ],
+     "raster:bands": [
+      {
+       "bits_per_sample": 15,
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 0,
+       "scale": 0.0001,
+       "spatial_resolution": 60
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "Coastal aerosol (band 1) - 60m",
+     "type": "image/jp2"
+    },
+    "granule_metadata": {
+     "roles": [
+      "metadata"
+     ],
+     "type": "application/xml"
+    },
+    "green": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.56,
+       "common_name": "green",
+       "description": "Green (band 3)",
+       "full_width_half_max": 0.045,
+       "name": "green"
+      }
+     ],
+     "gsd": 10,
+     "proj:shape": [
+      10980,
+      10980
+     ],
+     "proj:transform": [
+      10,
+      0,
+      399960,
+      0,
+      -10,
+      4900020
+     ],
+     "raster:bands": [
+      {
+       "bits_per_sample": 15,
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 0,
+       "scale": 0.0001,
+       "spatial_resolution": 10
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "Green (band 3) - 10m",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "green-jp2": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.56,
+       "common_name": "green",
+       "description": "Green (band 3)",
+       "full_width_half_max": 0.045,
+       "name": "green"
+      }
+     ],
+     "gsd": 10,
+     "proj:shape": [
+      10980,
+      10980
+     ],
+     "proj:transform": [
+      10,
+      0,
+      399960,
+      0,
+      -10,
+      4900020
+     ],
+     "raster:bands": [
+      {
+       "bits_per_sample": 15,
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 0,
+       "scale": 0.0001,
+       "spatial_resolution": 10
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "Green (band 3) - 10m",
+     "type": "image/jp2"
+    },
+    "nir": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.842,
+       "common_name": "nir",
+       "description": "NIR 1 (band 8)",
+       "full_width_half_max": 0.145,
+       "name": "nir"
+      }
+     ],
+     "gsd": 10,
+     "proj:shape": [
+      10980,
+      10980
+     ],
+     "proj:transform": [
+      10,
+      0,
+      399960,
+      0,
+      -10,
+      4900020
+     ],
+     "raster:bands": [
+      {
+       "bits_per_sample": 15,
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 0,
+       "scale": 0.0001,
+       "spatial_resolution": 10
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "NIR 1 (band 8) - 10m",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "nir-jp2": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.842,
+       "common_name": "nir",
+       "description": "NIR 1 (band 8)",
+       "full_width_half_max": 0.145,
+       "name": "nir"
+      }
+     ],
+     "gsd": 10,
+     "proj:shape": [
+      10980,
+      10980
+     ],
+     "proj:transform": [
+      10,
+      0,
+      399960,
+      0,
+      -10,
+      4900020
+     ],
+     "raster:bands": [
+      {
+       "bits_per_sample": 15,
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 0,
+       "scale": 0.0001,
+       "spatial_resolution": 10
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "NIR 1 (band 8) - 10m",
+     "type": "image/jp2"
+    },
+    "nir08": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.865,
+       "common_name": "nir08",
+       "description": "NIR 2 (band 8A)",
+       "full_width_half_max": 0.033,
+       "name": "nir08"
+      }
+     ],
+     "gsd": 20,
+     "proj:shape": [
+      5490,
+      5490
+     ],
+     "proj:transform": [
+      20,
+      0,
+      399960,
+      0,
+      -20,
+      4900020
+     ],
+     "raster:bands": [
+      {
+       "bits_per_sample": 15,
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 0,
+       "scale": 0.0001,
+       "spatial_resolution": 20
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "NIR 2 (band 8A) - 20m",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "nir08-jp2": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.865,
+       "common_name": "nir08",
+       "description": "NIR 2 (band 8A)",
+       "full_width_half_max": 0.033,
+       "name": "nir08"
+      }
+     ],
+     "gsd": 20,
+     "proj:shape": [
+      5490,
+      5490
+     ],
+     "proj:transform": [
+      20,
+      0,
+      399960,
+      0,
+      -20,
+      4900020
+     ],
+     "raster:bands": [
+      {
+       "bits_per_sample": 15,
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 0,
+       "scale": 0.0001,
+       "spatial_resolution": 20
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "NIR 2 (band 8A) - 20m",
+     "type": "image/jp2"
+    },
+    "nir09": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.945,
+       "common_name": "nir09",
+       "description": "NIR 3 (band 9)",
+       "full_width_half_max": 0.026,
+       "name": "nir09"
+      }
+     ],
+     "gsd": 60,
+     "proj:shape": [
+      1830,
+      1830
+     ],
+     "proj:transform": [
+      60,
+      0,
+      399960,
+      0,
+      -60,
+      4900020
+     ],
+     "raster:bands": [
+      {
+       "bits_per_sample": 15,
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 0,
+       "scale": 0.0001,
+       "spatial_resolution": 60
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "NIR 3 (band 9) - 60m",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "nir09-jp2": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.945,
+       "common_name": "nir09",
+       "description": "NIR 3 (band 9)",
+       "full_width_half_max": 0.026,
+       "name": "nir09"
+      }
+     ],
+     "gsd": 60,
+     "proj:shape": [
+      1830,
+      1830
+     ],
+     "proj:transform": [
+      60,
+      0,
+      399960,
+      0,
+      -60,
+      4900020
+     ],
+     "raster:bands": [
+      {
+       "bits_per_sample": 15,
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 0,
+       "scale": 0.0001,
+       "spatial_resolution": 60
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "NIR 3 (band 9) - 60m",
+     "type": "image/jp2"
+    },
+    "red": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.665,
+       "common_name": "red",
+       "description": "Red (band 4)",
+       "full_width_half_max": 0.038,
+       "name": "red"
+      }
+     ],
+     "gsd": 10,
+     "proj:shape": [
+      10980,
+      10980
+     ],
+     "proj:transform": [
+      10,
+      0,
+      399960,
+      0,
+      -10,
+      4900020
+     ],
+     "raster:bands": [
+      {
+       "bits_per_sample": 15,
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 0,
+       "scale": 0.0001,
+       "spatial_resolution": 10
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "Red (band 4) - 10m",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "red-jp2": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.665,
+       "common_name": "red",
+       "description": "Red (band 4)",
+       "full_width_half_max": 0.038,
+       "name": "red"
+      }
+     ],
+     "gsd": 10,
+     "proj:shape": [
+      10980,
+      10980
+     ],
+     "proj:transform": [
+      10,
+      0,
+      399960,
+      0,
+      -10,
+      4900020
+     ],
+     "raster:bands": [
+      {
+       "bits_per_sample": 15,
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 0,
+       "scale": 0.0001,
+       "spatial_resolution": 10
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "Red (band 4) - 10m",
+     "type": "image/jp2"
+    },
+    "rededge1": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.704,
+       "common_name": "rededge",
+       "description": "Red edge 1 (band 5)",
+       "full_width_half_max": 0.019,
+       "name": "rededge1"
+      }
+     ],
+     "gsd": 20,
+     "proj:shape": [
+      5490,
+      5490
+     ],
+     "proj:transform": [
+      20,
+      0,
+      399960,
+      0,
+      -20,
+      4900020
+     ],
+     "raster:bands": [
+      {
+       "bits_per_sample": 15,
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 0,
+       "scale": 0.0001,
+       "spatial_resolution": 20
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "Red edge 1 (band 5) - 20m",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "rededge1-jp2": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.704,
+       "common_name": "rededge",
+       "description": "Red edge 1 (band 5)",
+       "full_width_half_max": 0.019,
+       "name": "rededge1"
+      }
+     ],
+     "gsd": 20,
+     "proj:shape": [
+      5490,
+      5490
+     ],
+     "proj:transform": [
+      20,
+      0,
+      399960,
+      0,
+      -20,
+      4900020
+     ],
+     "raster:bands": [
+      {
+       "bits_per_sample": 15,
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 0,
+       "scale": 0.0001,
+       "spatial_resolution": 20
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "Red edge 1 (band 5) - 20m",
+     "type": "image/jp2"
+    },
+    "rededge2": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.74,
+       "common_name": "rededge",
+       "description": "Red edge 2 (band 6)",
+       "full_width_half_max": 0.018,
+       "name": "rededge2"
+      }
+     ],
+     "gsd": 20,
+     "proj:shape": [
+      5490,
+      5490
+     ],
+     "proj:transform": [
+      20,
+      0,
+      399960,
+      0,
+      -20,
+      4900020
+     ],
+     "raster:bands": [
+      {
+       "bits_per_sample": 15,
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 0,
+       "scale": 0.0001,
+       "spatial_resolution": 20
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "Red edge 2 (band 6) - 20m",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "rededge2-jp2": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.74,
+       "common_name": "rededge",
+       "description": "Red edge 2 (band 6)",
+       "full_width_half_max": 0.018,
+       "name": "rededge2"
+      }
+     ],
+     "gsd": 20,
+     "proj:shape": [
+      5490,
+      5490
+     ],
+     "proj:transform": [
+      20,
+      0,
+      399960,
+      0,
+      -20,
+      4900020
+     ],
+     "raster:bands": [
+      {
+       "bits_per_sample": 15,
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 0,
+       "scale": 0.0001,
+       "spatial_resolution": 20
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "Red edge 2 (band 6) - 20m",
+     "type": "image/jp2"
+    },
+    "rededge3": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.783,
+       "common_name": "rededge",
+       "description": "Red edge 3 (band 7)",
+       "full_width_half_max": 0.028,
+       "name": "rededge3"
+      }
+     ],
+     "gsd": 20,
+     "proj:shape": [
+      5490,
+      5490
+     ],
+     "proj:transform": [
+      20,
+      0,
+      399960,
+      0,
+      -20,
+      4900020
+     ],
+     "raster:bands": [
+      {
+       "bits_per_sample": 15,
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 0,
+       "scale": 0.0001,
+       "spatial_resolution": 20
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "Red edge 3 (band 7) - 20m",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "rededge3-jp2": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.783,
+       "common_name": "rededge",
+       "description": "Red edge 3 (band 7)",
+       "full_width_half_max": 0.028,
+       "name": "rededge3"
+      }
+     ],
+     "gsd": 20,
+     "proj:shape": [
+      5490,
+      5490
+     ],
+     "proj:transform": [
+      20,
+      0,
+      399960,
+      0,
+      -20,
+      4900020
+     ],
+     "raster:bands": [
+      {
+       "bits_per_sample": 15,
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 0,
+       "scale": 0.0001,
+       "spatial_resolution": 20
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "Red edge 3 (band 7) - 20m",
+     "type": "image/jp2"
+    },
+    "scl": {
+     "proj:shape": [
+      5490,
+      5490
+     ],
+     "proj:transform": [
+      20,
+      0,
+      399960,
+      0,
+      -20,
+      4900020
+     ],
+     "raster:bands": [
+      {
+       "data_type": "uint8",
+       "nodata": 0,
+       "spatial_resolution": 20
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "Scene classification map (SCL)",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "scl-jp2": {
+     "proj:shape": [
+      5490,
+      5490
+     ],
+     "proj:transform": [
+      20,
+      0,
+      399960,
+      0,
+      -20,
+      4900020
+     ],
+     "raster:bands": [
+      {
+       "data_type": "uint8",
+       "nodata": 0,
+       "spatial_resolution": 20
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "Scene classification map (SCL)",
+     "type": "image/jp2"
+    },
+    "swir16": {
+     "eo:bands": [
+      {
+       "center_wavelength": 1.61,
+       "common_name": "swir16",
+       "description": "SWIR 1 (band 11)",
+       "full_width_half_max": 0.143,
+       "name": "swir16"
+      }
+     ],
+     "gsd": 20,
+     "proj:shape": [
+      5490,
+      5490
+     ],
+     "proj:transform": [
+      20,
+      0,
+      399960,
+      0,
+      -20,
+      4900020
+     ],
+     "raster:bands": [
+      {
+       "bits_per_sample": 15,
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 0,
+       "scale": 0.0001,
+       "spatial_resolution": 20
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "SWIR 1 (band 11) - 20m",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "swir16-jp2": {
+     "eo:bands": [
+      {
+       "center_wavelength": 1.61,
+       "common_name": "swir16",
+       "description": "SWIR 1 (band 11)",
+       "full_width_half_max": 0.143,
+       "name": "swir16"
+      }
+     ],
+     "gsd": 20,
+     "proj:shape": [
+      5490,
+      5490
+     ],
+     "proj:transform": [
+      20,
+      0,
+      399960,
+      0,
+      -20,
+      4900020
+     ],
+     "raster:bands": [
+      {
+       "bits_per_sample": 15,
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 0,
+       "scale": 0.0001,
+       "spatial_resolution": 20
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "SWIR 1 (band 11) - 20m",
+     "type": "image/jp2"
+    },
+    "swir22": {
+     "eo:bands": [
+      {
+       "center_wavelength": 2.19,
+       "common_name": "swir22",
+       "description": "SWIR 2 (band 12)",
+       "full_width_half_max": 0.242,
+       "name": "swir22"
+      }
+     ],
+     "gsd": 20,
+     "proj:shape": [
+      5490,
+      5490
+     ],
+     "proj:transform": [
+      20,
+      0,
+      399960,
+      0,
+      -20,
+      4900020
+     ],
+     "raster:bands": [
+      {
+       "bits_per_sample": 15,
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 0,
+       "scale": 0.0001,
+       "spatial_resolution": 20
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "SWIR 2 (band 12) - 20m",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "swir22-jp2": {
+     "eo:bands": [
+      {
+       "center_wavelength": 2.19,
+       "common_name": "swir22",
+       "description": "SWIR 2 (band 12)",
+       "full_width_half_max": 0.242,
+       "name": "swir22"
+      }
+     ],
+     "gsd": 20,
+     "proj:shape": [
+      5490,
+      5490
+     ],
+     "proj:transform": [
+      20,
+      0,
+      399960,
+      0,
+      -20,
+      4900020
+     ],
+     "raster:bands": [
+      {
+       "bits_per_sample": 15,
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 0,
+       "scale": 0.0001,
+       "spatial_resolution": 20
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "SWIR 2 (band 12) - 20m",
+     "type": "image/jp2"
+    },
+    "thumbnail": {
+     "roles": [
+      "thumbnail"
+     ],
+     "title": "Thumbnail image",
+     "type": "image/jpeg"
+    },
+    "tileinfo_metadata": {
+     "roles": [
+      "metadata"
+     ],
+     "type": "application/json"
+    },
+    "visual": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.665,
+       "common_name": "red",
+       "description": "Red (band 4)",
+       "full_width_half_max": 0.038,
+       "name": "red"
+      },
+      {
+       "center_wavelength": 0.56,
+       "common_name": "green",
+       "description": "Green (band 3)",
+       "full_width_half_max": 0.045,
+       "name": "green"
+      },
+      {
+       "center_wavelength": 0.49,
+       "common_name": "blue",
+       "description": "Blue (band 2)",
+       "full_width_half_max": 0.098,
+       "name": "blue"
+      }
+     ],
+     "proj:shape": [
+      10980,
+      10980
+     ],
+     "proj:transform": [
+      10,
+      0,
+      399960,
+      0,
+      -10,
+      4900020
+     ],
+     "roles": [
+      "visual"
+     ],
+     "title": "True color image",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "visual-jp2": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.665,
+       "common_name": "red",
+       "description": "Red (band 4)",
+       "full_width_half_max": 0.038,
+       "name": "red"
+      },
+      {
+       "center_wavelength": 0.56,
+       "common_name": "green",
+       "description": "Green (band 3)",
+       "full_width_half_max": 0.045,
+       "name": "green"
+      },
+      {
+       "center_wavelength": 0.49,
+       "common_name": "blue",
+       "description": "Blue (band 2)",
+       "full_width_half_max": 0.098,
+       "name": "blue"
+      }
+     ],
+     "proj:shape": [
+      10980,
+      10980
+     ],
+     "proj:transform": [
+      10,
+      0,
+      399960,
+      0,
+      -10,
+      4900020
+     ],
+     "roles": [
+      "visual"
+     ],
+     "title": "True color image",
+     "type": "image/jp2"
+    },
+    "wvp": {
+     "proj:shape": [
+      5490,
+      5490
+     ],
+     "proj:transform": [
+      20,
+      0,
+      399960,
+      0,
+      -20,
+      4900020
+     ],
+     "raster:bands": [
+      {
+       "bits_per_sample": 15,
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 0,
+       "scale": 0.001,
+       "spatial_resolution": 20,
+       "unit": "cm"
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "Water vapour (WVP)",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "wvp-jp2": {
+     "proj:shape": [
+      5490,
+      5490
+     ],
+     "proj:transform": [
+      20,
+      0,
+      399960,
+      0,
+      -20,
+      4900020
+     ],
+     "raster:bands": [
+      {
+       "bits_per_sample": 15,
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 0,
+       "scale": 0.001,
+       "spatial_resolution": 20,
+       "unit": "cm"
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "Water vapour (WVP)",
+     "type": "image/jp2"
+    }
+   },
+   "keywords": [
+    "sentinel",
+    "earth observation",
+    "esa"
+   ],
+   "license": "proprietary",
+   "links": [
+    {
+     "href": "https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a",
+     "rel": "self",
+     "type": "application/json"
+    },
+    {
+     "href": "https://doi.org/10.5270/S2_-742ikth",
+     "rel": "cite-as",
+     "title": "Copernicus Sentinel-2 MSI Level-2A (L2A) Bottom-of-Atmosphere Radiance"
+    },
+    {
+     "href": "https://sentinel.esa.int/documents/247904/690755/Sentinel_Data_Legal_Notice",
+     "rel": "license",
+     "title": "proprietary"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1",
+     "rel": "parent",
+     "type": "application/json"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1",
+     "rel": "root",
+     "type": "application/json"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items",
+     "rel": "items",
+     "type": "application/geo+json"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/queryables",
+     "rel": "http://www.opengis.net/def/rel/ogc/1.0/queryables",
+     "type": "application/schema+json"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/aggregate",
+     "method": "GET",
+     "rel": "aggregate",
+     "type": "application/json"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/aggregations",
+     "rel": "aggregations",
+     "type": "application/json"
+    }
+   ],
+   "providers": [
+    {
+     "name": "ESA",
+     "roles": [
+      "producer"
+     ],
+     "url": "https://earth.esa.int/web/guest/home"
+    },
+    {
+     "name": "Sinergise",
+     "roles": [
+      "processor"
+     ],
+     "url": "https://registry.opendata.aws/sentinel-2/"
+    },
+    {
+     "name": "AWS",
+     "roles": [
+      "host"
+     ],
+     "url": "http://sentinel-pds.s3-website.eu-central-1.amazonaws.com/"
+    },
+    {
+     "name": "Element 84",
+     "roles": [
+      "processor"
+     ],
+     "url": "https://element84.com"
+    }
+   ],
+   "stac_extensions": [
+    "https://stac-extensions.github.io/item-assets/v1.0.0/schema.json",
+    "https://stac-extensions.github.io/view/v1.0.0/schema.json",
+    "https://stac-extensions.github.io/scientific/v1.0.0/schema.json",
+    "https://stac-extensions.github.io/raster/v1.1.0/schema.json",
+    "https://stac-extensions.github.io/eo/v1.0.0/schema.json"
+   ],
+   "stac_version": "1.0.0",
+   "summaries": {
+    "constellation": [
+     "sentinel-2"
+    ],
+    "eo:bands": [
+     {
+      "center_wavelength": 0.443,
+      "common_name": "coastal",
+      "description": "Coastal aerosol (band 1)",
+      "full_width_half_max": 0.027,
+      "name": "coastal"
+     },
+     {
+      "center_wavelength": 0.49,
+      "common_name": "blue",
+      "description": "Blue (band 2)",
+      "full_width_half_max": 0.098,
+      "name": "blue"
+     },
+     {
+      "center_wavelength": 0.56,
+      "common_name": "green",
+      "description": "Green (band 3)",
+      "full_width_half_max": 0.045,
+      "name": "green"
+     },
+     {
+      "center_wavelength": 0.665,
+      "common_name": "red",
+      "description": "Red (band 4)",
+      "full_width_half_max": 0.038,
+      "name": "red"
+     },
+     {
+      "center_wavelength": 0.704,
+      "common_name": "rededge",
+      "description": "Red edge 1 (band 5)",
+      "full_width_half_max": 0.019,
+      "name": "rededge1"
+     },
+     {
+      "center_wavelength": 0.74,
+      "common_name": "rededge",
+      "description": "Red edge 2 (band 6)",
+      "full_width_half_max": 0.018,
+      "name": "rededge2"
+     },
+     {
+      "center_wavelength": 0.783,
+      "common_name": "rededge",
+      "description": "Red edge 3 (band 7)",
+      "full_width_half_max": 0.028,
+      "name": "rededge3"
+     },
+     {
+      "center_wavelength": 0.842,
+      "common_name": "nir",
+      "description": "NIR 1 (band 8)",
+      "full_width_half_max": 0.145,
+      "name": "nir"
+     },
+     {
+      "center_wavelength": 0.865,
+      "common_name": "nir08",
+      "description": "NIR 2 (band 8A)",
+      "full_width_half_max": 0.033,
+      "name": "nir08"
+     },
+     {
+      "center_wavelength": 0.945,
+      "common_name": "nir09",
+      "description": "NIR 3 (band 9)",
+      "full_width_half_max": 0.026,
+      "name": "nir09"
+     },
+     {
+      "center_wavelength": 1.3735,
+      "common_name": "cirrus",
+      "description": "Cirrus (band 10)",
+      "full_width_half_max": 0.075,
+      "name": "cirrus"
+     },
+     {
+      "center_wavelength": 1.61,
+      "common_name": "swir16",
+      "description": "SWIR 1 (band 11)",
+      "full_width_half_max": 0.143,
+      "name": "swir16"
+     },
+     {
+      "center_wavelength": 2.19,
+      "common_name": "swir22",
+      "description": "SWIR 2 (band 12)",
+      "full_width_half_max": 0.242,
+      "name": "swir22"
+     }
+    ],
+    "gsd": [
+     10,
+     20,
+     60
+    ],
+    "instruments": [
+     "msi"
+    ],
+    "platform": [
+     "sentinel-2a",
+     "sentinel-2b"
+    ],
+    "sci:doi": [
+     "10.5270/s2_-znk9xsj"
+    ],
+    "view:off_nadir": [
+     0
+    ]
+   },
+   "title": "Sentinel-2 Level-2A",
+   "type": "Collection"
+  },
+  {
+   "description": "Global Sentinel-2 data from the Multispectral Instrument (MSI) onboard Sentinel-2",
+   "extent": {
+    "spatial": {
+     "bbox": [
+      [
+       -180,
+       -90,
+       180,
+       90
+      ]
+     ]
+    },
+    "temporal": {
+     "interval": [
+      [
+       "2015-06-27T10:25:31.456000Z",
+       null
+      ]
+     ]
+    }
+   },
+   "id": "sentinel-2-l1c",
+   "item_assets": {
+    "blue": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.49,
+       "common_name": "blue",
+       "description": "Blue (band 2)",
+       "full_width_half_max": 0.098,
+       "name": "blue"
+      }
+     ],
+     "gsd": 10,
+     "proj:shape": [
+      10980,
+      10980
+     ],
+     "proj:transform": [
+      10,
+      0,
+      399960,
+      0,
+      -10,
+      4900020
+     ],
+     "raster:bands": [
+      {
+       "bits_per_sample": 15,
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 0,
+       "scale": 0.0001,
+       "spatial_resolution": 10
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "Blue (band 2) - 10m",
+     "type": "image/jp2"
+    },
+    "cirrus": {
+     "eo:bands": [
+      {
+       "center_wavelength": 1.3735,
+       "common_name": "cirrus",
+       "description": "Cirrus (band 10)",
+       "full_width_half_max": 0.075,
+       "name": "cirrus"
+      }
+     ],
+     "gsd": 60,
+     "proj:shape": [
+      1830,
+      1830
+     ],
+     "proj:transform": [
+      60,
+      0,
+      399960,
+      0,
+      -60,
+      4900020
+     ],
+     "raster:bands": [
+      {
+       "bits_per_sample": 15,
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 0,
+       "scale": 0.0001,
+       "spatial_resolution": 60
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "Cirrus (band 10) - 60m",
+     "type": "image/jp2"
+    },
+    "coastal": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.443,
+       "common_name": "coastal",
+       "description": "Coastal aerosol (band 1)",
+       "full_width_half_max": 0.027,
+       "name": "coastal"
+      }
+     ],
+     "gsd": 60,
+     "proj:shape": [
+      1830,
+      1830
+     ],
+     "proj:transform": [
+      60,
+      0,
+      399960,
+      0,
+      -60,
+      4900020
+     ],
+     "raster:bands": [
+      {
+       "bits_per_sample": 15,
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 0,
+       "scale": 0.0001,
+       "spatial_resolution": 60
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "Coastal aerosol (band 1) - 60m",
+     "type": "image/jp2"
+    },
+    "granule_metadata": {
+     "roles": [
+      "metadata"
+     ],
+     "type": "application/xml"
+    },
+    "green": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.56,
+       "common_name": "green",
+       "description": "Green (band 3)",
+       "full_width_half_max": 0.045,
+       "name": "green"
+      }
+     ],
+     "gsd": 10,
+     "proj:shape": [
+      10980,
+      10980
+     ],
+     "proj:transform": [
+      10,
+      0,
+      399960,
+      0,
+      -10,
+      4900020
+     ],
+     "raster:bands": [
+      {
+       "bits_per_sample": 15,
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 0,
+       "scale": 0.0001,
+       "spatial_resolution": 10
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "Green (band 3) - 10m",
+     "type": "image/jp2"
+    },
+    "nir": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.842,
+       "common_name": "nir",
+       "description": "NIR 1 (band 8)",
+       "full_width_half_max": 0.145,
+       "name": "nir"
+      }
+     ],
+     "gsd": 10,
+     "proj:shape": [
+      10980,
+      10980
+     ],
+     "proj:transform": [
+      10,
+      0,
+      399960,
+      0,
+      -10,
+      4900020
+     ],
+     "raster:bands": [
+      {
+       "bits_per_sample": 15,
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 0,
+       "scale": 0.0001,
+       "spatial_resolution": 10
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "NIR 1 (band 8) - 10m",
+     "type": "image/jp2"
+    },
+    "nir08": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.865,
+       "common_name": "nir08",
+       "description": "NIR 2 (band 8A)",
+       "full_width_half_max": 0.033,
+       "name": "nir08"
+      }
+     ],
+     "gsd": 20,
+     "proj:shape": [
+      5490,
+      5490
+     ],
+     "proj:transform": [
+      20,
+      0,
+      399960,
+      0,
+      -20,
+      4900020
+     ],
+     "raster:bands": [
+      {
+       "bits_per_sample": 15,
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 0,
+       "scale": 0.0001,
+       "spatial_resolution": 20
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "NIR 2 (band 8A) - 20m",
+     "type": "image/jp2"
+    },
+    "nir09": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.945,
+       "common_name": "nir09",
+       "description": "NIR 3 (band 9)",
+       "full_width_half_max": 0.026,
+       "name": "nir09"
+      }
+     ],
+     "gsd": 60,
+     "proj:shape": [
+      1830,
+      1830
+     ],
+     "proj:transform": [
+      60,
+      0,
+      399960,
+      0,
+      -60,
+      4900020
+     ],
+     "raster:bands": [
+      {
+       "bits_per_sample": 15,
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 0,
+       "scale": 0.0001,
+       "spatial_resolution": 60
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "NIR 3 (band 9) - 60m",
+     "type": "image/jp2"
+    },
+    "red": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.665,
+       "common_name": "red",
+       "description": "Red (band 4)",
+       "full_width_half_max": 0.038,
+       "name": "red"
+      }
+     ],
+     "gsd": 10,
+     "proj:shape": [
+      10980,
+      10980
+     ],
+     "proj:transform": [
+      10,
+      0,
+      399960,
+      0,
+      -10,
+      4900020
+     ],
+     "raster:bands": [
+      {
+       "bits_per_sample": 15,
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 0,
+       "scale": 0.0001,
+       "spatial_resolution": 10
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "Red (band 4) - 10m",
+     "type": "image/jp2"
+    },
+    "rededge1": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.704,
+       "common_name": "rededge",
+       "description": "Red edge 1 (band 5)",
+       "full_width_half_max": 0.019,
+       "name": "rededge1"
+      }
+     ],
+     "gsd": 20,
+     "proj:shape": [
+      5490,
+      5490
+     ],
+     "proj:transform": [
+      20,
+      0,
+      399960,
+      0,
+      -20,
+      4900020
+     ],
+     "raster:bands": [
+      {
+       "bits_per_sample": 15,
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 0,
+       "scale": 0.0001,
+       "spatial_resolution": 20
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "Red edge 1 (band 5) - 20m",
+     "type": "image/jp2"
+    },
+    "rededge2": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.74,
+       "common_name": "rededge",
+       "description": "Red edge 2 (band 6)",
+       "full_width_half_max": 0.018,
+       "name": "rededge2"
+      }
+     ],
+     "gsd": 20,
+     "proj:shape": [
+      5490,
+      5490
+     ],
+     "proj:transform": [
+      20,
+      0,
+      399960,
+      0,
+      -20,
+      4900020
+     ],
+     "raster:bands": [
+      {
+       "bits_per_sample": 15,
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 0,
+       "scale": 0.0001,
+       "spatial_resolution": 20
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "Red edge 2 (band 6) - 20m",
+     "type": "image/jp2"
+    },
+    "rededge3": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.783,
+       "common_name": "rededge",
+       "description": "Red edge 3 (band 7)",
+       "full_width_half_max": 0.028,
+       "name": "rededge3"
+      }
+     ],
+     "gsd": 20,
+     "proj:shape": [
+      5490,
+      5490
+     ],
+     "proj:transform": [
+      20,
+      0,
+      399960,
+      0,
+      -20,
+      4900020
+     ],
+     "raster:bands": [
+      {
+       "bits_per_sample": 15,
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 0,
+       "scale": 0.0001,
+       "spatial_resolution": 20
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "Red edge 3 (band 7) - 20m",
+     "type": "image/jp2"
+    },
+    "swir16": {
+     "eo:bands": [
+      {
+       "center_wavelength": 1.61,
+       "common_name": "swir16",
+       "description": "SWIR 1 (band 11)",
+       "full_width_half_max": 0.143,
+       "name": "swir16"
+      }
+     ],
+     "gsd": 20,
+     "proj:shape": [
+      5490,
+      5490
+     ],
+     "proj:transform": [
+      20,
+      0,
+      399960,
+      0,
+      -20,
+      4900020
+     ],
+     "raster:bands": [
+      {
+       "bits_per_sample": 15,
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 0,
+       "scale": 0.0001,
+       "spatial_resolution": 20
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "SWIR 1 (band 11) - 20m",
+     "type": "image/jp2"
+    },
+    "swir22": {
+     "eo:bands": [
+      {
+       "center_wavelength": 2.19,
+       "common_name": "swir22",
+       "description": "SWIR 2 (band 12)",
+       "full_width_half_max": 0.242,
+       "name": "swir22"
+      }
+     ],
+     "gsd": 20,
+     "proj:shape": [
+      5490,
+      5490
+     ],
+     "proj:transform": [
+      20,
+      0,
+      399960,
+      0,
+      -20,
+      4900020
+     ],
+     "raster:bands": [
+      {
+       "bits_per_sample": 15,
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 0,
+       "scale": 0.0001,
+       "spatial_resolution": 20
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "SWIR 2 (band 12) - 20m",
+     "type": "image/jp2"
+    },
+    "thumbnail": {
+     "roles": [
+      "thumbnail"
+     ],
+     "title": "Thumbnail image",
+     "type": "image/jpeg"
+    },
+    "tileinfo_metadata": {
+     "roles": [
+      "metadata"
+     ],
+     "type": "application/json"
+    },
+    "visual": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.665,
+       "common_name": "red",
+       "description": "Red (band 4)",
+       "full_width_half_max": 0.038,
+       "name": "red"
+      },
+      {
+       "center_wavelength": 0.56,
+       "common_name": "green",
+       "description": "Green (band 3)",
+       "full_width_half_max": 0.045,
+       "name": "green"
+      },
+      {
+       "center_wavelength": 0.49,
+       "common_name": "blue",
+       "description": "Blue (band 2)",
+       "full_width_half_max": 0.098,
+       "name": "blue"
+      }
+     ],
+     "proj:shape": [
+      10980,
+      10980
+     ],
+     "proj:transform": [
+      10,
+      0,
+      399960,
+      0,
+      -10,
+      4900020
+     ],
+     "roles": [
+      "visual"
+     ],
+     "title": "True color image",
+     "type": "image/jp2"
+    }
+   },
+   "keywords": [
+    "sentinel",
+    "earth observation",
+    "esa"
+   ],
+   "license": "proprietary",
+   "links": [
+    {
+     "href": "https://earth-search.aws.element84.com/v1/collections/sentinel-2-l1c",
+     "rel": "self",
+     "type": "application/json"
+    },
+    {
+     "href": "https://doi.org/10.5270/S2_-742ikth",
+     "rel": "cite-as",
+     "title": "Copernicus Sentinel-2 MSI Level-1C (L1C) Top-of-Atmosphere Reflectance"
+    },
+    {
+     "href": "https://sentinel.esa.int/documents/247904/690755/Sentinel_Data_Legal_Notice",
+     "rel": "license",
+     "title": "proprietary"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1",
+     "rel": "parent",
+     "type": "application/json"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1",
+     "rel": "root",
+     "type": "application/json"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1/collections/sentinel-2-l1c/items",
+     "rel": "items",
+     "type": "application/geo+json"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1/collections/sentinel-2-l1c/queryables",
+     "rel": "http://www.opengis.net/def/rel/ogc/1.0/queryables",
+     "type": "application/schema+json"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1/collections/sentinel-2-l1c/aggregate",
+     "method": "GET",
+     "rel": "aggregate",
+     "type": "application/json"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1/collections/sentinel-2-l1c/aggregations",
+     "rel": "aggregations",
+     "type": "application/json"
+    }
+   ],
+   "providers": [
+    {
+     "name": "ESA",
+     "roles": [
+      "producer"
+     ],
+     "url": "https://earth.esa.int/web/guest/home"
+    },
+    {
+     "name": "Sinergise",
+     "roles": [
+      "processor"
+     ],
+     "url": "https://registry.opendata.aws/sentinel-2/"
+    },
+    {
+     "name": "AWS",
+     "roles": [
+      "host"
+     ],
+     "url": "http://sentinel-pds.s3-website.eu-central-1.amazonaws.com/"
+    },
+    {
+     "name": "Element 84",
+     "roles": [
+      "processor"
+     ],
+     "url": "https://element84.com"
+    }
+   ],
+   "stac_extensions": [
+    "https://stac-extensions.github.io/item-assets/v1.0.0/schema.json",
+    "https://stac-extensions.github.io/view/v1.0.0/schema.json",
+    "https://stac-extensions.github.io/scientific/v1.0.0/schema.json",
+    "https://stac-extensions.github.io/raster/v1.1.0/schema.json",
+    "https://stac-extensions.github.io/eo/v1.0.0/schema.json"
+   ],
+   "stac_version": "1.0.0",
+   "summaries": {
+    "constellation": [
+     "sentinel-2"
+    ],
+    "eo:bands": [
+     {
+      "center_wavelength": 0.443,
+      "common_name": "coastal",
+      "description": "Coastal aerosol (band 1)",
+      "full_width_half_max": 0.027,
+      "name": "coastal"
+     },
+     {
+      "center_wavelength": 0.49,
+      "common_name": "blue",
+      "description": "Blue (band 2)",
+      "full_width_half_max": 0.098,
+      "name": "blue"
+     },
+     {
+      "center_wavelength": 0.56,
+      "common_name": "green",
+      "description": "Green (band 3)",
+      "full_width_half_max": 0.045,
+      "name": "green"
+     },
+     {
+      "center_wavelength": 0.665,
+      "common_name": "red",
+      "description": "Red (band 4)",
+      "full_width_half_max": 0.038,
+      "name": "red"
+     },
+     {
+      "center_wavelength": 0.704,
+      "common_name": "rededge",
+      "description": "Red edge 1 (band 5)",
+      "full_width_half_max": 0.019,
+      "name": "rededge1"
+     },
+     {
+      "center_wavelength": 0.74,
+      "common_name": "rededge",
+      "description": "Red edge 2 (band 6)",
+      "full_width_half_max": 0.018,
+      "name": "rededge2"
+     },
+     {
+      "center_wavelength": 0.783,
+      "common_name": "rededge",
+      "description": "Red edge 3 (band 7)",
+      "full_width_half_max": 0.028,
+      "name": "rededge3"
+     },
+     {
+      "center_wavelength": 0.842,
+      "common_name": "nir",
+      "description": "NIR 1 (band 8)",
+      "full_width_half_max": 0.145,
+      "name": "nir"
+     },
+     {
+      "center_wavelength": 0.865,
+      "common_name": "nir08",
+      "description": "NIR 2 (band 8A)",
+      "full_width_half_max": 0.033,
+      "name": "nir08"
+     },
+     {
+      "center_wavelength": 0.945,
+      "common_name": "nir09",
+      "description": "NIR 3 (band 9)",
+      "full_width_half_max": 0.026,
+      "name": "nir09"
+     },
+     {
+      "center_wavelength": 1.3735,
+      "common_name": "cirrus",
+      "description": "Cirrus (band 10)",
+      "full_width_half_max": 0.075,
+      "name": "cirrus"
+     },
+     {
+      "center_wavelength": 1.61,
+      "common_name": "swir16",
+      "description": "SWIR 1 (band 11)",
+      "full_width_half_max": 0.143,
+      "name": "swir16"
+     },
+     {
+      "center_wavelength": 2.19,
+      "common_name": "swir22",
+      "description": "SWIR 2 (band 12)",
+      "full_width_half_max": 0.242,
+      "name": "swir22"
+     }
+    ],
+    "gsd": [
+     10,
+     20,
+     60
+    ],
+    "instruments": [
+     "msi"
+    ],
+    "platform": [
+     "sentinel-2a",
+     "sentinel-2b"
+    ],
+    "sci:doi": [
+     "10.5270/s2_-znk9xsj"
+    ],
+    "view:off_nadir": [
+     0
+    ]
+   },
+   "title": "Sentinel-2 Level-1C",
+   "type": "Collection"
+  },
+  {
+   "description": "Sentinel-2 Collection 1 Level-2A, data from the Multispectral Instrument (MSI) onboard Sentinel-2",
+   "extent": {
+    "spatial": {
+     "bbox": [
+      [
+       -180,
+       -90,
+       180,
+       90
+      ]
+     ]
+    },
+    "temporal": {
+     "interval": [
+      [
+       "2015-06-27T10:25:31.456000Z",
+       null
+      ]
+     ]
+    }
+   },
+   "id": "sentinel-2-c1-l2a",
+   "item_assets": {
+    "aot": {
+     "gsd": 20,
+     "proj:shape": [
+      5490,
+      5490
+     ],
+     "proj:transform": [
+      20,
+      0,
+      600000,
+      0,
+      -20,
+      4000000
+     ],
+     "raster:bands": [
+      {
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 0,
+       "scale": 0.001,
+       "spatial_resolution": 20
+      }
+     ],
+     "roles": [
+      "data"
+     ],
+     "title": "Aerosol optical thickness (AOT)",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "blue": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.49,
+       "common_name": "blue",
+       "full_width_half_max": 0.098,
+       "name": "B02"
+      }
+     ],
+     "gsd": 10,
+     "proj:shape": [
+      10980,
+      10980
+     ],
+     "proj:transform": [
+      10,
+      0,
+      600000,
+      0,
+      -10,
+      4000000
+     ],
+     "raster:bands": [
+      {
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": -0.1,
+       "scale": 0.0001,
+       "spatial_resolution": 10
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "Blue - 10m",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "cloud": {
+     "gsd": 20,
+     "proj:shape": [
+      5490,
+      5490
+     ],
+     "proj:transform": [
+      20,
+      0,
+      600000,
+      0,
+      -20,
+      4000000
+     ],
+     "raster:bands": [
+      {
+       "data_type": "uint8",
+       "nodata": 0,
+       "spatial_resolution": 20
+      }
+     ],
+     "roles": [
+      "data",
+      "cloud"
+     ],
+     "title": "Cloud Probabilities",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "coastal": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.443,
+       "common_name": "coastal",
+       "full_width_half_max": 0.027,
+       "name": "B01"
+      }
+     ],
+     "gsd": 60,
+     "proj:shape": [
+      1830,
+      1830
+     ],
+     "proj:transform": [
+      60,
+      0,
+      600000,
+      0,
+      -60,
+      4000000
+     ],
+     "raster:bands": [
+      {
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": -0.1,
+       "scale": 0.0001,
+       "spatial_resolution": 60
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "Coastal - 60m",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "granule_metadata": {
+     "roles": [
+      "metadata"
+     ],
+     "type": "application/xml"
+    },
+    "green": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.56,
+       "common_name": "green",
+       "full_width_half_max": 0.045,
+       "name": "B03"
+      }
+     ],
+     "gsd": 10,
+     "proj:shape": [
+      10980,
+      10980
+     ],
+     "proj:transform": [
+      10,
+      0,
+      600000,
+      0,
+      -10,
+      4000000
+     ],
+     "raster:bands": [
+      {
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": -0.1,
+       "scale": 0.0001,
+       "spatial_resolution": 10
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "Green - 10m",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "nir": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.842,
+       "common_name": "nir",
+       "full_width_half_max": 0.145,
+       "name": "B08"
+      }
+     ],
+     "gsd": 10,
+     "proj:shape": [
+      10980,
+      10980
+     ],
+     "proj:transform": [
+      10,
+      0,
+      600000,
+      0,
+      -10,
+      4000000
+     ],
+     "raster:bands": [
+      {
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": -0.1,
+       "scale": 0.0001,
+       "spatial_resolution": 10
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "NIR 1 - 10m",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "nir08": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.865,
+       "common_name": "nir08",
+       "full_width_half_max": 0.033,
+       "name": "B8A"
+      }
+     ],
+     "gsd": 20,
+     "proj:shape": [
+      5490,
+      5490
+     ],
+     "proj:transform": [
+      20,
+      0,
+      600000,
+      0,
+      -20,
+      4000000
+     ],
+     "raster:bands": [
+      {
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": -0.1,
+       "scale": 0.0001,
+       "spatial_resolution": 20
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "NIR 2 - 20m",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "nir09": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.945,
+       "common_name": "nir09",
+       "full_width_half_max": 0.026,
+       "name": "B09"
+      }
+     ],
+     "gsd": 60,
+     "proj:shape": [
+      1830,
+      1830
+     ],
+     "proj:transform": [
+      60,
+      0,
+      600000,
+      0,
+      -60,
+      4000000
+     ],
+     "raster:bands": [
+      {
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": -0.1,
+       "scale": 0.0001,
+       "spatial_resolution": 60
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "NIR 3 - 60m",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "preview": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.665,
+       "common_name": "red",
+       "full_width_half_max": 0.038,
+       "name": "B04"
+      },
+      {
+       "center_wavelength": 0.56,
+       "common_name": "green",
+       "full_width_half_max": 0.045,
+       "name": "B03"
+      },
+      {
+       "center_wavelength": 0.49,
+       "common_name": "blue",
+       "full_width_half_max": 0.098,
+       "name": "B02"
+      }
+     ],
+     "roles": [
+      "overview"
+     ],
+     "title": "True color preview",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "product_metadata": {
+     "roles": [
+      "metadata"
+     ],
+     "type": "application/xml"
+    },
+    "red": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.665,
+       "common_name": "red",
+       "full_width_half_max": 0.038,
+       "name": "B04"
+      }
+     ],
+     "gsd": 10,
+     "proj:shape": [
+      10980,
+      10980
+     ],
+     "proj:transform": [
+      10,
+      0,
+      600000,
+      0,
+      -10,
+      4000000
+     ],
+     "raster:bands": [
+      {
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": -0.1,
+       "scale": 0.0001,
+       "spatial_resolution": 10
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "Red - 10m",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "rededge1": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.704,
+       "common_name": "rededge",
+       "full_width_half_max": 0.019,
+       "name": "B05"
+      }
+     ],
+     "gsd": 20,
+     "proj:shape": [
+      5490,
+      5490
+     ],
+     "proj:transform": [
+      20,
+      0,
+      600000,
+      0,
+      -20,
+      4000000
+     ],
+     "raster:bands": [
+      {
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": -0.1,
+       "scale": 0.0001,
+       "spatial_resolution": 20
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "Red Edge 1 - 20m",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "rededge2": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.74,
+       "common_name": "rededge",
+       "full_width_half_max": 0.018,
+       "name": "B06"
+      }
+     ],
+     "gsd": 20,
+     "proj:shape": [
+      5490,
+      5490
+     ],
+     "proj:transform": [
+      20,
+      0,
+      600000,
+      0,
+      -20,
+      4000000
+     ],
+     "raster:bands": [
+      {
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": -0.1,
+       "scale": 0.0001,
+       "spatial_resolution": 20
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "Red Edge 2 - 20m",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "rededge3": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.783,
+       "common_name": "rededge",
+       "full_width_half_max": 0.028,
+       "name": "B07"
+      }
+     ],
+     "gsd": 20,
+     "proj:shape": [
+      5490,
+      5490
+     ],
+     "proj:transform": [
+      20,
+      0,
+      600000,
+      0,
+      -20,
+      4000000
+     ],
+     "raster:bands": [
+      {
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": -0.1,
+       "scale": 0.0001,
+       "spatial_resolution": 20
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "Red Edge 3 - 20m",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "scl": {
+     "gsd": 20,
+     "proj:shape": [
+      5490,
+      5490
+     ],
+     "proj:transform": [
+      20,
+      0,
+      600000,
+      0,
+      -20,
+      4000000
+     ],
+     "raster:bands": [
+      {
+       "data_type": "uint8",
+       "nodata": 0,
+       "spatial_resolution": 20
+      }
+     ],
+     "roles": [
+      "data"
+     ],
+     "title": "Scene classification map (SCL)",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "snow": {
+     "proj:shape": [
+      5490,
+      5490
+     ],
+     "proj:transform": [
+      20,
+      0,
+      600000,
+      0,
+      -20,
+      4000000
+     ],
+     "raster:bands": [
+      {
+       "data_type": "uint8",
+       "nodata": 0,
+       "spatial_resolution": 20
+      }
+     ],
+     "roles": [
+      "data",
+      "snow-ice"
+     ],
+     "title": "Snow Probabilities",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "swir16": {
+     "eo:bands": [
+      {
+       "center_wavelength": 1.61,
+       "common_name": "swir16",
+       "full_width_half_max": 0.143,
+       "name": "B11"
+      }
+     ],
+     "gsd": 20,
+     "proj:shape": [
+      5490,
+      5490
+     ],
+     "proj:transform": [
+      20,
+      0,
+      600000,
+      0,
+      -20,
+      4000000
+     ],
+     "raster:bands": [
+      {
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": -0.1,
+       "scale": 0.0001,
+       "spatial_resolution": 20
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "SWIR 1.6\u03bcm - 20m",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "swir22": {
+     "eo:bands": [
+      {
+       "center_wavelength": 2.19,
+       "common_name": "swir22",
+       "full_width_half_max": 0.242,
+       "name": "B12"
+      }
+     ],
+     "gsd": 20,
+     "proj:shape": [
+      5490,
+      5490
+     ],
+     "proj:transform": [
+      20,
+      0,
+      600000,
+      0,
+      -20,
+      4000000
+     ],
+     "raster:bands": [
+      {
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": -0.1,
+       "scale": 0.0001,
+       "spatial_resolution": 20
+      }
+     ],
+     "roles": [
+      "data",
+      "reflectance"
+     ],
+     "title": "SWIR 2.2\u03bcm - 20m",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "thumbnail": {
+     "roles": [
+      "thumbnail"
+     ],
+     "title": "Thumbnail of preview image",
+     "type": "image/jpeg"
+    },
+    "tileinfo_metadata": {
+     "roles": [
+      "metadata"
+     ],
+     "type": "application/json"
+    },
+    "visual": {
+     "eo:bands": [
+      {
+       "center_wavelength": 0.665,
+       "common_name": "red",
+       "full_width_half_max": 0.038,
+       "name": "B04"
+      },
+      {
+       "center_wavelength": 0.56,
+       "common_name": "green",
+       "full_width_half_max": 0.045,
+       "name": "B03"
+      },
+      {
+       "center_wavelength": 0.49,
+       "common_name": "blue",
+       "full_width_half_max": 0.098,
+       "name": "B02"
+      }
+     ],
+     "gsd": 10,
+     "proj:shape": [
+      10980,
+      10980
+     ],
+     "proj:transform": [
+      10,
+      0,
+      600000,
+      0,
+      -10,
+      4000000
+     ],
+     "raster:bands": [
+      {
+       "data_type": "uint8",
+       "nodata": 0,
+       "spatial_resolution": 10
+      },
+      {
+       "data_type": "uint8",
+       "nodata": 0,
+       "spatial_resolution": 10
+      },
+      {
+       "data_type": "uint8",
+       "nodata": 0,
+       "spatial_resolution": 10
+      }
+     ],
+     "roles": [
+      "visual"
+     ],
+     "title": "True color image",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "wvp": {
+     "gsd": 20,
+     "proj:shape": [
+      5490,
+      5490
+     ],
+     "proj:transform": [
+      20,
+      0,
+      600000,
+      0,
+      -20,
+      4000000
+     ],
+     "raster:bands": [
+      {
+       "data_type": "uint16",
+       "nodata": 0,
+       "offset": 0,
+       "scale": 0.001,
+       "spatial_resolution": 20,
+       "unit": "cm"
+      }
+     ],
+     "roles": [
+      "data"
+     ],
+     "title": "Water Vapour (WVP)",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    }
+   },
+   "keywords": [
+    "sentinel",
+    "earth observation",
+    "esa"
+   ],
+   "license": "proprietary",
+   "links": [
+    {
+     "href": "https://earth-search.aws.element84.com/v1/collections/sentinel-2-c1-l2a",
+     "rel": "self",
+     "type": "application/json"
+    },
+    {
+     "href": "https://doi.org/10.5270/S2_-742ikth",
+     "rel": "cite-as",
+     "title": "Copernicus Sentinel-2 MSI Level-2A (L2A) Bottom-of-Atmosphere Radiance"
+    },
+    {
+     "href": "https://sentinel.esa.int/documents/247904/690755/Sentinel_Data_Legal_Notice",
+     "rel": "license",
+     "title": "proprietary"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1",
+     "rel": "parent",
+     "type": "application/json"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1",
+     "rel": "root",
+     "type": "application/json"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1/collections/sentinel-2-c1-l2a/items",
+     "rel": "items",
+     "type": "application/geo+json"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1/collections/sentinel-2-c1-l2a/queryables",
+     "rel": "http://www.opengis.net/def/rel/ogc/1.0/queryables",
+     "type": "application/schema+json"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1/collections/sentinel-2-c1-l2a/aggregate",
+     "method": "GET",
+     "rel": "aggregate",
+     "type": "application/json"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1/collections/sentinel-2-c1-l2a/aggregations",
+     "rel": "aggregations",
+     "type": "application/json"
+    }
+   ],
+   "providers": [
+    {
+     "name": "ESA",
+     "roles": [
+      "producer"
+     ],
+     "url": "https://earth.esa.int/web/guest/home"
+    },
+    {
+     "name": "Sinergise",
+     "roles": [
+      "processor"
+     ],
+     "url": "https://registry.opendata.aws/sentinel-2/"
+    },
+    {
+     "name": "AWS",
+     "roles": [
+      "host"
+     ],
+     "url": "http://sentinel-pds.s3-website.eu-central-1.amazonaws.com/"
+    },
+    {
+     "name": "Element 84",
+     "roles": [
+      "processor"
+     ],
+     "url": "https://element84.com"
+    }
+   ],
+   "stac_extensions": [
+    "https://stac-extensions.github.io/item-assets/v1.0.0/schema.json",
+    "https://stac-extensions.github.io/view/v1.0.0/schema.json",
+    "https://stac-extensions.github.io/scientific/v1.0.0/schema.json",
+    "https://stac-extensions.github.io/raster/v1.1.0/schema.json",
+    "https://stac-extensions.github.io/eo/v1.0.0/schema.json"
+   ],
+   "stac_version": "1.0.0",
+   "summaries": {
+    "constellation": [
+     "sentinel-2"
+    ],
+    "eo:bands": [
+     {
+      "center_wavelength": 0.443,
+      "common_name": "coastal",
+      "description": "Coastal aerosol (band 1)",
+      "full_width_half_max": 0.027,
+      "name": "coastal"
+     },
+     {
+      "center_wavelength": 0.49,
+      "common_name": "blue",
+      "description": "Blue (band 2)",
+      "full_width_half_max": 0.098,
+      "name": "blue"
+     },
+     {
+      "center_wavelength": 0.56,
+      "common_name": "green",
+      "description": "Green (band 3)",
+      "full_width_half_max": 0.045,
+      "name": "green"
+     },
+     {
+      "center_wavelength": 0.665,
+      "common_name": "red",
+      "description": "Red (band 4)",
+      "full_width_half_max": 0.038,
+      "name": "red"
+     },
+     {
+      "center_wavelength": 0.704,
+      "common_name": "rededge",
+      "description": "Red edge 1 (band 5)",
+      "full_width_half_max": 0.019,
+      "name": "rededge1"
+     },
+     {
+      "center_wavelength": 0.74,
+      "common_name": "rededge",
+      "description": "Red edge 2 (band 6)",
+      "full_width_half_max": 0.018,
+      "name": "rededge2"
+     },
+     {
+      "center_wavelength": 0.783,
+      "common_name": "rededge",
+      "description": "Red edge 3 (band 7)",
+      "full_width_half_max": 0.028,
+      "name": "rededge3"
+     },
+     {
+      "center_wavelength": 0.842,
+      "common_name": "nir",
+      "description": "NIR 1 (band 8)",
+      "full_width_half_max": 0.145,
+      "name": "nir"
+     },
+     {
+      "center_wavelength": 0.865,
+      "common_name": "nir08",
+      "description": "NIR 2 (band 8A)",
+      "full_width_half_max": 0.033,
+      "name": "nir08"
+     },
+     {
+      "center_wavelength": 0.945,
+      "common_name": "nir09",
+      "description": "NIR 3 (band 9)",
+      "full_width_half_max": 0.026,
+      "name": "nir09"
+     },
+     {
+      "center_wavelength": 1.3735,
+      "common_name": "cirrus",
+      "description": "Cirrus (band 10)",
+      "full_width_half_max": 0.075,
+      "name": "cirrus"
+     },
+     {
+      "center_wavelength": 1.61,
+      "common_name": "swir16",
+      "description": "SWIR 1 (band 11)",
+      "full_width_half_max": 0.143,
+      "name": "swir16"
+     },
+     {
+      "center_wavelength": 2.19,
+      "common_name": "swir22",
+      "description": "SWIR 2 (band 12)",
+      "full_width_half_max": 0.242,
+      "name": "swir22"
+     }
+    ],
+    "gsd": [
+     10,
+     20,
+     60
+    ],
+    "instruments": [
+     "msi"
+    ],
+    "platform": [
+     "sentinel-2a",
+     "sentinel-2b"
+    ],
+    "sci:doi": [
+     "10.5270/s2_-znk9xsj"
+    ],
+    "view:off_nadir": [
+     0
+    ]
+   },
+   "title": "Sentinel-2 Collection 1 Level-2A",
+   "type": "Collection"
+  },
+  {
+   "description": "Sentinel-1 is a pair of Synthetic Aperture Radar (SAR) imaging satellites launched in 2014 and 2016 by the European Space Agency (ESA). Their 6 day revisit cycle and ability to observe through clouds makes this dataset perfect for sea and land monitoring, emergency response due to environmental disasters, and economic applications. This dataset represents the global Sentinel-1 GRD archive, from beginning to the present, converted to cloud-optimized GeoTIFF format.",
+   "extent": {
+    "spatial": {
+     "bbox": [
+      [
+       -180,
+       -90,
+       180,
+       90
+      ]
+     ]
+    },
+    "temporal": {
+     "interval": [
+      [
+       "2014-10-10T00:28:21Z",
+       null
+      ]
+     ]
+    }
+   },
+   "id": "sentinel-1-grd",
+   "item_assets": {
+    "hh": {
+     "raster:bands": [
+      {
+       "data_type": "uint16",
+       "nodata": 0
+      }
+     ],
+     "roles": [
+      "data"
+     ],
+     "title": "HH Data",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "hv": {
+     "raster:bands": [
+      {
+       "data_type": "uint16",
+       "nodata": 0
+      }
+     ],
+     "roles": [
+      "data"
+     ],
+     "title": "HV Data",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "safe-manifest": {
+     "roles": [
+      "metadata"
+     ],
+     "title": "SAFE Manifest File",
+     "type": "application/xml"
+    },
+    "schema-calibration-hh": {
+     "roles": [
+      "metadata"
+     ],
+     "title": "HH Calibration Schema",
+     "type": "application/xml"
+    },
+    "schema-calibration-hv": {
+     "roles": [
+      "metadata"
+     ],
+     "title": "HV Calibration Schema",
+     "type": "application/xml"
+    },
+    "schema-calibration-vh": {
+     "roles": [
+      "metadata"
+     ],
+     "title": "VH Calibration Schema",
+     "type": "application/xml"
+    },
+    "schema-calibration-vv": {
+     "roles": [
+      "metadata"
+     ],
+     "title": "VV Calibration Schema",
+     "type": "application/xml"
+    },
+    "schema-noise-hh": {
+     "roles": [
+      "metadata"
+     ],
+     "title": "HH Noise Schema",
+     "type": "application/xml"
+    },
+    "schema-noise-hv": {
+     "roles": [
+      "metadata"
+     ],
+     "title": "HV Noise Schema",
+     "type": "application/xml"
+    },
+    "schema-noise-vh": {
+     "roles": [
+      "metadata"
+     ],
+     "title": "VH Noise Schema",
+     "type": "application/xml"
+    },
+    "schema-noise-vv": {
+     "roles": [
+      "metadata"
+     ],
+     "title": "VV Noise Schema",
+     "type": "application/xml"
+    },
+    "schema-product-hh": {
+     "roles": [
+      "metadata"
+     ],
+     "title": "HH Product Schema",
+     "type": "application/xml"
+    },
+    "schema-product-hv": {
+     "roles": [
+      "metadata"
+     ],
+     "title": "HV Product Schema",
+     "type": "application/xml"
+    },
+    "schema-product-vh": {
+     "roles": [
+      "metadata"
+     ],
+     "title": "VH Product Schema",
+     "type": "application/xml"
+    },
+    "schema-product-vv": {
+     "roles": [
+      "metadata"
+     ],
+     "title": "VV Product Schema",
+     "type": "application/xml"
+    },
+    "thumbnail": {
+     "roles": [
+      "thumbnail"
+     ],
+     "title": "Thumbnail Image",
+     "type": "image/png"
+    },
+    "vh": {
+     "raster:bands": [
+      {
+       "data_type": "uint16",
+       "nodata": 0
+      }
+     ],
+     "roles": [
+      "data"
+     ],
+     "title": "VH Data",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    },
+    "vv": {
+     "raster:bands": [
+      {
+       "data_type": "uint16",
+       "nodata": 0
+      }
+     ],
+     "roles": [
+      "data"
+     ],
+     "title": "VV Data",
+     "type": "image/tiff; application=geotiff; profile=cloud-optimized"
+    }
+   },
+   "keywords": [
+    "ESA",
+    "Copernicus",
+    "Sentinel",
+    "C-Band",
+    "SAR",
+    "GRD"
+   ],
+   "license": "proprietary",
+   "links": [
+    {
+     "href": "https://earth-search.aws.element84.com/v1/collections/sentinel-1-grd",
+     "rel": "self",
+     "type": "application/json"
+    },
+    {
+     "href": "https://sentinels.copernicus.eu/web/sentinel/technical-guides/sentinel-1-sar/products-algorithms/level-1-algorithms/ground-range-detected",
+     "rel": "about",
+     "title": "Sentinel-1 Ground Range Detected (GRD) Technical Guide"
+    },
+    {
+     "href": "https://sentinel.esa.int/documents/247904/690755/Sentinel_Data_Legal_Notice",
+     "rel": "license",
+     "title": "Copernicus Sentinel data terms"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1",
+     "rel": "parent",
+     "type": "application/json"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1",
+     "rel": "root",
+     "type": "application/json"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1/collections/sentinel-1-grd/items",
+     "rel": "items",
+     "type": "application/geo+json"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1/collections/sentinel-1-grd/queryables",
+     "rel": "http://www.opengis.net/def/rel/ogc/1.0/queryables",
+     "type": "application/schema+json"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1/collections/sentinel-1-grd/aggregate",
+     "method": "GET",
+     "rel": "aggregate",
+     "type": "application/json"
+    },
+    {
+     "href": "https://earth-search.aws.element84.com/v1/collections/sentinel-1-grd/aggregations",
+     "rel": "aggregations",
+     "type": "application/json"
+    }
+   ],
+   "providers": [
+    {
+     "name": "ESA",
+     "roles": [
+      "producer",
+      "processor",
+      "licensor"
+     ],
+     "url": "https://earth.esa.int/web/guest/home"
+    },
+    {
+     "name": "AWS",
+     "roles": [
+      "host"
+     ],
+     "url": "https://registry.opendata.aws/sentinel-1"
+    },
+    {
+     "name": "Element 84",
+     "roles": [
+      "processor"
+     ],
+     "url": "https://element84.com"
+    }
+   ],
+   "stac_extensions": [
+    "https://stac-extensions.github.io/storage/v1.0.0/schema.json",
+    "https://stac-extensions.github.io/sar/v1.0.0/schema.json",
+    "https://stac-extensions.github.io/sat/v1.0.0/schema.json",
+    "https://stac-extensions.github.io/item-assets/v1.0.0/schema.json",
+    "https://stac-extensions.github.io/raster/v1.1.0/schema.json"
+   ],
+   "stac_version": "1.0.0",
+   "summaries": {
+    "constellation": [
+     "sentinel-1"
+    ],
+    "platform": [
+     "sentinel-1a",
+     "sentinel-1b"
+    ],
+    "s1:orbit_source": [
+     "DOWNLINK",
+     "POEORB",
+     "PREORB",
+     "RESORB"
+    ],
+    "s1:processing_level": [
+     "1"
+    ],
+    "s1:product_timeliness": [
+     "NRT-10m",
+     "NRT-1h",
+     "NRT-3h",
+     "Fast-24h",
+     "Off-line",
+     "Reprocessing"
+    ],
+    "s1:resolution": [
+     "full",
+     "high",
+     "medium"
+    ],
+    "sar:center_frequency": [
+     5.405
+    ],
+    "sar:frequency_band": [
+     "C"
+    ],
+    "sar:instrument_mode": [
+     "IW",
+     "EW",
+     "SM"
+    ],
+    "sar:looks_azimuth": [
+     1,
+     6,
+     2
+    ],
+    "sar:looks_equivalent_number": [
+     4.4,
+     29.7,
+     2.7,
+     10.7,
+     3.7
+    ],
+    "sar:looks_range": [
+     5,
+     6,
+     3,
+     2
+    ],
+    "sar:observation_direction": [
+     "right"
+    ],
+    "sar:pixel_spacing_azimuth": [
+     10,
+     25,
+     40,
+     3.5
+    ],
+    "sar:pixel_spacing_range": [
+     10,
+     25,
+     40,
+     3.5
+    ],
+    "sar:polarizations": [
+     [
+      "VV",
+      "VH"
+     ],
+     [
+      "HH",
+      "HV"
+     ],
+     [
+      "VV"
+     ],
+     [
+      "VH"
+     ],
+     [
+      "HH"
+     ],
+     [
+      "HV"
+     ]
+    ],
+    "sar:product_type": [
+     "GRD"
+    ],
+    "sar:resolution_azimuth": [
+     22,
+     23,
+     50,
+     87,
+     9
+    ],
+    "sar:resolution_range": [
+     20,
+     23,
+     50,
+     93,
+     9
+    ],
+    "sat:orbit_state": [
+     "ascending",
+     "descending"
+    ],
+    "sat:platform_international_designator": [
+     "2014-016A",
+     "2016-025A",
+     "0000-000A"
+    ],
+    "storage:platform": [
+     "AWS"
+    ],
+    "storage:region": [
+     "eu-central-1"
+    ],
+    "storage:requester_pays": [
+     true
+    ]
+   },
+   "title": "Sentinel-1 Level-1C Ground Range Detected (GRD)",
+   "type": "Collection"
+  }
+ ],
+ "context": {
+  "limit": 100,
+  "matched": 9,
+  "page": 1,
+  "returned": 9
+ },
+ "links": [
+  {
+   "href": "https://earth-search.aws.element84.com/v1/collections",
+   "rel": "self",
+   "type": "application/json"
+  },
+  {
+   "href": "https://earth-search.aws.element84.com/v1",
+   "rel": "root",
+   "type": "application/json"
+  }
+ ]
+}

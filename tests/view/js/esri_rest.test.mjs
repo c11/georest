@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fakeFetch, fixture, response } from "./esrifake.mjs";
 import {
-  EsriError, esriRequest, serviceInfo, serviceKind, isWebMercator, toGeoJSON, toEsriPolygon, timeSteps, catalogYears,
+  EsriError, esriRequest, serviceInfo, serviceKind, isWebMercator, toGeoJSON, toEsriPolygon, timeSteps, catalogYears, catalogItems,
 } from "../../../src/georest/view/static/js/esri/rest.js";
 
 const NFHL = fixture("nfhl_info").request.url;
@@ -118,6 +118,20 @@ test("toGeoJSON puts counterclockwise rings in the polygon before them as holes"
   assert.equal(two.type, "MultiPolygon");
 });
 
+test("toGeoJSON writes rings in GeoJSON winding: outer counterclockwise, holes clockwise", () => {
+  const outer = [[0, 0], [0, 10], [10, 10], [10, 0], [0, 0]]; // clockwise, Esri's outer ring
+  const hole = [[2, 2], [8, 2], [8, 8], [2, 8], [2, 2]]; // counterclockwise, Esri's hole
+  const area2 = (ring) => ring.reduce((a, [x, y], i) => {
+    const [x2, y2] = ring[(i + 1) % ring.length];
+    return a + (x * y2 - x2 * y);
+  }, 0);
+  const g = toGeoJSON({ rings: [outer, hole] });
+  assert.ok(area2(g.coordinates[0]) > 0, "outer counterclockwise");
+  assert.ok(area2(g.coordinates[1]) < 0, "hole clockwise");
+  const m = toGeoJSON({ rings: [outer, outer.map(([x, y]) => [x + 20, y])] });
+  m.coordinates.forEach((p) => assert.ok(area2(p[0]) > 0));
+});
+
 const signedArea = (ring) => ring.reduce((a, [x, y], i) => {
   const [x2, y2] = ring[(i + 1) % ring.length];
   return a + (x * y2 - x2 * y);
@@ -153,6 +167,47 @@ test("catalogYears reads the distinct catalog years", async () => {
   assert.deepEqual(years, want.slice().sort((a, b) => a - b));
   assert.equal(fetch.calls[0].params.returnDistinctValues, "true");
   assert.equal(await catalogYears(STATES, {}, { fetch }), null);
+});
+
+// A time-enabled image service with a year field and no interval, at its own URL
+const yearly = (name) => ({
+  url: `https://example.com/arcgis/rest/services/${name}/ImageServer`,
+  info: { timeInfo: { startTimeField: "start_time" }, fields: [{ name: "objectid", type: "esriFieldTypeOID" }, { name: "year" }] },
+});
+
+test("catalogYears asks the service once per page, as serviceInfo", async () => {
+  const { url, info } = yearly("yearsonce");
+  const fetch = fakeFetch([[url + "/query", { features: [{ attributes: { year: 2001 } }, { attributes: { year: 2000 } }] }]]);
+  const [a, b] = await Promise.all([catalogYears(url, info, { fetch }), catalogYears(url, info, { fetch })]);
+  assert.deepEqual(await catalogYears(url + "/", info, { fetch }), [2000, 2001]);
+  assert.deepEqual([a, b], [[2000, 2001], [2000, 2001]]);
+  assert.equal(fetch.calls.length, 1);
+});
+
+test("a catalogYears that failed is asked again", async () => {
+  const { url, info } = yearly("yearsagain");
+  let n = 0;
+  const fetch = fakeFetch([[url + "/query", () => (n++ ? { features: [{ attributes: { year: 1999 } }] } : { __status: 503 })]]);
+  await assert.rejects(catalogYears(url, info, { fetch }), /HTTP 503/);
+  assert.deepEqual(await catalogYears(url, info, { fetch }), [1999]);
+});
+
+test("catalogItems: each catalog year's object ids, in one request, asked once", async () => {
+  const { url, info } = yearly("items");
+  const fetch = fakeFetch([
+    [url + "/query", { objectIdFieldName: "objectid", features: [[7, 2001], [3, 2000], [9, 2001]].map(([objectid, year]) => ({ attributes: { objectid, year } })) }],
+  ]);
+  const [c] = await Promise.all([catalogItems(url, info, { fetch }), catalogItems(url, info, { fetch })]);
+  assert.deepEqual([...c.byYear.entries()], [[2000, [3]], [2001, [7, 9]]]);
+  assert.equal(c.complete, true);
+  assert.equal(fetch.calls.length, 1);
+  assert.deepEqual(fetch.calls[0].params.outFields.split(",").sort(), ["objectid", "year"]);
+  // a catalog cut short by the service's record limit says so
+  const more = yearly("itemsmore");
+  const f2 = fakeFetch([[more.url + "/query", { exceededTransferLimit: true, features: [{ attributes: { objectid: 1, year: 2000 } }] }]]);
+  assert.equal((await catalogItems(more.url, more.info, { fetch: f2 })).complete, false);
+  // a service with no year field has none
+  assert.equal(await catalogItems(url, { timeInfo: {}, fields: [] }, { fetch }), null);
 });
 
 test("an error with details and no message reads as its details", async () => {

@@ -18,12 +18,13 @@ import { eePlugin } from "./ee.js";
 import { tilesPlugin } from "./tiles.js";
 import { geojsonPlugin } from "./geojson.js";
 import { esriPlugin } from "./esri.js";
+import { lidarPlugin } from "./lidar.js";
 
 // Filled on first use: the plug-ins import engine modules that import this
 // registry, so the list cannot be built while those modules load.
 export const PLUGINS = [];
 function plugins() {
-  if (!PLUGINS.length) PLUGINS.push(eePlugin, tilesPlugin, geojsonPlugin, esriPlugin);
+  if (!PLUGINS.length) PLUGINS.push(eePlugin, tilesPlugin, geojsonPlugin, esriPlugin, lidarPlugin);
   return PLUGINS;
 }
 
