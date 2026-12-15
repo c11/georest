@@ -248,3 +248,27 @@ test("an area chart draws its hidden lines as legend-only", () => {
   const { traces } = chartFigure(r, theme, {}, { hidden: new Set(["Grass"]) });
   assert.deepEqual(traces.map((t) => t.visible), [true, "legendonly"]);
 });
+
+import { savedLayout, SAVED_MARGIN, tipText } from "../../../src/georest/view/static/js/charts/sankey.js";
+
+test("a saved Sankey has a margin left and right, and its title starts where the diagram does", () => {
+  assert.equal(SAVED_MARGIN, 32); // 2rem
+  const L = savedLayout(900, 600, { titleLines: 1, subLines: 1 });
+  assert.equal(L.width, 900 + 2 * 32);
+  assert.equal(L.chartX, 32);
+  assert.equal(L.titleX, L.chartX);
+  assert.equal(L.textWidth, 900); // the title wraps to the diagram's width
+  assert.ok(L.head > 0 && L.height === 600 + L.head);
+  const untitled = savedLayout(900, 600, { titleLines: 0, subLines: 0 });
+  assert.equal(untitled.head, 0);
+  assert.equal(untitled.width, 964);
+});
+
+test("a saved Sankey's hover text is the live chart's tooltip, one line each", () => {
+  assert.equal(tipText(["Forest (2001) → Pasture (2012)", "12.5 % Area"]), "Forest (2001) → Pasture (2012)\n12.5 % Area");
+});
+
+test("a Sankey page brightens the flow under the pointer, as the live chart does", () => {
+  const html = sankeyHtml('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>', { title: "x" });
+  assert.match(html, /path\.link:hover\{stroke-opacity:0?\.9\}/);
+});

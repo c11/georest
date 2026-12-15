@@ -208,3 +208,99 @@ test("Query on an image service asks for no geometry and outlines nothing", asyn
   assert.equal(id.params.returnGeometry, "false");
   assert.deepEqual(vectors, []);
 });
+
+// A class map whose legend names its classes but not their values (RAVG:
+// six legend items, values 1 to 9): the class is the legend swatch whose
+// color the service draws at the point.
+const RAVG = "https://imagery.example/arcgis/rest/services/RAVG/ImageServer";
+const RAVG_INFO = { pixelType: "U8", bandCount: 1, minValues: [1], maxValues: [9] };
+const RAVG_LEGEND = { type: "images", title: "RAVG", items: [
+  { label: "0% CC mortality", src: "", color: "#38a800" },
+  { label: "0% < CC mortality < 25%", src: "", color: "#ffff00" },
+  { label: "25% <= CC mortality < 50%", src: "", color: "#ffaa00" },
+  { label: "50% <= CC mortality < 75%", src: "", color: "#ff5500" },
+  { label: "CC mortality >= 75%", src: "", color: "#a80000" },
+  { label: "Masked", src: "", color: "#9c9c9c" }] };
+
+test("identifyImage names a class by the color drawn there when the legend has no values", async () => {
+  const asked = [];
+  const pixelAt = async (url) => { asked.push(url); return [170, 2, 1, 255]; };   // near #a80000
+  const fetch = fakeFetch([[() => true, { value: "5" }]]);
+  const rs = await identifyImage(RAVG, ZONE, { mosaicRule: { mosaicMethod: "esriMosaicAttribute" } }, RAVG_LEGEND,
+                                 { fetch, info: RAVG_INFO, layer: LAYER, pixelAt });
+  assert.equal(rs[0].data.bands[0].value, 5);
+  assert.equal(rs[0].data.bands[0].label, "CC mortality >= 75%");
+  // the card shows the class's swatch, as a class map with numbered classes does
+  assert.equal(rs[0].data.bands[0].color, "#a80000");
+  // the color comes from the layer as drawn: an exportImage with its mosaic rule, nearest neighbor
+  assert.match(asked[0], /exportImage\?/);
+  assert.match(decodeURIComponent(asked[0]), /mosaicRule=\{"mosaicMethod":"esriMosaicAttribute"\}/);
+  assert.match(asked[0], /interpolation=RSP_NearestNeighbor/);
+});
+
+test("a value's class found by color is remembered for the layer, not asked again", async () => {
+  let n = 0;
+  const pixelAt = async () => { n += 1; return [255, 85, 0, 255]; };   // #ff5500
+  const fetch = fakeFetch([[() => true, { value: "4" }]]);
+  const layer = { id: "ravg-cache", name: "RAVG" };
+  await identifyImage(RAVG, ZONE, {}, RAVG_LEGEND, { fetch, info: RAVG_INFO, layer, pixelAt });
+  const rs = await identifyImage(RAVG, ZONE, {}, RAVG_LEGEND, { fetch, info: RAVG_INFO, layer, pixelAt });
+  assert.equal(rs[0].data.bands[0].label, "50% <= CC mortality < 75%");
+  assert.equal(n, 1);
+});
+
+test("a drawn color near no swatch, or no color at all, leaves the number alone", async () => {
+  const fetch = fakeFetch([[() => true, { value: "7" }]]);
+  const far = await identifyImage(RAVG, ZONE, {}, RAVG_LEGEND,
+                                  { fetch, info: RAVG_INFO, layer: { id: "far" }, pixelAt: async () => [0, 0, 255, 255] });
+  assert.equal(far[0].data.bands[0].value, 7);
+  assert.equal(far[0].data.bands[0].label, null);
+  const none = await identifyImage(RAVG, ZONE, {}, RAVG_LEGEND,
+                                   { fetch, info: RAVG_INFO, layer: { id: "none" }, pixelAt: async () => null });
+  assert.equal(none[0].data.bands[0].label, null);
+});
+
+// The legend a Query needs, when the layer's own did not arrive (RAVG's
+// /legend is slow: one of two layers on the service timed out and kept none).
+const RAVG_LEGEND_ANSWER = { layers: [{ layerId: 0, layerName: "RAVG", legendType: "Unique Values",
+  legend: RAVG_LEGEND.items.map((it) => ({ label: it.label, imageData: "", contentType: "image/png" })) }] };
+const COLORS = Object.fromEntries(RAVG_LEGEND.items.map((it) => [it.label, it.color]));
+const paint = async (lg) => ({ ...lg, items: lg.items.map((it) => ({ ...it, color: COLORS[it.label] })) });
+
+test("Query on an image layer with no legend yet asks for the legend, then names the class", async () => {
+  const { esriPlugin } = await import("../../../src/georest/view/static/js/plugins/esri.js");
+  const url = "https://imagery.example/arcgis/rest/services/RAVG2/ImageServer";
+  const fetch = fakeFetch([[url, RAVG_INFO], [url + "/legend", RAVG_LEGEND_ANSWER], [url + "/identify", { value: "5" }]]);
+  const layer = { id: "ravg-nolegend", name: "RAVG 2020", kind: "esri.image", item: url, viz: { esri: { time: [0, 1] } }, legend: null };
+  const rs = await esriPlugin.query({}, layer, ZONE, { fetch, swatchColors: paint, pixelAt: async () => [168, 0, 0, 255] });
+  assert.equal(rs[0].data.bands[0].label, "CC mortality >= 75%");
+  assert.equal(fetch.calls.filter((c) => c.base === url + "/legend").length, 1);
+});
+
+test("layers on the same service share one legend request, and a failed one is asked again", async () => {
+  const { esriPlugin } = await import("../../../src/georest/view/static/js/plugins/esri.js");
+  const url = "https://imagery.example/arcgis/rest/services/RAVG3/ImageServer";
+  let legendAsks = 0;
+  const fetch = fakeFetch([[url + "/legend", () => (++legendAsks === 1 ? new Error("timed out") : RAVG_LEGEND_ANSWER)]]);
+  const ctx = { fetch, swatchColors: paint };
+  const a = { id: "a", name: "RAVG 2020", url, info: RAVG_INFO, viz: { esri: { time: [0, 1] } } };
+  const b = { id: "b", name: "RAVG newest", url, info: RAVG_INFO, viz: { esri: { mosaicRule: { m: 1 } } } };
+  const [la, lb] = await Promise.all([esriPlugin.legend(a, ctx), esriPlugin.legend(b, ctx)]);
+  assert.equal(legendAsks, 2); // the first failed, one retry served both
+  assert.equal(la.items.length, 6);
+  assert.equal(lb.items[4].label, "CC mortality >= 75%");
+});
+
+test("a color lookup that does not answer in time leaves the value, and is asked again next time", async () => {
+  const fetch = fakeFetch([[() => true, { value: "5" }]]);
+  const never = () => new Promise(() => {});
+  const layer = { id: "slow-pixel", name: "RAVG" };
+  const t0 = Date.now();
+  const rs = await identifyImage(RAVG, ZONE, {}, RAVG_LEGEND, { fetch, info: RAVG_INFO, layer, pixelAt: never, pixelTimeout: 50 });
+  assert.ok(Date.now() - t0 < 1000);
+  assert.equal(rs[0].data.bands[0].value, 5);
+  assert.equal(rs[0].data.bands[0].label, null);
+  const again = await identifyImage(RAVG, ZONE, {}, RAVG_LEGEND,
+                                    { fetch, info: RAVG_INFO, layer, pixelAt: async () => [168, 0, 0, 255], pixelTimeout: 50 });
+  assert.equal(again[0].data.bands[0].label, "CC mortality >= 75%");
+});

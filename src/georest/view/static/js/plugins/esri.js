@@ -19,6 +19,34 @@ import { tableResults } from "../engine/query.js";
 
 export const esriOptsOf = (r) => (r && r.viz && r.viz.esri) || {};
 
+// One /legend request per service and drawing (raster function, bands),
+// shared by every layer that draws it, and asked once more when it fails: a
+// slow service (RAVG's /legend) timed out for one of two layers, which then
+// had no legend, and so no class names in Query or Chart area.
+const LEGENDS = new Map();
+const LEGEND_TRIES = 2;
+export function sharedLegend(url, info, esriOpts, { fetch, title, paint } = {}) {
+  const o = esriOpts || {};
+  const key = JSON.stringify([url, o.renderingRule || null, o.bandIds === undefined ? null : o.bandIds, o.layers || null]);
+  if (!LEGENDS.has(key)) {
+    const ask = async () => {
+      let last;
+      for (let i = 0; i < LEGEND_TRIES; i++) {
+        try {
+          return await (paint || withSwatchColors)(await serviceLegend(url, info, o, { fetch, title }));
+        } catch (e) {
+          last = e;
+        }
+      }
+      LEGENDS.delete(key); // the next layer or Query asks again
+      throw last;
+    };
+    LEGENDS.set(key, ask());
+  }
+  // each layer's legend carries its own name
+  return LEGENDS.get(key).then((lg) => (lg && title ? { ...lg, title } : lg));
+}
+
 // A view to identify in when the map gives none: a small box around the point.
 const viewAround = (p) => ({ bounds: { west: p.lng - 0.01, south: p.lat - 0.01, east: p.lng + 0.01, north: p.lat + 0.01 }, width: 256, height: 256 });
 
@@ -147,10 +175,15 @@ export const esriPlugin = {
       opts = { ...opts, layers: `show:${sub.id}` };
     }
     const info = await serviceInfo(url, { fetch: qctx.fetch });
-    const common = { fetch: qctx.fetch, info, layer, precision: qctx.query && qctx.query.precision };
+    const common = { fetch: qctx.fetch, info, layer, precision: qctx.query && qctx.query.precision, pixelAt: qctx.pixelAt };
     if (serviceKind(url, info, opts) === "esri.feature") return queryFeatures(target, layer, point, qctx, common);
-    // an image service answers with pixel values: no shapes to outline
-    if (/\/ImageServer$/i.test(url)) return identifyImage(url, point, opts, layer.legend, common);
+    // an image service answers with pixel values: no shapes to outline. Its
+    // classes come from the legend; one that did not arrive with the layer is asked now.
+    if (/\/ImageServer$/i.test(url)) {
+      let legend = layer.legend && layer.legend.type ? layer.legend : null;
+      if (!legend) legend = await sharedLegend(url, info, opts, { fetch: qctx.fetch, title: layer.name, paint: qctx.swatchColors }).catch(() => null);
+      return identifyImage(url, point, opts, legend, common);
+    }
     return identifyMap(url, point, qctx.view || viewAround(point), opts, { ...common, onVectors: qctx.onVectors });
   },
   // The service's legend (/legend), once it is drawn; its swatches' colors
@@ -158,7 +191,7 @@ export const esriPlugin = {
   async legend(r, ctx) {
     if (!r.info) return null;
     if (r.kind === "esri.feature") return r.renderer ? r.renderer.legend(r.name) : null;
-    return withSwatchColors(await serviceLegend(r.url, r.info, esriOptsOf(r), { fetch: ctx.fetch, title: r.name }));
+    return sharedLegend(r.url, r.info, esriOptsOf(r), { fetch: ctx.fetch, title: r.name, paint: ctx.swatchColors });
   },
   // Chart area: an image service's class areas (computeHistograms), a
   // feature layer's or map service's features by class (outStatistics).
@@ -169,7 +202,7 @@ export const esriPlugin = {
     if (/\/ImageServer$/i.test(url)) {
       // the classes come from the legend: ask for it if the layer has none yet
       let legend = layer.legend && layer.legend.type ? layer.legend : null;
-      if (!legend) legend = await withSwatchColors(await serviceLegend(url, info, esriOptsOf(layer), { fetch: cctx.fetch, title: layer.name }).catch(() => null));
+      if (!legend) legend = await sharedLegend(url, info, esriOptsOf(layer), { fetch: cctx.fetch, title: layer.name, paint: cctx.swatchColors }).catch(() => null);
       return imageChart({ ...layer, legend }, area, cctx);
     }
     if (kind === "esri.feature" || kind === "esri.map" || kind === "esri.tile") return featureChart(layer, area, cctx);

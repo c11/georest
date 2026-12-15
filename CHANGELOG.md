@@ -8,6 +8,21 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `discover.search`, `stac.search` with no catalog and `stac.find_collections` show a status bar while they
+  run: which sources are still working, how many STAC catalogs' lists are read and which are being read,
+  which collections are being searched and how many scenes are in. `verbose=None` (the default) shows it in a
+  notebook only, `True` everywhere, `False` never; library calls outside a notebook stay quiet.
+- `workers=` on the same three caps the requests made at once, for hosts that limit how fast they may be
+  asked: the STAC catalogs whose lists are read together (`discover.search`, default 12), the catalogs read
+  and collections searched together (`stac.search`, default 16), the catalogs asked together
+  (`find_collections`, default all).
+- `georest.esri.portal.getOwningPortal(service_or_hit)` gives the portal a found service belongs to (its
+  federated ArcGIS Enterprise portal, or its ArcGIS Online organization's `https://<org>.maps.arcgis.com`),
+  to search the rest of what that organization publishes with `searchPortal(portal=url)`.
+- Raster layer colors take transparency: a `palette` or `classLegendDict` color may be 8-digit
+  (`"ff000080"`) or 4-digit (`"f008"`) hex, its last two digits (or one) the alpha. A palette
+  blends alpha along its ramp as it does color, so `"ffffff00,d7191c"` fades in from transparent;
+  the legend shows the same transparency.
 - `georest.cloud.sourcecoop.search(query, bbox=...)` finds open datasets on Source Cooperative
   (source.coop), which has no STAC search API, by searching its published catalog of datasets
   by word and bounding box. The MCP server gains `source_coop_search`.
@@ -138,6 +153,20 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (`units="mph"`) no longer breaks the wind legend label.
 
 ### Fixed
+
+- Query on an ArcGIS image service whose legend names its classes but not their values (the Forest Service's
+  RAVG: six legend items for values 1 to 9) gives the class's swatch and name with the value, as a class map with
+  numbered classes does: the legend swatch whose color the service draws at the clicked point, looked up once per
+  value. A lookup the service does not answer within 8 seconds is cancelled and the value shown alone.
+- An ArcGIS image or map service's legend is asked once per service and drawing, shared by every layer that
+  draws it, and asked again when it fails. A slow `/legend` (RAVG's) timed out for one of two layers on the
+  service, which then showed no legend and no class names in Query or Chart area; Query and Chart area also
+  ask for the legend themselves when a layer has none.
+- An image service's legend is asked with the layer's `bandIds`, so a color infrared NAIP layer's legend names
+  the bands it draws (Red: Band_4, Green: Band_1, Blue: Band_2), not 1, 2 and 3.
+- Saved Sankey charts (PNG, SVG, HTML) have a 32 px margin left and right, and the title starts where the
+  diagram does. The SVG and HTML files show each flow's and class's hover text (as SVG titles; they carry no
+  script), and the HTML page brightens the flow under the pointer.
 
 - Clicking an hourly image collection or time lapse charted every hour on
   one date: images were labeled with the day-only default query format, so

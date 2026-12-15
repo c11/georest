@@ -66,6 +66,10 @@ export function nodeTip(node, unit) {
   return [`${node.name} (${node.period})`, `${fmt(node.value || 0)} ${unit}`];
 }
 
+// A tooltip's lines as one SVG <title>: what a saved chart (SVG or HTML,
+// with no script) shows on hover, as the live chart's tooltip does.
+export const tipText = (lines) => lines.join("\n");
+
 let tipEl = null;
 function tip() {
   if (!tipEl || !tipEl.isConnected) {
@@ -174,6 +178,7 @@ export function renderSankey(el, r, theme, opts = {}) {
       d3.select(this).attr("stroke-opacity", LINK_OPACITY);
       hideTip();
     });
+  if (opts.saved) svg.selectAll("path.link").append("title").text((dd) => tipText(linkTip(dd, unit)));
 
   // --- Nodes ---
   const nodeG = svg.append("g").selectAll("g").data(graph.nodes).join("g");
@@ -188,6 +193,7 @@ export function renderSankey(el, r, theme, opts = {}) {
     .on("mouseover", (event, dd) => showTip(event, nodeTip(dd, unit)))
     .on("mousemove", moveTip)
     .on("mouseout", hideTip);
+  if (opts.saved) nodeG.select("rect").append("title").text((dd) => tipText(nodeTip(dd, unit)));
 
   // --- Labels: outer columns, halo in the background color ---
   const last = g.columns.length - 1;
@@ -256,6 +262,15 @@ export function wrapText(text, maxW, measure) {
 // as the line and bar charts' saved titles (plotly.js pngTitle)
 const TITLE = { size: 17, lead: 22 };
 const SUB = { size: 12, lead: 16 };
+// A saved chart's margin left and right (2rem): the title starts where the diagram does.
+export const SAVED_MARGIN = 32;
+
+// Where a saved chart's parts go: the diagram (W x chartH) with a margin on
+// either side, and a title band of titleLines and subLines above it.
+export function savedLayout(W, chartH, { titleLines = 0, subLines = 0 } = {}) {
+  const head = titleLines || subLines ? 10 + titleLines * TITLE.lead + subLines * SUB.lead + 12 : 0;
+  return { width: W + 2 * SAVED_MARGIN, height: chartH + head, head, chartX: SAVED_MARGIN, titleX: SAVED_MARGIN, textWidth: W };
+}
 
 // port of D3_SANKEY_TEMPLATE's PNG download: serialize the SVG over a
 // background rect, draw it on a 2x canvas, save the PNG. A title band goes
@@ -283,25 +298,26 @@ function savedSvg(el, theme, r) {
   const meas = document.createElement("canvas").getContext("2d");
   const wrapped = (text, size) => {
     meas.font = `${size}px ${theme.font}`;
-    return wrapText(text, W - 16, (x) => meas.measureText(x).width);
+    return wrapText(text, W, (x) => meas.measureText(x).width);
   };
   const titleLines = t ? wrapped(t.title, TITLE.size) : [];
   const subLines = t && t.sub ? wrapped(t.sub, SUB.size) : [];
-  const head = t ? 10 + titleLines.length * TITLE.lead + subLines.length * SUB.lead + 12 : 0;
-  const H = chartH + head;
+  const L = savedLayout(W, chartH, { titleLines: titleLines.length, subLines: subLines.length });
+  const { head } = L;
+  const H = L.height;
   const clone = document.createElementNS(NS, "svg");
   clone.setAttribute("xmlns", NS);
-  clone.setAttribute("width", W);
+  clone.setAttribute("width", L.width);
   clone.setAttribute("height", H);
   const bg = document.createElementNS(NS, "rect");
-  bg.setAttribute("width", W);
+  bg.setAttribute("width", L.width);
   bg.setAttribute("height", H);
   bg.setAttribute("fill", theme.solid);
   clone.appendChild(bg);
   if (t) {
     const line = (text, y, size, color) => {
       const e = document.createElementNS(NS, "text");
-      e.setAttribute("x", 8);
+      e.setAttribute("x", L.titleX);
       e.setAttribute("y", y);
       e.setAttribute("font-size", size);
       e.setAttribute("font-family", theme.font);
@@ -314,9 +330,10 @@ function savedSvg(el, theme, r) {
     subLines.forEach((x) => line(x, (y += SUB.lead) - 3, SUB.size, theme.mute));
   }
   const chart = svgEl.cloneNode(true);
+  chart.setAttribute("x", L.chartX);
   chart.setAttribute("y", head);
   clone.appendChild(chart);
-  return { svg: new XMLSerializer().serializeToString(clone), W, H };
+  return { svg: new XMLSerializer().serializeToString(clone), W: L.width, H };
 }
 
 const htmlText = (x) => String(x).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -326,7 +343,7 @@ export function sankeyHtml(svg, { title = "", solid = "#ffffff" } = {}) {
     "<!doctype html>",
     '<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">',
     `<title>${htmlText(title)}</title>`,
-    `<style>html,body{margin:0;background:${solid}}svg{display:block;max-width:100%;height:auto}</style>`,
+    `<style>html,body{margin:0;background:${solid}}svg{display:block;max-width:100%;height:auto}path.link:hover{stroke-opacity:.9}</style>`,
     "</head><body>",
     svg,
     "</body></html>",
