@@ -15,6 +15,8 @@ from __future__ import annotations
 import contextlib
 import unittest
 
+import pytest
+
 from georest.esri import portal as P
 
 from .support import RecordingFetch
@@ -269,3 +271,45 @@ def test_live_agency_portals_answer():
         pytest.skip("network test; set SERVICES_LIVE=1 (or EDW_LIVE=1) to enable")
     for name, word in (("usfs", "forest"), ("usgs", "water"), ("noaa", "coast")):
         assert P.searchPortal(word, portal=name, limit=3), name
+
+
+# ---- getOwningPortal: the portal a found service belongs to ----
+
+def _answers(monkeypatch, table):
+    asked = []
+
+    def fetch(url, params=None, *a, **k):
+        asked.append(url)
+        return table[url]
+
+    monkeypatch.setattr(P, "fetch_json", fetch)
+    return asked
+
+
+def test_an_arcgis_online_service_leads_to_its_organizations_portal(monkeypatch):
+    asked = _answers(monkeypatch, {
+        "https://services1.arcgis.com/T4QMspb/arcgis/rest/info": {
+            "owningSystemUrl": "https://www.arcgis.com", "owningTenant": "T4QMspb"},
+        "https://www.arcgis.com/sharing/rest/portals/T4QMspb": {
+            "name": "National Interagency Fire Center", "urlKey": "nifc", "customBaseUrl": "maps.arcgis.com"}})
+    hit = {"title": "Perimeters", "url": "https://services1.arcgis.com/T4QMspb/arcgis/rest/services/P/FeatureServer/0"}
+    assert P.getOwningPortal(hit) == "https://nifc.maps.arcgis.com"
+    assert asked[0] == "https://services1.arcgis.com/T4QMspb/arcgis/rest/info"
+
+
+def test_an_enterprise_service_leads_to_its_portal(monkeypatch):
+    _answers(monkeypatch, {"https://gis.myagency.gov/server/rest/info": {
+        "owningSystemUrl": "https://gis.myagency.gov/portal/"}})
+    url = "https://gis.myagency.gov/server/rest/services/Roads/MapServer"
+    assert P.getOwningPortal(url) == "https://gis.myagency.gov/portal"
+
+
+def test_a_server_with_no_portal_says_so(monkeypatch):
+    _answers(monkeypatch, {"https://gis.myagency.gov/arcgis/rest/info": {"currentVersion": 10.9}})
+    with pytest.raises(ValueError, match="not federated"):
+        P.getOwningPortal("https://gis.myagency.gov/arcgis/rest/services/Roads/MapServer")
+
+
+def test_something_that_is_not_a_service_url_is_refused():
+    with pytest.raises(ValueError, match="rest"):
+        P.getOwningPortal({"title": "A web map", "url": None})

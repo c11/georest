@@ -640,3 +640,98 @@ def test_with_no_catalog_walk_warnings_stay_out_of_the_caller(monkeypatch):
         scenes = stac.search(query="ndvi")
     assert list(scenes["id"]) == ["n1"]
     assert not [w for w in seen if "while walking" in str(w.message)], [str(w.message) for w in seen]
+
+
+# --------------------------------------------------------------------------
+# How many at once, and what is happening
+# --------------------------------------------------------------------------
+
+class Concurrency:
+    """Wraps a function; records the most calls running at once."""
+
+    def __init__(self, fn, pause=0.05):
+        import threading
+        self.fn, self.pause, self.now, self.most, self.lock = fn, pause, 0, 0, threading.Lock()
+
+    def __call__(self, *a, **k):
+        with self.lock:
+            self.now += 1
+            self.most = max(self.most, self.now)
+        try:
+            time.sleep(self.pause)
+            return self.fn(*a, **k)
+        finally:
+            with self.lock:
+                self.now -= 1
+
+
+def many_catalogs(monkeypatch, n=6):
+    import uuid
+    tag = uuid.uuid4().hex[:8]  # not in the on-disk cache
+    entries = [{"name": f"c{i}", "url": f"https://c{i}-{tag}.example/stac", "kind": "api", "title": f"C{i}",
+                "notes": None} for i in range(n)]
+    monkeypatch.setattr(discover, "_stac_catalogs", lambda: entries)
+    monkeypatch.setattr(discover, "_HARVESTED", {})
+    for s in discover.SOURCES:
+        if s != "stac":
+            only(s, monkeypatch, [])
+    return entries
+
+
+def test_stac_catalog_lists_are_read_at_most_workers_at_once(monkeypatch):
+    many_catalogs(monkeypatch)
+    reader = Concurrency(lambda e: [{"id": "land_cover", "title": f"Land cover of {e['name']}"}])
+    monkeypatch.setattr(discover, "_read_collections", reader)
+    df = discover.search("land cover", sources="stac", workers=2)
+    assert reader.most == 2
+    assert len(df[df["collection"] == "land_cover"]) == 6
+
+
+def test_workers_is_a_whole_number_at_least_one():
+    with pytest.raises(ValueError, match="workers"):
+        discover.search("x", workers=0)
+
+
+def test_verbose_prints_what_each_source_is_doing(monkeypatch, capsys):
+    many_catalogs(monkeypatch, 3)
+    monkeypatch.setattr(discover, "_read_collections", lambda e: [{"id": "land_cover", "title": "Land cover"}])
+    only("agol", monkeypatch, [{"title": "Land cover 2020", "summary": "land cover"}])
+    discover.search("land cover", verbose=True)
+    out = capsys.readouterr().out
+    assert "sources" in out and "agol" in out and "stac" in out
+    assert "catalogs" in out  # the STAC catalogs' lists, as they are read
+    # what matched the words, not every row a source listed (every collection of every catalog)
+    assert "agol 1 match," in out and "stac 3 matches," in out
+
+
+def test_quiet_by_default_outside_a_notebook(monkeypatch, capsys):
+    """The MCP server talks over stdout: a library call must not print there."""
+    for s in discover.SOURCES:
+        only(s, monkeypatch, [])
+    discover.search("x")
+    assert capsys.readouterr().out == ""
+
+
+def test_with_no_catalog_workers_caps_requests_at_once(monkeypatch):
+    web = every_catalog(monkeypatch)
+    fetch = Concurrency(web, pause=0.02)
+    with patched_stac(fetch_json=fetch):
+        scenes = stac.search(query="ndvi", workers=1)
+    assert fetch.most == 1
+    assert list(scenes["id"]) == ["n2", "n1"]
+
+
+def test_with_no_catalog_verbose_names_the_collections_being_searched(monkeypatch, capsys):
+    web = every_catalog(monkeypatch)
+    with patched_stac(fetch_json=web):
+        stac.search(query="ndvi", verbose=True)
+    out = capsys.readouterr().out
+    assert "collections" in out and "ndvi-20" in out
+
+
+def test_find_collections_reads_at_most_workers_catalogs_at_once(monkeypatch):
+    import pandas as pd
+    calls = Concurrency(lambda name, query, max_items=500: pd.DataFrame([{"catalog": name, "id": "x"}]))
+    monkeypatch.setattr(stac, "collections", calls)
+    df = stac.find_collections("x", ["a", "b", "c", "d"], workers=2)
+    assert calls.most == 2 and sorted(df["catalog"]) == ["a", "b", "c", "d"]

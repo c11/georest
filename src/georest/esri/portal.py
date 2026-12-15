@@ -639,6 +639,56 @@ def getTileTemplate(result: dict[str, Any], token: str | None = None) -> str | N
 # Service metadata
 # ---------------------------------------------------------------------------
 
+def getOwningPortal(url_or_result: str | dict, token: str | None = None) -> str:
+    """The ArcGIS portal a service belongs to, to search the rest of what
+    that organization publishes with :func:`searchPortal`.
+
+    A service found anywhere (a search hit, a link) names its portal: the
+    server's ``rest/info`` gives the portal it is federated with (an ArcGIS
+    Enterprise portal), or, for a service hosted on ArcGIS Online, the
+    organization it belongs to, whose own address
+    (``https://<org>.maps.arcgis.com``) is read from ArcGIS Online.
+
+    Args:
+        url_or_result (str or dict): A service URL (``.../rest/services/...``),
+            or a :func:`searchPortal` result (its ``url``).
+        token (str, optional): ArcGIS token for a secured server.
+
+    Returns:
+        str: The portal's base URL, ready for ``searchPortal(portal=...)``.
+
+    Raises:
+        ValueError: If the URL is not an ArcGIS REST service, or its server is
+            not federated with a portal (a standalone ArcGIS Server).
+
+    Example::
+
+        from georest.esri import portal
+
+        hit = portal.searchPortal("wildland fire perimeters", portal="agol")[0]
+        nifc = portal.getOwningPortal(hit)   # the organization that publishes it
+        portal.searchPortal("fire", portal=nifc)
+    """
+    url = url_or_result.get("url") if isinstance(url_or_result, dict) else url_or_result
+    cut = str(url or "").find("/rest/")
+    if cut < 0:
+        raise ValueError(f"{url!r} is not an ArcGIS REST service URL (one with /rest/ in it); a portal item "
+                         "without a service has no server to ask.")
+    params = build_params({"f": "json"}, token)
+    info = fetch_json(url[:cut] + "/rest/info", params)
+    owner = str(info.get("owningSystemUrl") or "").rstrip("/")
+    if not owner:
+        raise ValueError(f"The server at {url[:cut]} is not federated with a portal; it is a standalone "
+                         "ArcGIS Server, so search its services with services.getLayerInfo or pass your "
+                         "portal's URL to searchPortal yourself.")
+    tenant = info.get("owningTenant")
+    if tenant and re.match(r"^https?://(www\.)?arcgis\.com$", owner):
+        org = fetch_json(f"{owner}/sharing/rest/portals/{tenant}", params)
+        if org.get("urlKey") and org.get("customBaseUrl"):
+            return f"https://{org['urlKey']}.{org['customBaseUrl']}"
+    return owner
+
+
 def getServiceMetadata(url: str, token: str | None = None) -> dict[str, Any]:
     """Fetch and return the JSON metadata for any ArcGIS REST service.
 

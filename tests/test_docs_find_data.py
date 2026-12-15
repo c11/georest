@@ -14,7 +14,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 SRC = ROOT / "src" / "georest"
 URL = re.compile(r"""["']((?:https?|s3|gs|az)://[^"']*)["']""")
 YOURS = ("myorg.", "myagency.", "my-bucket", "gs://bucket/", "127.0.0.1", "nasa.maps.arcgis.com",
-         "services.arcgis.com/abc/")
+         "services.arcgis.com/abc/",
+         # 01_discover's own-portal example: a city's portal stands for the reader's, typed as theirs would be
+         "austin.maps.arcgis.com")
 
 
 def _code_blocks(doc):

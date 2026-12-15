@@ -419,9 +419,14 @@ def _static_search(entry, ids, bbox, when, filters, max_items, newest_first):
     return df
 
 
-def find_collections(query: str = "", catalogs: Any = None, *, max_items: int = 500) -> Any:
+def find_collections(query: str = "", catalogs: Any = None, *, max_items: int = 500, workers: int | None = None,
+                     verbose: Any = None) -> Any:
     """Collections across several catalogs at once: :func:`collections` on each
     (default: every catalog georest knows), in parallel, rows in catalog order.
+
+    ``workers`` caps how many catalogs are asked at once (default: all of
+    them). ``verbose`` shows a status bar of the catalogs still answering:
+    ``None`` (the default) in a notebook only, ``True`` everywhere.
 
     A catalog that does not answer is listed in ``df.attrs["failed"]``
     (``[{"catalog", "error"}]``) and warned about; the others are kept.
@@ -440,14 +445,32 @@ def find_collections(query: str = "", catalogs: Any = None, *, max_items: int = 
     names = _registry.names() if catalogs is None else (
         [catalogs] if isinstance(catalogs, str) else list(catalogs))
 
+    from .._progress import in_notebook, status_bar
+    if workers is not None and (isinstance(workers, bool) or not isinstance(workers, int) or workers < 1):
+        raise ValueError("workers must be a whole number, at least 1")
+    show = in_notebook() if verbose is None else bool(verbose)
+    bar = status_bar(len(names), "STAC collections", "catalogs", eta=False) if show and names else None
+    asking: set = set()
+    lock = threading.Lock()
+
     def one(name):
+        with lock:
+            asking.add(name)
         try:
             return collections(name, query, max_items=max_items), None
         except Exception as e:  # one catalog never sinks the others
             return None, {"catalog": name, "error": str(e)}
+        finally:
+            with lock:
+                asking.discard(name)
+                if bar is not None:
+                    bar.update(1)
+                    bar.set_postfix_str(f"asking: {', '.join(sorted(asking))}" if asking else "all answered")
 
-    with ThreadPoolExecutor(max_workers=max(1, len(names))) as pool:
+    with ThreadPoolExecutor(max_workers=max(1, min(workers or len(names), len(names)))) as pool:
         got = list(pool.map(one, names))
+    if bar is not None:
+        bar.close()
     frames = [df for df, err in got if df is not None and len(df)]
     failed = [err for _df, err in got if err]
     for err in failed:
@@ -764,7 +787,7 @@ def _choose_collection(entry: dict, words: str | None) -> str:
 def search(catalog: Any = None, collections: Any = None, *, bbox: Any = None, intersects: Any = None,
            datetime: Any = None, max_cloud_cover: float | None = None,
            query: dict | str | None = None, max_items: int = 100, newest_first: bool = True,
-           timeout: float = 60.0) -> Any:
+           timeout: float = 60.0, workers: int = 16, verbose: Any = None) -> Any:
     """Scenes in a STAC catalog over a place and a time, one row per scene.
 
     The result is small on purpose: ids, dates, cloud cover and where each
@@ -822,6 +845,13 @@ def search(catalog: Any = None, collections: Any = None, *, bbox: Any = None, in
             the oldest (False: the newest).
         timeout: With no catalog, seconds to wait for the collections; one
             still being searched then is listed in ``df.attrs["failed"]``.
+        workers: With no catalog, the most requests at once: catalogs whose
+            lists of collections are read together, then collections searched
+            together. Lower it for a host that limits how fast it may be
+            asked.
+        verbose: With no catalog, show a status bar of the catalogs being
+            read and the collections being searched: ``None`` (the default)
+            in a notebook only, ``True`` everywhere, ``False`` never.
 
     Returns:
         A ``pandas.DataFrame``, one row per scene: ``catalog``, ``collection``,
@@ -869,10 +899,13 @@ def search(catalog: Any = None, collections: Any = None, *, bbox: Any = None, in
 
     if datetime is not None:
         _datetime_range(datetime)  # a bad date is refused before any request
+    if isinstance(workers, bool) or not isinstance(workers, int) or workers < 1:
+        raise ValueError("workers must be a whole number, at least 1")
     if catalog is None:
         return _search_every_catalog(collections, words, bbox=bbox, intersects=intersects, datetime=datetime,
                                      max_cloud_cover=max_cloud_cover, query=query, max_items=max_items,
-                                     newest_first=newest_first, timeout=timeout)
+                                     newest_first=newest_first, timeout=timeout, workers=workers,
+                                     verbose=verbose)
     catalog, row_collection = _catalog_of(catalog)
     if collections is None and row_collection and not words:
         collections = row_collection
@@ -935,7 +968,7 @@ def _quiet() -> bool:
 
 
 def _search_every_catalog(collections, words, *, bbox, intersects, datetime, max_cloud_cover, query,
-                          max_items, newest_first, timeout):
+                          max_items, newest_first, timeout, workers=16, verbose=None):
     """``search`` with no catalog: the collections that match, in every
     catalog, searched together; their scenes merged, newest first."""
     import queue
@@ -953,11 +986,28 @@ def _search_every_catalog(collections, words, *, bbox, intersects, datetime, max
     box = list(check_bbox(bbox)) if bbox is not None else (
         _intersects_box({"intersects": _check_geometry(_geometry_of(intersects))}) if intersects is not None
         else None)
+    from .._progress import in_notebook, status_bar
+    show = in_notebook() if verbose is None else bool(verbose)
     started = time.time()
     entries = discover._stac_catalogs()
-    lists, partial = discover._collections_of(entries, started + min(25.0, float(timeout) / 2))
+    bar = status_bar(len(entries), "STAC catalogs' collection lists", "catalogs", eta=False) if show else None
+
+    def lists_read(read, total, reading):
+        if bar is not None:
+            bar.n = read
+            bar.set_postfix_str(f"reading: {', '.join(reading)}" if reading else "all read or kept from before",
+                                refresh=True)
+
+    discover._local.workers, discover._local.progress = workers, lists_read
+    try:
+        lists, partial = discover._collections_of(entries, started + min(25.0, float(timeout) / 2))
+    finally:
+        discover._local.workers = discover._local.progress = None
+    if bar is not None:
+        bar.close()
     if words:
-        found = discover.search(words, bbox=box, datetime=datetime, sources="stac", limit=_MAX_SEARCH_ITEMS)
+        found = discover.search(words, bbox=box, datetime=datetime, sources="stac", limit=_MAX_SEARCH_ITEMS,
+                                workers=workers, verbose=False)
         wanted = {(r["catalog"], r["collection"]) for _, r in found.iterrows()
                   if r["collection"] and (not ids or r["collection"] in ids)}
     else:
@@ -989,24 +1039,53 @@ def _search_every_catalog(collections, words, *, bbox, intersects, datetime, max
     for pair in pairs:
         todo.put(pair)
 
+    searching: set = set()
+    lock = threading.Lock()
+
     def worker():
         while True:
             try:
                 pair = todo.get_nowait()
             except queue.Empty:
                 return
-            done.put((pair, *one(pair)))
+            with lock:
+                searching.add(pair)
+            try:
+                got = one(pair)
+            finally:
+                with lock:
+                    searching.discard(pair)
+            done.put((pair, *got))
 
-    for _ in range(min(16, len(pairs))):
+    for _ in range(min(workers, len(pairs))):
         threading.Thread(target=worker, daemon=True, name="georest-stac-search").start()
     results = {}
     deadline = started + float(timeout)
-    while len(results) < len(pairs):
+    bar = status_bar(len(pairs), "STAC search", "collections", eta=False) if show and pairs else None
+
+    def draw():
+        if bar is None:
+            return
+        with lock:
+            now = sorted(f"{c}/{i}" for c, i in searching)
+        scenes = sum(len(df) for df, _e in results.values() if df is not None)
+        failed_now = sum(1 for _df, e in results.values() if e)
+        bar.set_postfix_str((f"searching: {', '.join(now)}" if now else "done") + f" | {scenes} scenes so far"
+                            + (f", {failed_now} failed" if failed_now else ""), refresh=True)
+
+    draw()
+    while len(results) < len(pairs) and time.time() < deadline:
         try:
-            pair, df, err = done.get(timeout=max(0.0, deadline - time.time()))
+            pair, df, err = done.get(timeout=max(0.0, min(0.25, deadline - time.time())))
         except queue.Empty:
-            break
+            draw()
+            continue
         results[pair] = (df, err)
+        if bar is not None:
+            bar.update(1)
+        draw()
+    if bar is not None:
+        bar.close()
     frames = [results[p][0] for p in pairs if p in results and results[p][0] is not None and len(results[p][0])]
     failed = [results[p][1] if p in results else
               {"catalog": p[0], "collection": p[1], "error": f"timed out after {float(timeout):g} s"}

@@ -332,15 +332,18 @@ def _read_collections(entry: dict) -> list[dict]:
     return found
 
 
-def _harvest(entry: dict) -> None:
+def _harvest(entry: dict, slots: Any = None) -> None:
     from .cloud import _cache
     key = "collections-" + entry["url"]
     try:
-        with _HARVEST_SLOTS:
+        with slots or _HARVEST_SLOTS:
+            _READING.add(entry["url"])
             try:
                 value: Any = _read_collections(entry)
             except Exception as e:
                 value = {"error": " ".join(str(e).split())}
+            finally:
+                _READING.discard(entry["url"])
         if isinstance(value, dict):
             _cache.put("failed-" + key, value)
         else:
@@ -355,8 +358,15 @@ def _harvest(entry: dict) -> None:
 
 def _collections_of(entries: list[dict], deadline: float) -> tuple[dict, list[str]]:
     """{catalog url: collections} for every catalog read by ``deadline``, and
-    the names of those still being read (they finish in the background)."""
+    the names of those still being read (they finish in the background).
+
+    The calling thread's ``_local.workers`` caps how many catalogs are read
+    at once (default 12), and ``_local.progress``, when set, is called as
+    the reading goes with (catalogs read, catalogs, names being read)."""
     from .cloud import _cache
+    workers = getattr(_local, "workers", None)
+    slots = threading.Semaphore(workers) if workers else _HARVEST_SLOTS
+    progress = getattr(_local, "progress", None)
     start = []
     with _LOCK:
         for e in entries:
@@ -372,8 +382,13 @@ def _collections_of(entries: list[dict], deadline: float) -> tuple[dict, list[st
             _IN_FLIGHT.add(url)
             start.append(e)
     for e in start:
-        threading.Thread(target=_harvest, args=(e,), daemon=True, name=f"georest-stac-{e['name']}").start()
+        threading.Thread(target=_harvest, args=(e, slots), daemon=True, name=f"georest-stac-{e['name']}").start()
     while True:
+        if progress is not None:
+            with _LOCK:
+                read = sum(1 for e in entries if e["url"] not in _IN_FLIGHT)
+                reading = [e["name"] for e in start if e["url"] in _IN_FLIGHT and _reading(e["url"])]
+            progress(read, len(entries), reading)  # outside the lock: drawing may be slow
         with _LOCK:
             pending = [e["name"] for e in entries if e["url"] in _IN_FLIGHT]
             if not pending or time.time() >= deadline:
@@ -389,6 +404,15 @@ def _collections_of(entries: list[dict], deadline: float) -> tuple[dict, list[st
                             _cache.put("slow-collections-" + e["url"], {"at": time.time()})
                 return {e["url"]: _HARVESTED.get(e["url"]) for e in entries}, pending
         time.sleep(0.05)
+
+
+#: catalog URL -> True while its list is being read (it holds a slot), not
+#: just waiting for one
+_READING: set[str] = set()
+
+
+def _reading(url: str) -> bool:
+    return url in _READING
 
 
 def _from_stac(query, bbox, when, limit):
@@ -527,8 +551,59 @@ def _prepare(names) -> None:
     import pandas  # noqa: F401 - every source builds or reads a DataFrame
 
 
+class _Progress:
+    """What :func:`search` shows while it runs: which sources are still
+    working, how far the STAC catalogs' lists are read and which are being
+    read, and how long each finished source took. Source threads report;
+    only the calling thread draws."""
+
+    def __init__(self, names, verbose):
+        from ._progress import in_notebook, status_bar
+        self.names, self.lock = list(names), threading.Lock()
+        self.finished: dict[str, str] = {}
+        self.catalogs: tuple | None = None
+        show = in_notebook() if verbose is None else bool(verbose)
+        self.bar = status_bar(len(self.names), "discover.search", "sources", eta=False) if show else None
+
+    def catalog_lists(self, read, total, reading):
+        with self.lock:
+            self.catalogs = (read, total, list(reading))
+
+    def done(self, name, seconds, error, matches):
+        with self.lock:
+            self.finished[name] = (f"{name} failed ({error})" if error else
+                                   f"{name} {matches} match{'' if matches == 1 else 'es'}, {seconds:g} s")
+        if self.bar is not None:
+            self.bar.update(1)
+        self.draw()
+
+    def _stac(self):
+        if not self.catalogs:
+            return "stac (listing catalogs)"
+        read, total, reading = self.catalogs
+        return f"stac (catalogs {read} of {total} read" + (f"; reading {', '.join(reading)})" if reading else ")")
+
+    def text(self):
+        with self.lock:
+            running = [self._stac() if n == "stac" else n for n in self.names if n not in self.finished]
+            done = [self.finished[n] for n in self.names if n in self.finished]
+            if "stac" in self.finished and self.catalogs:
+                done = [d + f", {self.catalogs[0]} catalogs read" if d.startswith("stac ") else d for d in done]
+        return (f"working: {', '.join(running)}" if running else "all sources answered") + (
+            f" | done: {'; '.join(done)}" if done else "")
+
+    def draw(self):
+        if self.bar is not None:
+            self.bar.set_postfix_str(self.text(), refresh=True)
+
+    def close(self):
+        if self.bar is not None:
+            self.draw()
+            self.bar.close()
+
+
 def search(query: str = "", *, bbox: Any = None, datetime: Any = None, sources: Any = None,
-           limit: int = 10, timeout: float = 30.0) -> Any:
+           limit: int = 10, timeout: float = 30.0, workers: int = 12, verbose: Any = None) -> Any:
     """Find data by words across georest's sources at once, best matches first.
 
     Args:
@@ -545,6 +620,12 @@ def search(query: str = "", *, bbox: Any = None, datetime: Any = None, sources: 
         limit: The most rows from each source.
         timeout: Seconds to wait for the sources. One still working then is
             listed in ``df.attrs["failed"]`` and left out.
+        workers: The most STAC catalogs read at once (their lists of
+            collections; each catalog is a different host, and each is read
+            once a week). The sources themselves always run together.
+        verbose: Show a status bar of what each source is doing: ``None``
+            (the default) shows it in a notebook only, ``True`` everywhere
+            (printed lines outside a notebook), ``False`` never.
 
     Returns:
         A ``pandas.DataFrame`` with :data:`COLUMNS` (see the module's
@@ -576,6 +657,8 @@ def search(query: str = "", *, bbox: Any = None, datetime: Any = None, sources: 
         raise ValueError(f"unknown sources {unknown}; sources are {', '.join(SOURCES)}")
     if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
         raise ValueError("limit must be a whole number, at least 1")
+    if isinstance(workers, bool) or not isinstance(workers, int) or workers < 1:
+        raise ValueError("workers must be a whole number, at least 1")
     box = check_bbox(bbox) if bbox is not None else None
     when = _datetime_range(datetime) if datetime is not None else None
 
@@ -583,11 +666,14 @@ def search(query: str = "", *, bbox: Any = None, datetime: Any = None, sources: 
     started = time.time()
     deadline = started + float(timeout)
     done: queue.Queue = queue.Queue()
+    progress = _Progress(names, verbose)
 
     def run(name):
         t0 = time.time()
         _local.deadline = deadline - 1.0
         _local.partial = []
+        _local.workers = workers
+        _local.progress = progress.catalog_lists
         try:
             rows, error = _SOURCES[name](query, box, when, limit), None
         except Exception as e:  # one source never sinks the others
@@ -597,12 +683,18 @@ def search(query: str = "", *, bbox: Any = None, datetime: Any = None, sources: 
     for name in names:
         threading.Thread(target=run, args=(name,), daemon=True, name=f"georest-discover-{name}").start()
     results: dict[str, tuple] = {}
-    while len(results) < len(names):
+    progress.draw()
+    while len(results) < len(names) and time.time() < deadline:
         try:
-            name, rows, error, seconds, partial = done.get(timeout=max(0.0, deadline - time.time()))
+            name, rows, error, seconds, partial = done.get(timeout=max(0.0, min(0.25, deadline - time.time())))
         except queue.Empty:
-            break
+            progress.draw()
+            continue
         results[name] = (rows, error, seconds, partial)
+        if progress.bar is not None:
+            progress.done(name, seconds, error, sum(1 for r in rows if _score(
+                query, r.get("title"), f"{r.get('summary') or ''} {r.get('text') or ''}") > 0))
+    progress.close()
 
     failed, seconds, partial, out = [], {}, [], []
     order = {s: i for i, s in enumerate(SOURCES)}

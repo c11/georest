@@ -189,6 +189,10 @@ class TestNoThirdPartyImports(unittest.TestCase):
         # georest.report writes tables and charts: pandas, numpy and plotly, imported when used.
         if path.name == "report.py" and path.parent.name == "georest":
             return self.ALLOWED | {"pandas", "numpy", "plotly"}
+        # georest._progress: the status bar shared by the downloads and the
+        # searches; IPython only inside the functions that draw it in a notebook
+        if path.name == "_progress.py" and path.parent.name == "georest":
+            return self.ALLOWED | {"IPython"}
         # georest.discover asks every source at once, each in its own thread.
         if path.name == "discover.py" and path.parent.name == "georest":
             return self.ALLOWED | {"queue", "concurrent", "pandas"}
