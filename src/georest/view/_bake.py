@@ -159,6 +159,10 @@ def _plan_zooms(layers, tile_budget) -> dict:
         nframes = 1 if archive else len(_frames(layer))
         bounds = layer["source"]["bounds"]
         top = int(layer["source"].get("maxZoom", 18))
+        # wind particles read u/v tiles no deeper than windMaxTileZoom
+        wind_top = (layer.get("viz") or {}).get("windMaxTileZoom")
+        if wind_top is not None:
+            top = min(top, int(wind_top))
         z0 = min(max(extent_zoom(bounds), int(layer["source"].get("minZoom", 0))), top)
         n0 = len(tiles_covering(bounds, z0)) * nframes
         if archive and used + n0 > tile_budget:
@@ -250,6 +254,11 @@ def bake(doc, filename=None, inline=False, tile_budget=COG_TILE_BUDGET) -> dict:
                         if size > INLINE_MAX_BYTES:
                             raise _inline_too_big()
                         tiles[fi][f"{z}/{x}/{y}"] = uri
+        # past the zoom baked the particles would find no u/v tiles: they
+        # ask for the deepest baked, scaled up
+        viz = layer.get("viz") or {}
+        if viz.get("windMaxTileZoom") is not None:
+            viz["windMaxTileZoom"] = min(int(viz["windMaxTileZoom"]), zooms[-1])
         for fi, frame in enumerate(frames):
             if folder:
                 frame["baked"] = {"url": f"{folder[1]}/{layer['id']}/{fi}/{{z}}/{{x}}/{{y}}.png",

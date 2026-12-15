@@ -6,6 +6,13 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- A wind layer in an exported page (`export_html`, or a notebook map saved with baked tiles) drew no wind
+  past the zoom it was baked to. The particles asked for u/v tiles as deep as `windMaxTileZoom`, which had
+  not been baked. They now ask for the deepest zoom baked, scaled up. A wind layer is also baked no deeper
+  than `windMaxTileZoom`, so the tile budget is no longer spent on tiles that are never asked for.
+
 ## [0.7.0] - 2026-12-14
 
 ### Added

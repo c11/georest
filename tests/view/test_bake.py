@@ -154,3 +154,42 @@ def test_a_time_lapse_draws_each_tile_for_every_frame_before_the_next_tile(tmp_p
     assert len(asked) > 2
     assert [fi for *_t, fi in asked] == [0, 1] * (len(asked) // 2)
     assert tiles[0::2] == tiles[1::2]
+
+
+@pytest.fixture
+def uv(tmp_path):
+    import numpy as np
+
+    from georest.cog import write_cog
+
+    from ..cog.conftest import TRANSFORM
+    a = np.stack([np.full((64, 64), 10.0, "float32"), np.zeros((64, 64), "float32")])
+    return write_cog(a, tmp_path / "uv.tif", TRANSFORM, "EPSG:5070", band_names=["u", "v"])
+
+
+def _baked_wind(m, budget):
+    (layer,) = _bake.bake(m.document(), tile_budget=budget)["layers"]
+    frame = layer["source"]["frames"][0] if "frames" in layer["source"] else layer["source"]
+    return layer, frame["baked"]
+
+
+def test_wind_particles_ask_only_for_the_zooms_baked(uv):
+    """The particles fetch u/v tiles at the map's zoom up to windMaxTileZoom;
+    past the zoom baked they found no tile and drew nothing (the NOAA
+    weather notebook's wind maps on georest.io)."""
+    m = mapper()
+    m.addWindLayer(uv, {})
+    ceiling = m.document()["layers"][0]["viz"]["windMaxTileZoom"]
+    layer, baked = _baked_wind(m, budget=3)
+    assert baked["maxZoom"] < ceiling
+    assert layer["viz"]["windMaxTileZoom"] == baked["maxZoom"]
+
+
+def test_wind_is_baked_no_deeper_than_its_particles_read(uv):
+    """Tiles past windMaxTileZoom are never asked for: the budget is not spent on them."""
+    m = mapper()
+    m.addWindLayer(uv, {})
+    ceiling = m.document()["layers"][0]["viz"]["windMaxTileZoom"]
+    layer, baked = _baked_wind(m, budget=200)
+    assert baked["maxZoom"] == ceiling
+    assert layer["viz"]["windMaxTileZoom"] == ceiling
