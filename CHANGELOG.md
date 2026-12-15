@@ -12,6 +12,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   past the zoom it was baked to. The particles asked for u/v tiles as deep as `windMaxTileZoom`, which had
   not been baked. They now ask for the deepest zoom baked, scaled up. A wind layer is also baked no deeper
   than `windMaxTileZoom`, so the tile budget is no longer spent on tiles that are never asked for.
+- A time lapse's frame and speed sliders ran past the right edge of its box when the layer's name was short:
+  they took the width of the layer's opacity slider, which grows as the name shortens. They now share one
+  column that fits the box, as wide as the opacity slider when there is room.
 
 ## [0.7.0] - 2026-12-14
 

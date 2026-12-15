@@ -406,15 +406,20 @@ div.legend { margin: 8px calc(var(--leg-w) + var(--lrow-gap)) 0 calc(var(--op-in
    on = every frame from the start through the current one. It switches with aria-pressed, at the other buttons' icon size. */
 .tl-cum-ic { width: 1em; height: 1em; flex: none; }
 .tlb[aria-pressed="true"] .tl-cum-ic[data-state="off"], .tlb:not([aria-pressed="true"]) .tl-cum-ic[data-state="on"] { display: none; }
-.tl-sl { display: flex; flex-direction: column; justify-content: center; gap: 2px; flex: none; margin-left: auto; height: var(--tl-btn); }
-.tl-row { display: flex; align-items: center; justify-content: flex-end; gap: 8px; height: var(--tl-sl); font-size: 11px; line-height: var(--tl-sl); color: var(--dz-mute); }
-.tl-row input[type="range"].dz { flex: none; width: var(--op-w-inline); min-width: 0; height: var(--tl-sl); }
+/* the two sliders share one column, as wide as the opacity slider when the
+   box has room and narrower when it has not: --op-w-inline follows the row's
+   name (layers.js fitRow), and a short name made it wider than this box */
+.tl-sl { display: grid; grid-template-columns: auto minmax(40px, var(--op-w-inline)); grid-auto-flow: row dense; align-items: center;
+  column-gap: 8px; row-gap: 2px; flex: 0 1 auto; min-width: 0; margin-left: auto; height: var(--tl-btn); align-content: center; }
+.tl-row { display: contents; }
+.tl-row .tl-lbl { grid-column: 1; height: var(--tl-sl); line-height: var(--tl-sl); color: var(--dz-mute); }
+.tl-row input[type="range"].dz { grid-column: 2; width: 100%; min-width: 0; height: var(--tl-sl); }
 /* stacked rows: the opacity slider has its own line from the indent, so these
    start there too (label after), below the buttons */
-.layer.stack .tl-sl { flex-basis: 100%; margin-left: 0; height: auto; }
+.layer.stack .tl-sl { flex-basis: 100%; margin-left: 0; height: auto; grid-template-columns: minmax(40px, var(--op-w-stack)) auto; justify-content: start; }
 .layer.stack .tl-lbl { text-align: left; }
-.layer.stack .tl-row { flex-direction: row-reverse; justify-content: flex-end; }
-.layer.stack .tl-row input[type="range"].dz { width: var(--op-w-stack); }
+.layer.stack .tl-row .tl-lbl { grid-column: 2; }
+.layer.stack .tl-row input[type="range"].dz { grid-column: 1; }
 /* one label column for both sliders, wide enough for a full date */
 .tl-lbl { white-space: nowrap; flex: none; min-width: 7ch; text-align: right; font-family: var(--dz-font-mono); font-size: 11px; font-weight: 600; }
 .tl-frames { display: none; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
