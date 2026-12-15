@@ -24,6 +24,12 @@ function paint(input) {
 
 const fpsText = (fps) => Number(fps).toFixed(1) + " fps";
 
+// A frame label that may wrap in a narrow pane: a date and time breaks only
+// before its T (a zero-width space), as the date over the time; the date's
+// hyphens do not break (non-breaking hyphens, drawn the same).
+export const breakable = (label) =>
+  String(label).replace(/^(\d{4})-(\d{2})-(\d{2})(?=T\d|$)/, "$1\u2011$2\u2011$3").replace(/^([\d\u2011]{10})T(?=\d)/, "$1\u200bT");
+
 // The active timelapse: the topmost one that is on and loaded.
 export function activeTimelapse(state) {
   const byId = new Map(state.layers.map((l) => [l.id, l]));
@@ -100,7 +106,7 @@ export function timelapseBlock(id, getCtl) {
     const loaded = !!tl.loaded;
     el.classList.toggle("loading", !loaded);
     el.querySelectorAll("button, input").forEach((b) => (b.disabled = !loaded && b.dataset.tl !== "refresh"));
-    parts.year.textContent = yearText(tl);
+    parts.year.textContent = breakable(yearText(tl));
     parts.play.classList.toggle("on", !!tl.playing);
     parts.play.setAttribute("aria-pressed", String(!!tl.playing));
     parts.pause.classList.toggle("on", loaded && !tl.playing);
