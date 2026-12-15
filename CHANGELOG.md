@@ -6,6 +6,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-14
+
 ### Added
 
 - `discover.search`, `stac.search` with no catalog and `stac.find_collections` show a status bar while they
@@ -691,7 +693,8 @@ on `sys.path`.
 - All five `sys.path.insert(...)` bootstraps (two CLIs, three notebooks), made
   unnecessary by the `src/` layout plus an editable install.
 
-[Unreleased]: https://github.com/redcastle-resources/georest/compare/v0.6.3...HEAD
+[Unreleased]: https://github.com/redcastle-resources/georest/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/redcastle-resources/georest/compare/v0.6.3...v0.7.0
 [0.6.3]: https://github.com/redcastle-resources/georest/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/redcastle-resources/georest/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/redcastle-resources/georest/compare/v0.6.0...v0.6.1
