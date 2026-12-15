@@ -154,6 +154,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A saved map bakes a time lapse tile by tile, every frame of a tile in turn, so the frames' shared Zarr
+  chunks are read once while in the chunk cache. NOAA's GFS analysis over the globe (24 hours) baked in
+  6.5 minutes, where it took more than 30, downloading each tile's chunks again for every frame.
 - Query on an ArcGIS image service whose legend names its classes but not their values (the Forest Service's
   RAVG: six legend items for values 1 to 9) gives the class's swatch and name with the value, as a class map with
   numbered classes does: the legend swatch whose color the service draws at the clicked point, looked up once per

@@ -225,13 +225,19 @@ def bake(doc, filename=None, inline=False, tile_budget=COG_TILE_BUDGET) -> dict:
             count = sum(len(tiles_covering(bounds, z)) for z in zooms)
             print(f"Baked zooms {zooms[0]}-{zooms[-1]} for {layer['name']} ({count} tiles).", flush=True)
             continue
-        for fi, frame in enumerate(frames):
+        entries = []
+        for frame in frames:
             entry = REGISTRY.get(frame.get("id"))
             if entry is None:
                 raise ValueError(f"{layer['name']}: its COG is no longer registered; add the layer again.")
-            tiles = {}
-            for z in zooms:
-                for x, y in tiles_covering(bounds, z):
+            entries.append(entry)
+        tiles = [{} for _ in frames]
+        # tile by tile, every frame of a tile in turn: a time lapse's frames
+        # share their chunks (a Zarr chunk holds many time steps), which are
+        # then read while still in the chunk cache, not again for each frame
+        for z in zooms:
+            for x, y in tiles_covering(bounds, z):
+                for fi, entry in enumerate(entries):
                     png = entry.source.tile(z, x, y, entry.plan)
                     if folder:
                         d = os.path.join(folder[0], layer["id"], str(fi), str(z), str(x))
@@ -243,12 +249,13 @@ def bake(doc, filename=None, inline=False, tile_budget=COG_TILE_BUDGET) -> dict:
                         size += len(uri)
                         if size > INLINE_MAX_BYTES:
                             raise _inline_too_big()
-                        tiles[f"{z}/{x}/{y}"] = uri
+                        tiles[fi][f"{z}/{x}/{y}"] = uri
+        for fi, frame in enumerate(frames):
             if folder:
                 frame["baked"] = {"url": f"{folder[1]}/{layer['id']}/{fi}/{{z}}/{{x}}/{{y}}.png",
                                   "maxZoom": zooms[-1]}
             else:
-                frame["baked"] = {"tiles": tiles, "maxZoom": zooms[-1]}
+                frame["baked"] = {"tiles": tiles[fi], "maxZoom": zooms[-1]}
         count = len(frames) * sum(len(tiles_covering(bounds, z)) for z in zooms)
         print(f"Baked zooms {zooms[0]}-{zooms[-1]} for {layer['name']} ({count} tiles).", flush=True)
     doc["cog"] = {"base": None}

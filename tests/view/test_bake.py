@@ -132,3 +132,25 @@ def test_the_budget_goes_zoom_by_zoom_top_layer_first(lc, lc2, budget):
     doc = doc_of(m.export_html(inline=True, tile_budget=budget))
     under, over = (layer["source"]["baked"]["maxZoom"] for layer in doc["layers"])
     assert over >= under >= over - 1
+
+
+def test_a_time_lapse_draws_each_tile_for_every_frame_before_the_next_tile(tmp_path, lc, lc2, monkeypatch):
+    """A tile's frames are drawn one after another, while the chunks they
+    share are still in the chunk cache: NOAA's GFS analysis over the globe
+    needs more chunks than the cache holds, and drawn frame by frame each
+    tile downloaded its chunks again for every frame (24 frames: over 30
+    minutes)."""
+    from georest.view._cogroutes import REGISTRY
+    asked = []
+    real = {}
+    m = mapper()
+    m.addTimeLapse({"2019": lc, "2020": lc2}, {}, "tl")
+    for fi, frame in enumerate(m.document()["layers"][0]["source"]["frames"]):
+        src = REGISTRY[frame["id"]].source
+        real[fi] = src.tile
+        monkeypatch.setattr(src, "tile", lambda z, x, y, plan, fi=fi: asked.append((z, x, y, fi)) or real[fi](z, x, y, plan))
+    m.export_html(str(tmp_path / "tl.html"), tile_budget=40)
+    tiles = [(z, x, y) for z, x, y, _fi in asked]
+    assert len(asked) > 2
+    assert [fi for *_t, fi in asked] == [0, 1] * (len(asked) // 2)
+    assert tiles[0::2] == tiles[1::2]
