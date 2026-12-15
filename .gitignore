@@ -143,3 +143,5 @@ georest_example_data/
 
 # tile benchmarks: services found by search at run time
 benchmarks/services.json
+
+.DS_Store
