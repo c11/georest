@@ -7,16 +7,27 @@ import unittest
 from unittest import mock
 
 try:
+    from mcp import Client
+    from mcp.types.version import LATEST_HANDSHAKE_VERSION, LATEST_PROTOCOL_VERSION
+
     from georest.mcp import server
 except ImportError:  # the optional "mcp" extra is not installed
     server = None
 
 
-def call(name, **args):
-    """Call a tool the way an MCP client does; return its JSON as a dict."""
-    out = asyncio.run(server.mcp.call_tool(name, args))
-    blocks = out[0] if isinstance(out, tuple) else out
-    return json.loads(blocks[0].text)
+def result(tool, /, **args):
+    """Call a tool the way the server does for a client; the CallToolResult."""
+    return asyncio.run(server.mcp.call_tool(tool, args))
+
+
+def call(tool, /, **args):
+    """Call a tool; return its JSON as a dict. Every answer holding an error,
+    and only those, must come back flagged isError."""
+    out = result(tool, **args)
+    got = json.loads(out.content[0].text)
+    if ("error" in got) != bool(out.is_error):
+        raise AssertionError(f"{tool}: is_error={out.is_error} for {got}")
+    return got
 
 
 @unittest.skipIf(server is None, 'needs the "mcp" extra')
@@ -38,14 +49,29 @@ class ToolCatalog(unittest.TestCase):
     def test_every_tool_is_read_only_and_documented(self):
         for name, t in self.tools.items():
             with self.subTest(tool=name):
-                self.assertTrue(t.annotations and t.annotations.readOnlyHint)
+                self.assertTrue(t.annotations and t.annotations.read_only_hint)
                 self.assertTrue((t.description or "").strip())
+
+    def test_no_tool_sends_its_result_twice(self):
+        """Left to itself the SDK reads ``-> str`` as structured output: it
+        advertises {"result": string} and repeats every payload, escaped, in
+        structuredContent. A large result would cross the wire twice."""
+        import pandas as pd
+
+        for name, t in self.tools.items():
+            with self.subTest(tool=name):
+                self.assertIsNone(t.output_schema)
+        with mock.patch("georest.usgs.waterdata.get_time_series_metadata",
+                        return_value=pd.DataFrame({"parameter_code": ["00060"]})):
+            out = result("water_series", site="09380000")
+        self.assertIsNone(out.structured_content)
+        self.assertEqual(len(out.content), 1)
 
     def test_no_secret_in_any_schema(self):
         """A parameter named api_key or token invites the model to ask users
         for keys and paste them into the conversation."""
         for name, t in self.tools.items():
-            props = set((t.inputSchema or {}).get("properties", {}))
+            props = set((t.input_schema or {}).get("properties", {}))
             with self.subTest(tool=name):
                 self.assertFalse(props & {"api_key", "token", "password", "key"}, props)
 
@@ -63,12 +89,10 @@ class ToolCatalog(unittest.TestCase):
             self.assertIn(f"`{name}`", server.INSTRUCTIONS)
 
     def test_load_skill_serves_a_body_and_an_unknown_name_is_an_answer(self):
-        out = asyncio.run(server.mcp.call_tool("load_skill", {"name": "weather"}))
-        blocks = out[0] if isinstance(out, tuple) else out
-        self.assertIn("getHRRR", blocks[0].text)
-        out = asyncio.run(server.mcp.call_tool("load_skill", {"name": "nope"}))
-        blocks = out[0] if isinstance(out, tuple) else out
-        self.assertIn("weather", json.loads(blocks[0].text)["error"])
+        out = result("load_skill", name="weather")
+        self.assertFalse(out.is_error)
+        self.assertIn("getHRRR", out.content[0].text)
+        self.assertIn("weather", call("load_skill", name="nope")["error"])
 
     def test_every_skill_is_a_skill_uri_resource(self):
         """skill://<name>/SKILL.md, as the Skills extension (SEP-2640) serves
@@ -82,8 +106,46 @@ class ToolCatalog(unittest.TestCase):
 
     def test_no_stac_tool_can_sign_a_link(self):
         for name in ("stac_collections", "stac_search", "stac_assets"):
-            props = set(self.tools[name].inputSchema.get("properties", {}))
+            props = set(self.tools[name].input_schema.get("properties", {}))
             self.assertFalse(props & {"sign", "signed"}, (name, props))
+
+
+@unittest.skipIf(server is None, 'needs the "mcp" extra')
+class OverTheWire(unittest.TestCase):
+    """Through a real MCP client session (in memory) rather than the server
+    object: once as a 2026-07-28 client, once as a client that still does the
+    initialize handshake, as most hosts do today."""
+
+    MODES = {"auto": LATEST_PROTOCOL_VERSION if server else None,
+             "legacy": LATEST_HANDSHAKE_VERSION if server else None}
+
+    @staticmethod
+    def session(mode):
+        async def go():
+            async with Client(server.mcp, mode=mode) as client:
+                tools = (await client.list_tools()).tools
+                return {"info": client.server_info, "instructions": client.instructions,
+                        "protocol": client.protocol_version, "tools": tools,
+                        "bad": await client.call_tool("water_sites", {}),
+                        "skill": await client.read_resource("skill://weather/SKILL.md")}
+        return asyncio.run(go())
+
+    def test_both_protocol_eras_get_the_same_server(self):
+        import georest
+
+        for mode, version in self.MODES.items():
+            with self.subTest(mode=mode):
+                got = self.session(mode)
+                self.assertEqual(got["protocol"], version)
+                self.assertEqual((got["info"].name, got["info"].version), ("georest", georest.__version__))
+                self.assertIn("se_pct", got["instructions"])
+                self.assertEqual({t.name for t in got["tools"]}, ToolCatalog.EXPECTED)
+                for t in got["tools"]:
+                    self.assertTrue(t.annotations.read_only_hint, t.name)
+                    self.assertIsNone(t.output_schema, t.name)
+                self.assertTrue(got["bad"].is_error)
+                self.assertIn("bbox", json.loads(got["bad"].content[0].text)["error"])
+                self.assertIn("getHRRR", got["skill"].contents[0].text)
 
 
 @unittest.skipIf(server is None, 'needs the "mcp" extra')
@@ -106,10 +168,9 @@ class Results(unittest.TestCase):
         df = pd.DataFrame({"time": ["2024-01-01"], "value": [float("nan")]})
         df.attrs["truncated"] = False
         with mock.patch("georest.usgs.waterdata.get_daily_values", return_value=df):
-            text = asyncio.run(server.mcp.call_tool("water_values", {"site": "09380000"}))
-        blocks = text[0] if isinstance(text, tuple) else text
-        self.assertNotIn("NaN", blocks[0].text, "NaN is not JSON")
-        self.assertIsNone(json.loads(blocks[0].text)["rows"][0]["value"])
+            text = result("water_values", site="09380000").content[0].text
+        self.assertNotIn("NaN", text, "NaN is not JSON")
+        self.assertIsNone(json.loads(text)["rows"][0]["value"])
 
     def test_a_large_earthquake_search_is_refused_with_its_count(self):
         with mock.patch("georest.usgs.earthquakes.count", return_value=12345), \

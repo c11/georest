@@ -6,6 +6,24 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- `georest-mcp` runs on the MCP Python SDK 2 (`mcp>=2.3,<3`; `FastMCP` is now `MCPServer`), which speaks
+  protocol 2026-07-28 and still serves clients that open with the initialize handshake. The SDK needs
+  Python 3.10 or newer, so on 3.9 the `mcp` extra installs nothing and `georest-mcp` says why. The server
+  now reports georest's version, a description and its website to clients.
+- A failed tool call is now a result with `isError` set. Its text is the same
+  `{"error": ..., "hint": ...}`, so the model still reads what to change, and a client can now tell it from
+  data. An `earthquakes` search refused for size is one too.
+
+### Fixed
+
+- Every tool result crossed the wire twice. Read from `-> str`, the SDK advertised an output schema of
+  `{"result": string}` and repeated the whole payload, as one escaped string, in `structuredContent`.
+  The tools now declare no output schema and send their JSON once.
+- The docs and the live MCP test counted 21 tools; the server has 23 (`source_coop_search` and
+  `load_skill`).
+
 ## [0.7.1] - 2026-12-17
 
 ### Fixed

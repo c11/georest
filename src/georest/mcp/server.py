@@ -15,8 +15,11 @@ Design rules, which the tests hold it to:
   result when that limit stopped the fetch early; earthquake searches count
   first and refuse a search larger than ``max_events`` rather than send part
   of it. Nothing is cut off afterwards.
-- **Errors are answers.** A failure comes back as ``{"error": ...}`` with
+- **Errors are answers.** A failure comes back as a tool result with
+  ``isError`` set and ``{"error": ..., "hint": ...}`` as its text, saying
   what to change, never as a traceback, so the model can correct and retry.
+- **One copy of each result.** Tools return JSON text and declare no output
+  schema, so a large result is sent once, not again as structured content.
 - **Public URLs only.** Tools that take a service URL accept only ``https``
   addresses that resolve to public IP addresses, so a hosted server cannot
   be pointed at its own network or a cloud metadata endpoint.
@@ -41,18 +44,24 @@ import json
 import math
 import socket
 import urllib.parse
-from typing import Any, Optional
+from typing import Any, Optional, Union
 
 # Every import the tools need happens here, when the server starts, and none
 # inside a tool. A first-time import on the call path (pandas, above all)
 # lost that call's reply: the client waited, timed out, and every later call
 # worked (reproduced 2026-10-28 with a one-tool FastMCP server importing
-# pandas on first use). geeViz's server hit the same import-lock trap.
+# pandas on first use). geeViz's server hit the same import-lock trap. The
+# SDK now runs sync tools on worker threads, which does not lift the rule.
 # tests/test_mcp_server.py holds the tools to it.
 import pandas as pd
-from mcp.server.fastmcp import FastMCP
-from mcp.server.fastmcp.resources import TextResource
-from mcp.types import ToolAnnotations
+
+try:  # the MCP Python SDK 2 (FastMCP became MCPServer); it needs Python 3.10+
+    from mcp.server.mcpserver import MCPServer
+    from mcp.server.mcpserver.resources import TextResource
+    from mcp.types import CallToolResult, TextContent, ToolAnnotations
+except ImportError as exc:  # no SDK, or a 1.x one
+    raise ImportError('georest-mcp needs the MCP Python SDK 2 on Python 3.10 or newer: '
+                      'pip install --upgrade "georest[mcp]"') from exc
 
 import georest
 from georest import skills as georest_skills
@@ -117,7 +126,14 @@ INSTRUCTIONS = INSTRUCTIONS.replace("<!--SKILLS_INDEX-->", georest_skills.index_
 
 _READ_ONLY = ToolAnnotations(readOnlyHint=True, openWorldHint=True)
 
-mcp = FastMCP("georest", instructions=INSTRUCTIONS)
+mcp = MCPServer(
+    "georest",
+    description="Read-only tools over US federal geospatial data: FIA and LCMS, USGS water, "
+                "elevation and earthquakes, EDW and ArcGIS services, and STAC imagery search.",
+    instructions=INSTRUCTIONS,
+    website_url="https://georest.io",
+    version=georest.__version__,  # serverInfo.version; the SDK no longer fills it in
+)
 
 
 # ── Plumbing ────────────────────────────────────────────────────────────
@@ -161,20 +177,32 @@ def answer(rows: list[dict], **meta: Any) -> str:
     return dumps({"count": len(rows), **meta, "rows": rows})
 
 
+def error_result(error: str, hint: str, **extra: Any) -> CallToolResult:
+    """A failure the model can act on: ``isError`` set, ``{"error", ..., "hint"}`` as its text."""
+    return CallToolResult(content=[TextContent(type="text",
+                                               text=dumps({"error": error, **extra, "hint": hint}))],
+                          is_error=True)
+
+
 def tool(fn):
-    """Register a read-only tool whose failures come back as ``{"error": ...}``."""
+    """Register a read-only tool whose failures come back as :func:`error_result`.
+
+    ``structured_output=False``: left to infer a schema from ``-> str``, the SDK
+    advertises ``{"result": string}`` and sends every payload twice, the
+    second copy as one escaped string.
+    """
     @functools.wraps(fn)
     def safe(*args, **kwargs):
         try:
             return fn(*args, **kwargs)
         except (ValueError, TypeError, LookupError) as exc:
-            return dumps({"error": f"{type(exc).__name__}: {exc}",
-                          "hint": "Check the arguments; the message names the problem."})
+            return error_result(f"{type(exc).__name__}: {exc}",
+                                "Check the arguments; the message names the problem.")
         except Exception as exc:  # upstream outages, HTTP errors
-            return dumps({"error": f"{type(exc).__name__}: {exc}",
-                          "hint": "The upstream service failed or refused the request; "
-                                  "retry later or narrow the query."})
-    return mcp.tool(annotations=_READ_ONLY)(safe)
+            return error_result(f"{type(exc).__name__}: {exc}",
+                                "The upstream service failed or refused the request; "
+                                "retry later or narrow the query.")
+    return mcp.tool(annotations=_READ_ONLY, structured_output=False)(safe)
 
 
 def public_https_url(url: str) -> str:
@@ -485,7 +513,7 @@ def elevation(points: list[list[float]], units: str = "meters") -> str:
 @tool
 def earthquakes(start: str = "", end: str = "", bbox: Optional[list[float]] = None,
                 min_magnitude: Optional[float] = None, max_magnitude: Optional[float] = None,
-                alert_level: str = "", max_events: int = 2000) -> str:
+                alert_level: str = "", max_events: int = 2000) -> Union[str, CallToolResult]:
     """Earthquakes from the USGS catalog.
 
     Counts first: a search matching more than max_events is refused with
@@ -509,10 +537,9 @@ def earthquakes(start: str = "", end: str = "", bbox: Optional[list[float]] = No
             "alert_level": alert_level or None}
     n = usgs_earthquakes.count(**args)
     if n > max_events:
-        return dumps({"error": f"{n:,} earthquakes match, more than max_events={max_events:,}",
-                      "count": n,
-                      "hint": "Narrow the search: a smaller bbox, a shorter window, or a higher "
-                              "min_magnitude. Or raise max_events if you need them all."})
+        return error_result(f"{n:,} earthquakes match, more than max_events={max_events:,}",
+                            "Narrow the search: a smaller bbox, a shorter window, or a higher "
+                            "min_magnitude. Or raise max_events if you need them all.", count=n)
     return answer(records(usgs_earthquakes.search(**args)))
 
 
@@ -868,8 +895,11 @@ def load_skill(name: str) -> str:
 
 
 # Each skill is also a resource, skill://<name>/SKILL.md: where the Skills
-# extension (SEP-2640, MCP Python SDK 2.x) looks for them, so a client that
-# reads skills as resources finds the same files load_skill serves.
+# extension (SEP-2640) looks for them, so a client that reads skills as
+# resources finds the same files load_skill serves. The SDK's documented
+# Skills extension (mcp.server.skills, which adds skills/list and skills/get)
+# is not in a release yet (2.3.0 lacks it); when it ships, pass
+# Skills(...) to MCPServer(extensions=...) and keep these resources.
 for _skill in georest_skills.list_skills().values():
     mcp.add_resource(TextResource(uri=f"skill://{_skill['name']}/SKILL.md", name=f"{_skill['name']}/SKILL.md",
                                   description=_skill["description"], mime_type="text/markdown",
