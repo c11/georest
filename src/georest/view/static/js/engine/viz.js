@@ -234,8 +234,10 @@ export function legendFor(viz, name) {
   const isService = viz.layerType === "tileMapService" || viz.layerType === "dynamicMapService";
   const classes = viz.layerType === "geeVectorImage" ? vectorClasses(viz) : null;
   if (classes) return { type: "classes", title, items: classes.map(({ label, color }) => ({ label, color })) };
+  // bands: a list, or a string: one band's name ("nbr") or several, comma-separated ("B4,B3,B2")
+  const bandCount = viz.bands == null ? 1 : Array.isArray(viz.bands) ? viz.bands.length : String(viz.bands).split(",").length;
   if (
-    (viz.bands == null || viz.bands.length == 1) &&
+    bandCount == 1 &&
     viz.addToLegend != false &&
     (isNil(viz.addToClassLegend) || viz.addToClassLegend === false) &&
     viz.classLegendDict == undefined
