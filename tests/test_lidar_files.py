@@ -160,3 +160,21 @@ def test_a_files_header_is_read_over_https(laz, monkeypatch):
                         if href.startswith("https://") else real(href))
     w, s, e, n = lidar.bounds_of_files(["https://example.test/plot.laz"])
     assert -105.29 < w < e < -105.27
+
+
+def test_a_laz_with_no_copc_index_is_streamed_never_read_whole(laz, monkeypatch, tmp_path):
+    """A plain LAZ is read in chunks and only the area asked for is kept:
+    a flight of large tiles must not sit in memory."""
+    def whole(*a, **k):
+        raise AssertionError("read the whole file into memory")
+
+    monkeypatch.setattr(laspy, "read", whole)
+    monkeypatch.setattr(lidar, "WHOLE_FILE_CHUNK", 100)
+    monkeypatch.setattr(lidar, "_READERS", {})
+    reader = lidar._open_copc(laz)
+    pts = reader.query(laspy.Bounds(mins=np.array([X0, Y0]), maxs=np.array([X0 + 10, Y0 + 10])))
+    assert len(pts) == 100 and np.all(pts.x <= X0 + 10) and set(np.unique(pts.classification)) == {2}
+    files = lidar.rasters(files=[laz], resolution=2, out=str(tmp_path / "out"), verbose=False)
+    import rasterio
+    with rasterio.open(files["plot"]) as d:
+        assert np.nanmax(d.read(d.descriptions.index("height_above_ground") + 1)) == pytest.approx(10, abs=0.1)

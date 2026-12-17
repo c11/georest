@@ -172,3 +172,11 @@ test("orderFromStored reorders only the stored layers among their own slots", ()
   assert.deepEqual(orderFromStored(["d", "c", "b", "a"], ["c", "a", "b", "zzz"]), ["d", "b", "a", "c"]);
   assert.deepEqual(orderFromStored(["b", "a"], null), ["b", "a"]);
 });
+
+test("one band named as a string gets its ramp legend; three named as one string do not", () => {
+  const legend = legendFor({ bands: "nbr", min: -0.2, max: 0.25, palette: ["8c510a", "01665e"] }, "Summer NBR");
+  assert.equal(legend && legend.type, "ramp");
+  assert.deepEqual([legend.min, legend.max], [-0.2, 0.25]);
+  assert.equal(legendFor({ bands: "height_above_ground", min: 0, max: 25, palette: ["f7fcf5", "00441b"] }, "h").type, "ramp");
+  assert.equal(legendFor({ bands: "swir16,nir,red", min: 0, max: 0.4 }, "x"), null);
+});

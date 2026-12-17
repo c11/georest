@@ -6,12 +6,30 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-17
+
 ### Fixed
 
+- A raster layer whose one band was named as a string (`{"bands": "nbr", "palette": [...]}`) had no legend:
+  the map counted the name's letters as bands, so any name longer than one letter read as several bands and
+  got no color ramp. A string is now one band, or several when comma-separated (`"B4,B3,B2"`).
+- `lidar.rasters` ran out of memory on lidar of any size from LAZ or LAS files with no COPC index (most
+  3DEP flights as The National Map serves them). Each file was decompressed whole and kept open for half an
+  hour, and every point of a flight was gathered before gridding: two flights over a 9 square kilometer HOA,
+  185 million points, ran out of memory with 8 GB free, and even split into six strips peaked near 8 GB.
+  Each tile is now gridded as it is read and let go, keeping only running sums per cell (`lidar.PointGrid`,
+  which `grid_points` now uses), and a file with no COPC index is read `lidar.WHOLE_FILE_CHUNK` points at a
+  time, keeping only the area asked for. The same two flights now grid in one call at a 2.7 GB peak. At most
+  `workers` tiles are read at once and none ahead of the gridding.
 - A wind layer in an exported page (`export_html`, or a notebook map saved with baked tiles) drew no wind
   past the zoom it was baked to. The particles asked for u/v tiles as deep as `windMaxTileZoom`, which had
   not been baked. They now ask for the deepest zoom baked, scaled up. A wind layer is also baked no deeper
   than `windMaxTileZoom`, so the tile budget is no longer spent on tiles that are never asked for.
+- A time lapse's frame and speed sliders ran past the right edge of its box when the layer's name was short:
+  they took the width of the layer's opacity slider, which grows as the name shortens. They now share one
+  column that fits the box, as wide as the opacity slider when there is room. In a narrow pane the slider
+  gives way first, and then the frame's label wraps rather than running over it: a date and time only before
+  its T, as the date over the time.
 
 ## [0.7.0] - 2026-12-14
 
@@ -700,7 +718,8 @@ on `sys.path`.
 - All five `sys.path.insert(...)` bootstraps (two CLIs, three notebooks), made
   unnecessary by the `src/` layout plus an editable install.
 
-[Unreleased]: https://github.com/redcastle-resources/georest/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/redcastle-resources/georest/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/redcastle-resources/georest/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/redcastle-resources/georest/compare/v0.6.3...v0.7.0
 [0.6.3]: https://github.com/redcastle-resources/georest/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/redcastle-resources/georest/compare/v0.6.1...v0.6.2

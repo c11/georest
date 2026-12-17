@@ -76,9 +76,88 @@ MAX_GROUND_OFFSET = 50.0
 
 # ---------------------------------------------------------------- points to a grid
 
+class PointGrid:
+    """The :data:`PRODUCTS` on a grid, from points added a batch at a time
+    (a tile, a chunk of a file): only running sums and maxima per cell are
+    kept, never the points, so a flight of any size grids in the memory of
+    its grid.
+
+    Args:
+        transform, shape: The grid (a north-up affine transform, (rows, cols)).
+        noise_classes, ground_classes: Classes left out, and taken as ground.
+
+    ``add(points)`` with arrays ``x``, ``y`` (the grid's CRS), ``z``
+    (meters), ``classification``, ``intensity`` and ``return_number``;
+    ``points`` is how many were added; ``result()`` gives the products.
+    """
+
+    def __init__(self, transform, shape, noise_classes=NOISE_CLASSES, ground_classes=GROUND_CLASSES):
+        import numpy as np
+        self.transform, self.shape = transform, tuple(shape)
+        self.noise_classes, self.ground_classes = noise_classes, ground_classes
+        n = self.shape[0] * self.shape[1]
+        self.points = 0
+        self._count = np.zeros(n)
+        self._surface = np.full(n, -np.inf)
+        self._gcount, self._gsum = np.zeros(n), np.zeros(n)
+        self._fcount, self._fsum = np.zeros(n), np.zeros(n)
+
+    def add(self, points):
+        import numpy as np
+        h, w = self.shape
+        n = h * w
+        tr = self.transform
+        x, y = np.asarray(points["x"], "float64"), np.asarray(points["y"], "float64")
+        self.points += len(x)
+        cls = np.asarray(points["classification"])
+        col = np.floor((x - tr.c) / tr.a).astype(np.int64)
+        row = np.floor((y - tr.f) / tr.e).astype(np.int64)
+        keep = (col >= 0) & (col < w) & (row >= 0) & (row < h) & ~np.isin(cls, self.noise_classes)
+        idx = (row * w + col)[keep]
+        if not len(idx):
+            return
+        z, cls = np.asarray(points["z"], "float64")[keep], cls[keep]
+        inten = np.asarray(points["intensity"], "float64")[keep]
+        first = np.asarray(points["return_number"])[keep] == 1
+        is_ground = np.isin(cls, self.ground_classes)
+        self._count += np.bincount(idx, minlength=n)
+        np.maximum.at(self._surface, idx, z)
+        self._gcount += np.bincount(idx[is_ground], minlength=n)
+        self._gsum += np.bincount(idx[is_ground], weights=z[is_ground], minlength=n)
+        self._fcount += np.bincount(idx[first], minlength=n)
+        self._fsum += np.bincount(idx[first], weights=inten[first], minlength=n)
+
+    def result(self, fill_cells=FILL_CELLS):
+        """``{product: float32 array}``; cells with no points are NaN (density 0)."""
+        import numpy as np
+        from rasterio.fill import fillnodata
+        h, w = self.shape
+        count = self._count
+        surface = np.where(count > 0, self._surface, np.nan)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            ground = self._gsum / self._gcount
+            intensity = self._fsum / self._fcount
+            ground_fraction = np.where(count > 0, self._gcount / count, np.nan)
+        ground = ground.reshape(h, w)
+        valid = np.isfinite(ground)
+        if valid.any() and not valid.all():
+            ground = fillnodata(np.where(valid, ground, 0.0), mask=valid.astype("uint8"),
+                                max_search_distance=fill_cells)
+            ground[~valid & (ground == 0.0)] = np.nan  # beyond the fill distance
+        surface = surface.reshape(h, w)
+        with np.errstate(invalid="ignore"):
+            above = np.clip(surface - ground, 0.0, None)
+        tr = self.transform
+        out = {"surface": surface, "ground": ground, "height_above_ground": above,
+               "intensity": intensity.reshape(h, w), "density": (count / abs(tr.a * tr.e)).reshape(h, w),
+               "ground_fraction": ground_fraction.reshape(h, w)}
+        return {k: out[k].astype("float32") for k in PRODUCTS}
+
+
 def grid_points(points, transform, shape, noise_classes=NOISE_CLASSES, ground_classes=GROUND_CLASSES,
                 fill_cells=FILL_CELLS):
-    """The :data:`PRODUCTS` on a grid from points.
+    """The :data:`PRODUCTS` on a grid from points, all at once (see
+    :class:`PointGrid` to add them a batch at a time).
 
     Args:
         points: Arrays ``x``, ``y`` (the grid's CRS), ``z`` (meters),
@@ -90,51 +169,10 @@ def grid_points(points, transform, shape, noise_classes=NOISE_CLASSES, ground_cl
     Returns:
         ``{product: float32 array}``; cells with no points are NaN (density 0).
     """
-    import numpy as np
-    from rasterio.fill import fillnodata
+    grid = PointGrid(transform, shape, noise_classes, ground_classes)
+    grid.add(points)
+    return grid.result(fill_cells)
 
-    h, w = shape
-    x, y = np.asarray(points["x"], "float64"), np.asarray(points["y"], "float64")
-    z = np.asarray(points["z"], "float64")
-    cls = np.asarray(points["classification"])
-    col = np.floor((x - transform.c) / transform.a).astype(np.int64)
-    row = np.floor((y - transform.f) / transform.e).astype(np.int64)
-    keep = (col >= 0) & (col < w) & (row >= 0) & (row < h) & ~np.isin(cls, noise_classes)
-    idx = (row * w + col)[keep]
-    z, cls = z[keep], cls[keep]
-    inten = np.asarray(points["intensity"], "float64")[keep]
-    first = np.asarray(points["return_number"])[keep] == 1
-    n = h * w
-
-    count = np.bincount(idx, minlength=n).astype("float64")
-    surface = np.full(n, -np.inf)
-    np.maximum.at(surface, idx, z)
-    surface[count == 0] = np.nan
-    is_ground = np.isin(cls, ground_classes)
-    gcount = np.bincount(idx[is_ground], minlength=n).astype("float64")
-    gsum = np.bincount(idx[is_ground], weights=z[is_ground], minlength=n)
-    fcount = np.bincount(idx[first], minlength=n).astype("float64")
-    fsum = np.bincount(idx[first], weights=inten[first], minlength=n)
-    with np.errstate(invalid="ignore", divide="ignore"):
-        ground = gsum / gcount
-        intensity = fsum / fcount
-        ground_fraction = np.where(count > 0, gcount / count, np.nan)
-    ground = ground.reshape(h, w)
-    valid = np.isfinite(ground)
-    if valid.any() and not valid.all():
-        ground = fillnodata(np.where(valid, ground, 0.0), mask=valid.astype("uint8"),
-                            max_search_distance=fill_cells)
-        ground[~valid & (ground == 0.0)] = np.nan  # beyond the fill distance
-    surface = surface.reshape(h, w)
-    with np.errstate(invalid="ignore"):
-        above = np.clip(surface - ground, 0.0, None)
-    out = {"surface": surface, "ground": ground, "height_above_ground": above,
-           "intensity": intensity.reshape(h, w), "density": (count / abs(transform.a * transform.e)).reshape(h, w),
-           "ground_fraction": ground_fraction.reshape(h, w)}
-    return {k: out[k].astype("float32") for k in PRODUCTS}
-
-
-# ---------------------------------------------------------------- finding and reading tiles
 
 def _project_of(href):
     """The USGS project a 3DEP COPC file belongs to, from its path."""
@@ -310,9 +348,28 @@ def _open_copc(href):
         return _WholeFile(s)
 
 
+#: Points decompressed at a time from a LAZ or LAS file with no COPC index.
+WHOLE_FILE_CHUNK = 2_000_000
+
+
+class _Points:
+    """The fields of points read by area, as numpy arrays (what a COPC
+    reader's query gives, for the fields used)."""
+    FIELDS = ("x", "y", "z", "classification", "intensity", "return_number")
+
+    def __init__(self, arrays):
+        for k in self.FIELDS:
+            setattr(self, k, arrays[k])
+
+    def __len__(self):
+        return len(self.x)
+
+
 class _WholeFile:
-    """A LAZ or LAS file with no COPC index, read whole once (fetched first
-    when it is not local) and answered by area, as a COPC reader is."""
+    """A LAZ or LAS file with no COPC index (fetched once when it is not
+    local), answered by area as a COPC reader is: each query decompresses
+    the file WHOLE_FILE_CHUNK points at a time and keeps only the points in
+    the area, so no file is ever held in memory whole."""
 
     def __init__(self, href):
         import laspy
@@ -328,15 +385,23 @@ class _WholeFile:
                 parent, _, name = href.rpartition("/")
                 print(f"Lidar: {href} has no COPC index, so it is read whole (copied once to {local}).", flush=True)
                 storage.Store(parent, _STORE_OPTIONS.get(href)).fetch(name, local)
-        self.las = laspy.read(local)
-        self.header = self.las.header
+        self.path = local
+        with laspy.open(local) as f:
+            self.header = f.header
 
     def query(self, bounds, resolution=None):
+        import laspy
         import numpy as np
-        las = self.las
-        x, y = np.asarray(las.x), np.asarray(las.y)
-        keep = (x >= bounds.mins[0]) & (x <= bounds.maxs[0]) & (y >= bounds.mins[1]) & (y <= bounds.maxs[1])
-        return las.points[keep]
+        kept = {k: [] for k in _Points.FIELDS}
+        with laspy.open(self.path) as f:
+            for chunk in f.chunk_iterator(WHOLE_FILE_CHUNK):
+                x, y = np.asarray(chunk.x), np.asarray(chunk.y)
+                inside = (x >= bounds.mins[0]) & (x <= bounds.maxs[0]) & (y >= bounds.mins[1]) & (y <= bounds.maxs[1])
+                if inside.any():
+                    for k in _Points.FIELDS:
+                        kept[k].append(x[inside] if k == "x" else y[inside] if k == "y"
+                                       else np.asarray(getattr(chunk, k))[inside])
+        return _Points({k: np.concatenate(v) if v else np.zeros(0) for k, v in kept.items()})
 
 
 #: a reader is reopened this long (seconds) before its signing token expires
@@ -551,14 +616,18 @@ def rasters(region=None, resolution=1.0, start=None, end=None, out=None, workers
         n_points = None
         if not store.exists(name):
             started = time.time()
-            parts = _map_tiles(lambda h: _read_tile(h, bbox, crs, spacing), group["href"], workers)
-            pts = {k: np.concatenate([p[k] for p in parts]) for k in parts[0]}
-            n_points = int(len(pts["x"]))
+            # each tile is gridded as it arrives and let go: a flight's points are never all in memory
+            grid = PointGrid(tr, shape)
+            for pts in _each_tile(lambda h: _read_tile(h, bbox, crs, spacing), group["href"], workers):
+                grid.add(pts)
+                del pts
+            n_points = grid.points
             if not n_points:
                 if verbose:
                     print(f"  {label}: no points here (the catalog's footprint reaches the area, the data does not)")
                 continue
-            grids = grid_points(pts, tr, shape)
+            grids = grid.result()
+            del grid
             # 3DEP's catalog has placed collections wrongly; your own files are where they say
             offset = None if own else _ground_offset(grids["ground"], tr, crs)
             if offset is not None and abs(offset) > MAX_GROUND_OFFSET:
@@ -985,6 +1054,51 @@ def _map_tiles(fn, hrefs, workers):
         if "shutdown" not in str(e):
             raise
         return [fn(h) for h in hrefs]
+
+
+def _each_tile(fn, hrefs, workers):
+    """``fn`` over the tiles, yielded as each is done, with at most
+    ``workers`` read at once and none read ahead of what is used; one after
+    another when Python refuses new threads."""
+    hrefs = list(hrefs)
+    try:
+        ex = concurrent.futures.ThreadPoolExecutor(workers)
+    except RuntimeError as e:
+        if "shutdown" not in str(e):
+            raise
+        ex = None
+    if ex is None:
+        for h in hrefs:
+            yield fn(h)
+        return
+    try:
+        pending, todo = set(), iter(hrefs)
+        try:
+            for h in todo:
+                pending.add(ex.submit(fn, h))
+                if len(pending) >= workers:
+                    break
+        except RuntimeError as e:  # no new threads now: the rest one after another
+            if "shutdown" not in str(e):
+                raise
+            for f in pending:
+                yield f.result()
+            for h in todo:
+                yield fn(h)
+            return
+        while pending:
+            done, pending = concurrent.futures.wait(pending, return_when=concurrent.futures.FIRST_COMPLETED)
+            f = done.pop()
+            pending |= done  # the others are handed over one at a time too
+            result = f.result()
+            del f, done
+            yield result  # used, then let go, before the next tile is read
+            del result
+            h = next(todo, None)
+            if h is not None:
+                pending.add(ex.submit(fn, h))
+    finally:
+        ex.shutdown(wait=True, cancel_futures=True)
 
 
 def _area_m2(bbox):
