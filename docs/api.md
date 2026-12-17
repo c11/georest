@@ -519,19 +519,23 @@ Claude Code:
 {"mcpServers": {"georest": {"command": "georest-mcp"}}}
 ```
 
-It has 21 read-only data tools, and no code execution:
+It needs Python 3.10 or newer (the MCP Python SDK 2) and has 23 read-only tools, and no code
+execution:
 
 | Provider | Tools |
 |---|---|
 | Forest Service | `search_fia`, `describe_fia_grouping`, `fia_estimate`, `lcms_summary` |
 | USGS | `water_sites`, `water_series`, `water_values`, `river_sites`, `elevation`, `earthquakes`, `sciencebase_search`, `sciencebase_files`, `water_quality` |
 | ArcGIS | `edw_search`, `edw_layers`, `edw_query`, `portal_search`, `feature_service_query` |
-| Cloud | `stac_collections`, `stac_search`, `stac_assets` |
+| Cloud | `stac_collections`, `stac_search`, `stac_assets`, `source_coop_search` |
+| Skills | `load_skill` (each skill is also a resource, `skill://<name>/SKILL.md`) |
 
-Every tool returns every row it got, as JSON. Where an API can return a great deal, its own
-limit is a tool parameter and the result says when it stopped the fetch early;
+Every tool returns every row it got, as JSON text (one copy: no tool declares an output
+schema, so a result is not repeated as structured content). Where an API can return a great
+deal, its own limit is a tool parameter and the result says when it stopped the fetch early;
 `earthquakes` counts first and refuses a search larger than `max_events`. Failures come back
-as `{"error": ..., "hint": ...}`. Tools that take a URL accept only https addresses that
+as results with `isError` set and `{"error": ..., "hint": ...}` as their text, so the model
+reads what to change. Tools that take a URL accept only https addresses that
 resolve to public IP addresses. The server's instructions carry the FIA rules: never an
 estimate without its sampling error, never a row flagged `unreliable`, and totals from FIA,
 not from adding rows.

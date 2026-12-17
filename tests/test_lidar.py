@@ -875,3 +875,50 @@ def test_a_roof_wider_than_its_footprint_is_not_a_tree():
     middle = z.table.iloc[0]
     assert middle["cover_0"] == 0
     assert middle["nearest_tree_m"] == pytest.approx(5, abs=1.5)
+
+
+# ---------------------------------------------------------------- memory: tiles gridded as they are read
+
+def test_points_gridded_in_parts_match_points_gridded_at_once():
+    pts = scene()
+    west = pts["x"] < 9.0
+    grid = lidar.PointGrid(TR, SHAPE)
+    grid.add({k: v[west] for k, v in pts.items()})
+    grid.add({k: v[~west] for k, v in pts.items()})
+    assert grid.points == len(pts["x"])
+    parts, whole = grid.result(), lidar.grid_points(pts, TR, SHAPE)
+    for k in lidar.PRODUCTS:
+        np.testing.assert_allclose(parts[k], whole[k], equal_nan=True, err_msg=k)
+
+
+def test_a_flights_tiles_are_gridded_as_they_are_read_not_all_held_at_once(stand_ins, tmp_path, monkeypatch):
+    """A flight of many tiles never has every tile's points in memory: at
+    most the tiles being read, and the one being gridded."""
+    import gc
+    import weakref
+
+    import pandas as pd
+
+    def tiles(region, start=None, end=None):
+        return pd.DataFrame([{"id": f"A_{i}", "collection_label": "CO_A_2013", "datetime": "2013-10-25",
+                              "href": f"https://example.test/a{i}.copc.laz"} for i in range(12)])
+
+    read = lidar._read_tile
+    alive, most = [0], [0]
+
+    def gone():
+        alive[0] -= 1
+
+    def tracked(href, bbox, crs, spacing):
+        gc.collect()
+        pts = {k: np.array(v) for k, v in read(href, bbox, crs, spacing).items()}
+        alive[0] += 1
+        weakref.finalize(pts["x"], gone)
+        most[0] = max(most[0], alive[0])
+        return pts
+
+    monkeypatch.setattr(lidar, "find", tiles)
+    monkeypatch.setattr(lidar, "_read_tile", tracked)
+    files = lidar.rasters(REGION, resolution=1.0, out=str(tmp_path), workers=2, verbose=False)
+    assert list(files) == ["CO_A_2013"] and files.table["points"].iloc[0] == 12 * len(scene()["x"])
+    assert most[0] <= 3, f"{most[0]} tiles' points were held at once"

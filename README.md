@@ -14,7 +14,7 @@ summarizing LCMS over your own polygon.
 ```bash
 pip install georest             # every format, cloud storage, the map, lidar and weather
 pip install "georest[ee]"      # adds Earth Engine for usfs.lcms_ee
-pip install "georest[mcp]"     # adds georest-mcp, the MCP server for LLM agents
+pip install "georest[mcp]"     # adds georest-mcp, the MCP server for LLM agents (Python 3.10+)
 ```
 
 Documentation: **[georest.io](https://georest.io)**.
@@ -251,9 +251,11 @@ answers one question start to finish. [examples/README.md](examples/README.md) l
 
 `georest-mcp` serves georest's data clients as Model Context Protocol tools over stdio:
 FIA estimates and LCMS summaries, USGS water data, the river network, elevation,
-earthquakes, ScienceBase and water quality, EDW, portal and Feature Service queries, and
-satellite-scene search (STAC). It
-has 21 read-only tools and no code execution. Register it with your client, e.g. for Claude Code:
+earthquakes, ScienceBase and water quality, EDW, portal and Feature Service queries,
+satellite-scene search (STAC) and Source Cooperative datasets, plus georest's skills. It
+has 23 read-only tools and no code execution, and is built on the MCP Python SDK 2, so it
+serves both 2026-07-28 clients and those that still open with the initialize handshake.
+Register it with your client, e.g. for Claude Code:
 
 ```json
 {"mcpServers": {"georest": {"command": "georest-mcp"}}}

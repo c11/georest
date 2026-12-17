@@ -109,8 +109,10 @@ ee = [
 # "georest[cog]" and "georest[hrrr]" (geeViz asks for it) still install.
 cog = []
 hrrr = []
+# The MCP Python SDK 2 needs Python 3.10+, so on 3.9 this extra installs
+# nothing and georest-mcp says why.
 mcp = [
-    "mcp>=1.2,<2",                    # georest-mcp: the data clients as agent tools (FastMCP, 1.x API)
+    "mcp>=2.3,<3; python_version>='3.10'",  # georest-mcp: the data clients as agent tools (MCPServer, 2.x API)
 ]
 examples = [
     "jupyterlab>=4.0",
@@ -213,8 +215,9 @@ ignore = [
 "tests/*" = ["B011"]
 "src/georest/__init__.py" = ["F401"]  # TYPE_CHECKING re-exports
 "tests/support.py" = ["F401"]         # back-compat re-exports from edw
-# FastMCP evaluates tool signatures at runtime to build their schemas, and
-# `X | None` does not evaluate on Python 3.9 (requires-python), so Optional stays.
+# MCPServer evaluates tool signatures at runtime to build their schemas. The
+# server needs Python 3.10+ (mcp 2), where `X | None` would evaluate, but ruff
+# targets 3.9 for the whole package; Optional stays rather than mix the styles.
 "src/georest/mcp/server.py" = ["UP045"]
 
 

@@ -6,7 +6,8 @@ USGS water data, the river network, elevation, earthquakes, ScienceBase and
 water quality (usgs); and EDW, ArcGIS portal and Feature Service queries
 (esri). Data tools only: there is no code execution.
 
-Install with the optional extra: ``pip install "georest[mcp]"``.
+Install with the optional extra: ``pip install "georest[mcp]"`` (the MCP
+Python SDK 2, which needs Python 3.10 or newer).
 
 Copyright 2026 Ryan Rock and Ian Housman
 

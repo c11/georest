@@ -1,8 +1,8 @@
 """The georest MCP server, live: a real MCP client, a real subprocess, real services.
 
 Starts ``python -m georest.mcp`` over stdio the way Claude Code or the
-geeViz agent would, and calls every tool once with a small request.
-Behind EDW_LIVE=1 (the switch that enables every live test).
+geeViz agent would, as a 2026-07-28 client, and calls every tool once with
+a small request. Behind EDW_LIVE=1 (the switch that enables every live test).
 """
 
 import asyncio
@@ -14,10 +14,9 @@ import unittest
 from .support import LIVE
 
 try:
-    from mcp import ClientSession, StdioServerParameters
-    from mcp.client.stdio import stdio_client
+    from mcp import Client, StdioServerParameters
 except ImportError:
-    ClientSession = None
+    Client = None
 
 # One small, known-good call per tool, and what its answer must contain.
 CALLS = [
@@ -67,21 +66,20 @@ async def _run_all():
     params = StdioServerParameters(command=sys.executable, args=["-m", "georest.mcp"],
                                    env=dict(os.environ))
     results = {}
-    async with stdio_client(params) as (read, write):
-        async with ClientSession(read, write) as session:
-            init = await session.initialize()
-            tools = await session.list_tools()
-            results["_server"] = init.serverInfo.name
-            results["_instructions"] = init.instructions or ""
-            results["_tools"] = sorted(t.name for t in tools.tools)
-            for i, (name, args, _) in enumerate(CALLS):
-                out = await session.call_tool(name, args)
-                results[i] = json.loads(out.content[0].text)
+    async with Client(params) as client:
+        tools = await client.list_tools()
+        results["_server"] = client.server_info.name
+        results["_instructions"] = client.instructions or ""
+        results["_tools"] = sorted(t.name for t in tools.tools)
+        for i, (name, args, _) in enumerate(CALLS):
+            out = await client.call_tool(name, args)
+            results[i] = json.loads(out.content[0].text)
+            results[f"{i}_is_error"] = out.is_error
     return results
 
 
 @unittest.skipUnless(LIVE, "set EDW_LIVE=1 to run against live services")
-@unittest.skipIf(ClientSession is None, 'needs the "mcp" extra')
+@unittest.skipIf(Client is None, 'needs the "mcp" extra')
 class LiveMcpServer(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -90,13 +88,14 @@ class LiveMcpServer(unittest.TestCase):
     def test_the_server_introduces_itself(self):
         self.assertEqual(self.r["_server"], "georest")
         self.assertIn("se_pct", self.r["_instructions"])
-        self.assertEqual(len(self.r["_tools"]), 21)
+        self.assertEqual(len(self.r["_tools"]), 23)
 
     def test_every_tool_answers_with_data(self):
         for i, (name, args, key) in enumerate(CALLS):
             got = self.r[i]
             with self.subTest(tool=name, args=args):
                 self.assertNotIn("error", got, got.get("error"))
+                self.assertFalse(self.r[f"{i}_is_error"])
                 self.assertIn(key, got)
                 if key == "rows":
                     self.assertGreater(len(got["rows"]), 0, "no rows")
