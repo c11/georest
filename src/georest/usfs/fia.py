@@ -429,6 +429,11 @@ def estimate(wc: Union[int, Sequence[int]], snum: int, *,
                                bool(cselected)),
                    sdenom_hint=sdenom)
     df.attrs["sql"] = str(((payload or {}).get("metadata") or {}).get("sql") or "")
+    df.attrs["sqlite"] = str(((payload or {}).get("metadata") or {}).get("sqlite") or "")
+    df.attrs["estMeta"] = str(((payload or {}).get("metadata") or {}).get("estMeta") or "")
+    df.attrs["citation"] = str((payload or {}).get("citation") or "")
+    df.attrs["dbVersion"] =  str(((payload or {}).get("metadata") or {}).get("dbVersion") or "")
+
     return df
 
 
